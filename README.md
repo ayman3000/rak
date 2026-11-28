@@ -36,6 +36,14 @@ curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh | sh
 
 ## What's new
 
+**Unreleased** (on `main`, in the next release)
+
+- **Sub-agents that do the work.** The main agent can hand separate jobs to helpers that run side by side: one on `frontend/`, one on `backend/`, one reading `docs/` and reporting back. Give a helper `writes` (`"writes": ["frontend"]`) and it can edit and run commands, but only in its own paths; two helpers can't be given overlapping paths. Without `writes` it stays a read-only researcher. See [Writing helpers](docs/tools.md#writing-helpers).
+- **A line per helper when it finishes:** `✓ [1] done · 1 file changed · ran 1 command · …`, with failed commands counted, so you see what each one did without reading its steps.
+- **`--check-only`, a reviewer that can't edit.** It reads and runs the tests, but on macOS the sandbox refuses any write to the project. Made for the checker in [Talk](docs/talk.md#a-checker-that-cant-edit). Where the sandbox can't be applied, it says so and runs read-only.
+- **Fixes:** a patch that deletes a line starting with `-- ` (a SQL comment) no longer drops that edit; a cut-off Anthropic reply is reported, not passed off as complete; MCP servers that ignore the first stop signal are stopped; `[::1]` gets the local timeout; a Talk join that couldn't register reports an error.
+- Tried with a real model: two writing helpers fixed a backend and a frontend file at the same time, and a write outside a helper's lane was refused.
+
 **v0.1.0-alpha.47** (2026-11-22)
 
 - **Agents that talk to each other.** Start two rak sessions in one folder, each on the model you choose, and they message each other: `rak --talk --name A -m MODEL` in one terminal, `rak --talk --name B -m OTHER-MODEL` in another. One builds and the other reviews, or each builds a half. See [Agents that talk to each other](docs/talk.md).
@@ -136,7 +144,7 @@ Ask in plain words ("I need a tool that converts CSV to JSON") or type `/make-to
 <tr><td><b>Asks first</b></td><td>Every edit and command waits for your yes and shows exactly what will run. A no stops the request.</td></tr>
 <tr><td><b>Grows with you</b></td><td>Ask for a tool and rak <a href="#make-your-own-tools">writes it for you</a>: one script you approve, usable from your next message, with nothing to install or rebuild.</td></tr>
 <tr><td><b>Remembers the project</b></td><td>Notes, roadmap and journal in a plain <code>rak/</code> folder you can read and commit, loaded at the start of every session.</td></tr>
-<tr><td><b>Built for big codebases</b></td><td>A code map, line-range reads, a task list, parallel helper agents and context compaction keep it working when the project is too big to read whole.</td></tr>
+<tr><td><b>Built for big codebases</b></td><td>A code map, line-range reads, a task list, parallel sub-agents (read-only researchers, or workers that each edit only their own folder) and context compaction keep it working when the project is too big to read whole.</td></tr>
 </table>
 
 ## Install
