@@ -31,6 +31,8 @@ Tried with kimi-k2.6:cloud (2026-11-11):
 
 Compaction was tried with kimi-k2.6:cloud (2026-11-12) by forcing a tiny window (`--context 4000`) on a read-only chat about rak's own files. A second request summarized the first ("summarizing 7 earlier messages"), and the model still named the three files the first request was about. In the first request there was nothing older to summarize, so the last-resort step replaced the file just read with its note; the model answered about that file from the note instead of reading it again, and got it wrong. With real windows (128K and up) a single read of at most 40,000 characters does not reach that step.
 
+On 2026-11-28, with a "when to delegate" paragraph in the system prompt and requests that never mentioned helpers: deepseek-v4.1-flash:cloud sent a 15-file read-only survey of `src/tools` to two parallel helpers (34 helper steps, 7 reads of its own, 660K tokens in, 70 s). Claude Haiku 5.5 and kimi-k2.7-code read the files themselves (16 and 12–18 reads). None of the three delegated a two-file frontend/backend change or a one-file fix; all made them correctly alone. Writing helpers have so far run only when the request asked for them.
+
 Not tried yet: a real codebase of thousands of files, a real session long enough to fill a full-size window, and `delegate` with Claude.
 
 On 2026-11-12 deepseek-v4.1-flash chose `delegate` on its own for "check the codebase" (about 38 reads in the helper, 1.3M input tokens for the request, 93% cached). On 2026-11-14 kimi-k2.7-code used it when asked, reading 14 files in the helper while the main context went from 2.9K to 6.2K tokens.

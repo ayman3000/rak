@@ -1276,6 +1276,17 @@ fn repair_note(failed: &[(String, String)]) -> String {
 pub const READ_ONLY_NOTE: &str = "\n\nYou are in READ-ONLY mode: you can read files and search, but not edit files or run \
      commands. Report what you find and what you would change.";
 
+/// When to hand work to helpers. The tool description says how; without
+/// this, some models (kimi) never chose `delegate` even for a 13-file survey.
+pub const DELEGATE_NOTE: &str = "Sub-agents (the delegate tool, when you have it): use them when a task splits into independent \
+     parts. Parts that change different folders or files (frontend and backend, code and docs) go to helpers side by \
+     side in one reply, each with its own `writes` paths, which must not overlap. A large read-only survey whose \
+     details you don't need to keep (many files, a folder to examine and report on) goes to a helper without \
+     `writes`. Don't delegate a small or one-file change, or parts that depend on each other's results: do those \
+     yourself. Give each helper the whole task and the context it needs; it sees nothing else. When helpers \
+     finish, read each one's report and its summary line; build or test the combined result yourself before \
+     saying it works.";
+
 pub fn system_prompt(cwd: &Path, read_only: bool, project_notes: Option<&str>) -> String {
     let os = match std::env::consts::OS {
         "macos" => "macOS",
@@ -1310,6 +1321,7 @@ pub fn system_prompt(cwd: &Path, read_only: bool, project_notes: Option<&str>) -
          Know when you are done: once what was asked works and you have checked it, stop and answer. Don't take \
          on work nobody asked for (speed-ups, extra cases, polish, deeper tests of what already passes); name it \
          in your summary as a possible next step instead.\n\
+         {DELEGATE_NOTE}\n\
          Finish with a short summary of what you did.",
         cwd.display()
     );
@@ -2136,6 +2148,8 @@ mod tests {
         assert!(!system_prompt(Path::new("/w"), false, None).contains("READ-ONLY"));
         // A solved task ends the run; extra work is named, not done.
         assert!(p.contains("Know when you are done") && p.contains("work nobody asked for"));
+        // When to delegate, and when not.
+        assert!(p.contains("Sub-agents") && p.contains("`writes` paths") && p.contains("Don't delegate a small"));
     }
 
     #[test]
