@@ -197,7 +197,7 @@ Everything rak does, grouped by what it is for. The details are in the [docs](#d
 
 - **`code_map`** lists every source file with the functions, types and classes it defines and their lines, for 11 languages, so the agent reads only the lines it needs.
 - **`todo`** keeps the plan visible as it changes. Finish with steps still open and rak sends the agent back once.
-- **`delegate`** hands a question to a read-only helper agent with a fresh context; only its answer comes back. Several run side by side.
+- **`delegate`** hands a question to a read-only helper agent with a fresh context; only its answer comes back. Several run side by side. Give one `writes` (`["frontend"]`) and it becomes a [writing helper](docs/tools.md#writing-helpers) that edits and runs commands only in its own paths; each prints a one-line summary of files changed and commands run.
 - **Context that lasts.** Old tool output is set aside and readable by id; when that isn't enough the older conversation becomes a summary, with the task list kept word for word.
 - **Saved chats.** Every request is saved; `rak -c` continues, `/resume` picks any, and the agent can look up what was asked in earlier ones (`past_chats`).
 - **Images.** Paste a screenshot with Ctrl+V or drop in a path. A model that can see gets it directly; for one that can't, a vision model you set in the `.env` describes it ([how](docs/usage.md#images)).
@@ -233,6 +233,7 @@ Everything rak does, grouped by what it is for. The details are in the [docs](#d
 - **Folder trust.** A cloned repository's own MCP servers, `.env`, skills and routines wait until you trust the folder.
 - **Keys stay with their provider.** Each provider gets only its own key, and key-file values never reach the commands the agent runs.
 - **`--read-only`, `--tools`, `/add-dir`, `--any-path`** decide exactly what the agent may touch.
+- **`--check-only`** lets a reviewer run tests but not edit: on macOS the sandbox refuses writes to the project. Good for a [Talk](docs/talk.md#a-checker-that-cant-edit) checker.
 
 ### Extends and embeds
 

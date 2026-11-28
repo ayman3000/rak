@@ -138,6 +138,7 @@ Started without a task, rak opens a chat:
 | `--no-stream` | Wait for each whole reply instead of showing it as it arrives. |
 | `-y`, `--yes` | Run every tool without asking. Use it only inside a container. One request with `-y` (an unattended run, as a benchmark or CI does it) keeps nothing for later sessions: no `remember`, skills, routines or journal, so it writes no files of its own into the project. |
 | `--read-only` | No edits and no commands: read and report. |
+| `--check-only` | Like `--read-only`, but commands run in a macOS sandbox that can't write the project: tests run, edits fail. Falls back to `--read-only` with a warning where the sandbox can't be applied. See [Safety](safety.md). |
 | `--add-dir PATH` | Let file tools reach this folder too, besides the project (repeatable). In a chat: `/add-dir PATH`. |
 | `--any-path` | Let file tools reach outside the project folder. |
 | `--no-mcp`, `--no-skills`, `--no-memory`, `--no-notes` | Leave out MCP servers, skills, memory notes, or the after-request notes update. |

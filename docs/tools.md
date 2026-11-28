@@ -18,7 +18,7 @@ What the agent can do, how every write is checked, and how rak works on a projec
 | `apply_patch` | Applies a unified diff to one file: several changes in one approved step, all or nothing. Hunks are placed by their lines, not their `@@` numbers. | yes |
 | `run_shell` | Runs a command with a time limit that kills the whole process tree. Background mode for servers. Long output keeps its start and its end, where a failing build prints its error, and says how much of the middle was cut. | yes |
 | `todo` | The agent's task list for work with three or more steps, shown to you as it changes. If the agent says it is done with steps still open, rak sends it back once. | |
-| `delegate` | Hands a question to a helper agent with a fresh context. The helper has only `list_dir`, `search_files`, `code_map`, `read_file`, `fetch_url` (and `web_search` with a key): no shell, no edits. Only its answer comes back, so a big search doesn't fill the main context. Several `delegate` calls in one reply run at the same time: up to 3 on a commercial cloud API, 2 on Ollama's cloud, 1 on a model on this machine (the rest wait their turn). Their steps show indented, tagged `[1]`, `[2]`… Each helper may spend 200,000 input tokens (`--helper-budget`); near that it is told to wrap up, and at it to answer with what it found. | |
+| `delegate` | Hands a question to a helper agent with a fresh context. The helper has only `list_dir`, `search_files`, `code_map`, `read_file`, `fetch_url` (and `web_search` with a key): no shell, no edits. Only its answer comes back, so a big search doesn't fill the main context. Several `delegate` calls in one reply run at the same time: up to 3 on a commercial cloud API, 2 on Ollama's cloud, 1 on a model on this machine (the rest wait their turn). Their steps show indented, tagged `[1]`, `[2]`… Each helper may spend 200,000 input tokens (`--helper-budget`); near that it is told to wrap up, and at it to answer with what it found. With `writes` it becomes a writing helper (see [Writing helpers](#writing-helpers)). | |
 | `web_search` | Searches the web through [Tavily](https://tavily.com). Only there when `TAVILY_API_KEY` is set; each search spends a Tavily credit. | |
 | `fetch_url` | Reads one public web page as Markdown, text or HTML. Addresses on this machine or a private network are refused, even through a redirect. | |
 | `remember` | Keeps a one-line note for later sessions, for this project or for all. | yes |
@@ -30,6 +30,31 @@ What the agent can do, how every write is checked, and how rak works on a projec
 Two more are there only in [talk mode](talk.md) (`--talk`): `send_message` and `wait_message`, for agents in one folder messaging each other.
 
 Two more appear only when needed: `load_tools` for a [large MCP server](mcp.md), and `artifact_read` / `artifact_search` once [old output has been set aside](#large-projects).
+
+## Writing helpers
+
+A `delegate` call may name the files or folders the helper owns:
+
+```json
+{ "task": "Add the /login endpoint and its test", "writes": ["backend"] }
+{ "task": "Build the login form", "writes": ["frontend"] }
+{ "task": "Read docs/ and report what is out of date" }
+```
+
+- **With `writes`** the helper gets `write_file`, `edit_file`, `apply_patch` and `run_shell`. It can read the whole project but change only its own paths: the file tools refuse anything else.
+- **Its commands are fenced too.** On macOS each command runs under `sandbox-exec`, which refuses writes in the project outside the helper's paths, so `echo x >> README.txt` fails with "Operation not permitted". Where that sandbox can't be applied (Linux, Windows, or inside another sandbox) the helper keeps its edit tools but gets no shell.
+- **Lanes can't overlap.** Writing helpers in one reply run side by side, so if two of them own overlapping paths (`src` and `src/api`) rak refuses the whole batch rather than let them overwrite each other.
+- **Without `writes`** a helper is read-only, as above. `--read-only` and `--check-only` turn writing helpers off.
+- **It reports back** what it changed, the commands it ran with their results, and anything that needs a change outside its paths. The main agent decides what to do with that.
+
+When a helper finishes, rak prints one line for it, counts first so a narrow terminal still shows them:
+
+```
+✓ [1] done · 1 file changed · ran 1 command · 4 tool calls · backend/api.py · python3 -m pytest ✓
+✓ [2] done · 1 file changed · ran 3 commands (1 failed) · 7 tool calls · frontend/ui.js · …
+```
+
+Files are counted once, and only for edits that applied. A command that exits non-zero counts as failed. A yellow ✗ means the helper failed or ran out of turns.
 
 ## Tools of your own
 
@@ -89,7 +114,7 @@ What helps the agent on a project too big to read whole:
 
 - **A map first.** `code_map` shows where everything is, and `read_file` with line numbers reads only what's needed.
 - **A plan it keeps.** `todo` holds the steps, and is never dropped when the context fills.
-- **Helpers for searching.** `delegate` reads many files in its own context and returns only the answer; independent questions run side by side.
+- **Helpers for searching.** `delegate` reads many files in its own context and returns only the answer; independent questions run side by side. Separate work (frontend and backend, say) can go to [writing helpers](#writing-helpers), each in its own lane.
 - **Chats are saved** after every request (30 per project folder). `rak -c` continues the last one; `/resume` picks any; and the model can look into them itself with `past_chats`.
 - **When the context fills,** old tool outputs are replaced by a short note naming the call (`read_file src/main.rs`). The output itself is set aside (`out-3`), and the agent reads it back with `artifact_read` or searches it with `artifact_search` instead of running the tool again.
 - **When that isn't enough,** the older part of the conversation is replaced by a summary the model writes; the newest turns and the task list stay word for word. If the server still says the request is too long, rak summarizes once more and asks again.

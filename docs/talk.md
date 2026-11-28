@@ -107,6 +107,17 @@ A session that starts when nobody else is in the room begins a new conversation,
 
 The folder holds a `.gitignore`, so it stays out of your repository.
 
+## A checker that can't edit
+
+For a fixer and a checker, start the checker with `--check-only`:
+
+```
+rak --talk --name Fixer
+rak --talk --name Checker --check-only
+```
+
+The checker can read everything and run the tests, but on macOS the sandbox refuses any write to the project, so it can't "fix" things while reviewing. Ask it to answer **PASS** or **NEEDS CHANGES** with the reason, so the fixer knows whether to keep going. Inside another sandbox, or off macOS, it falls back to read-only with no commands and says so (see [Safety](safety.md)).
+
 ## Limits
 
 - **Two agents is the tested case.** More can join and can address each other by name, but who speaks when is then up to your requests; rak adds no turn order and no manager.
