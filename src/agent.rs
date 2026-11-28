@@ -1270,6 +1270,12 @@ fn repair_note(failed: &[(String, String)]) -> String {
 }
 
 /// The standing instructions. Follows sak's prompt.
+/// The paragraph a read-only prompt carries. --check-only swaps it for its
+/// own note when its sandbox works, so the model isn't told both "no
+/// commands" and "you have run_shell".
+pub const READ_ONLY_NOTE: &str = "\n\nYou are in READ-ONLY mode: you can read files and search, but not edit files or run \
+     commands. Report what you find and what you would change.";
+
 pub fn system_prompt(cwd: &Path, read_only: bool, project_notes: Option<&str>) -> String {
     let os = match std::env::consts::OS {
         "macos" => "macOS",
@@ -1308,10 +1314,7 @@ pub fn system_prompt(cwd: &Path, read_only: bool, project_notes: Option<&str>) -
         cwd.display()
     );
     if read_only {
-        prompt.push_str(
-            "\n\nYou are in READ-ONLY mode: you can read files and search, but not edit files or run \
-             commands. Report what you find and what you would change.",
-        );
+        prompt.push_str(READ_ONLY_NOTE);
     }
     if let Some(notes) = project_notes.map(str::trim).filter(|n| !n.is_empty()) {
         prompt.push_str("\n\nProject instructions — follow them; they come before general defaults:\n\n");

@@ -135,6 +135,16 @@ const CHECK_ONLY: &str = "\n\nCHECK-ONLY MODE: besides reading, you have run_she
      The operating system refuses any write to the project folder, so you cannot change files; report what must change \
      instead. Commands that only write elsewhere (a temporary folder, the build folder rak set) still work.";
 
+/// A read-only prompt turned into a check-only one: the "no commands"
+/// paragraph replaced by the check-only note, in the same place.
+fn check_only_prompt(read_only: &str) -> String {
+    if read_only.contains(rak::agent::READ_ONLY_NOTE) {
+        read_only.replacen(rak::agent::READ_ONLY_NOTE, CHECK_ONLY, 1)
+    } else {
+        format!("{read_only}{CHECK_ONLY}")
+    }
+}
+
 /// Which API rak speaks, where, and with which key.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Backend {
@@ -566,7 +576,7 @@ pub fn run(mut o: Options) -> i32 {
     if o.check_only {
         match rak::tools::shell::RunShell::guarded(ctx.clone()) {
             Some(shell) => {
-                config.system_prompt.push_str(CHECK_ONLY);
+                config.system_prompt = check_only_prompt(&config.system_prompt);
                 tools.push(Box::new(shell));
             }
             None => eprintln!(
@@ -1442,6 +1452,16 @@ pub fn outcome_name(outcome: &Outcome) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn check_only_prompt_does_not_also_forbid_commands() {
+        let read_only = rak::agent::system_prompt(std::path::Path::new("/w"), true, Some("Run make check."));
+        let p = check_only_prompt(&read_only);
+        assert!(!p.contains("READ-ONLY mode"), "the no-commands paragraph must go: {p}");
+        assert!(p.contains("CHECK-ONLY MODE") && p.contains("run_shell"));
+        assert!(p.ends_with("Run make check."), "project notes stay last");
+        assert_eq!(p.matches("CHECK-ONLY").count(), 1);
+    }
 
     #[test]
     fn the_prompt_says_which_tools_a_narrowed_run_has() {
