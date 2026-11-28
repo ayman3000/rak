@@ -401,6 +401,25 @@ impl Member {
     pub fn others(&self) -> Vec<Present> {
         self.room.present().into_iter().filter(|p| !p.name.eq_ignore_ascii_case(&self.me.name)).collect()
     }
+
+    /// A session that ends without sending its last message: its final
+    /// answer goes to everyone as that last message, so a verdict written
+    /// only in the answer still reaches the others. Returns the message
+    /// number, or None when it had already left or there is nothing to say.
+    pub fn hand_over(&self, answer: &str) -> Option<u64> {
+        if self.has_left() {
+            return None;
+        }
+        let text = answer.trim();
+        if text.is_empty() {
+            self.leave();
+            return None;
+        }
+        let text: String = text.chars().take(MAX_TEXT).collect();
+        let n = self.room.send(&self.me.name, EVERYONE, &text, true).ok();
+        self.leave();
+        n
+    }
 }
 
 impl Drop for Member {
@@ -886,6 +905,21 @@ mod tests {
         std::os::unix::fs::symlink(room.dir().join("here/gone-already"), room.dir().join("here/B.json")).unwrap();
         let joined = join(&project, Some("A"), "m", "", false);
         assert!(joined.is_ok(), "{:?}", joined.err());
+    }
+
+    #[test]
+    fn a_final_answer_not_sent_is_handed_to_the_room() {
+        let project = temp_dir("talk-hand-over");
+        let checker = join(&project, Some("Checker"), "m", "", false).unwrap();
+        let fixer = join(&project, Some("Fixer"), "m", "", false).unwrap();
+        assert!(checker.hand_over("NEEDS CHANGES: 3 tests fail").is_some());
+        assert!(checker.has_left());
+        let (msgs, _) = fixer.room.after(0);
+        let last = msgs.iter().rev().find(|m| m.from == "Checker").unwrap();
+        assert!(last.text.starts_with("NEEDS CHANGES") && last.last);
+        // Already left (it sent its last message itself): nothing is sent twice.
+        assert!(checker.hand_over("again").is_none());
+        assert_eq!(fixer.room.after(0).0.iter().filter(|m| m.from == "Checker").count(), 1);
     }
 
     #[test]

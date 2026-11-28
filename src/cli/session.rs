@@ -1353,6 +1353,13 @@ pub fn run_one(s: &mut Session, task: &str) -> Outcome {
     entry["event"] = json!("finish");
     s.log.write(entry);
     s.save_chat();
+    // A one-shot session in a room that ends without its last message: the
+    // final answer (a verdict, a hand-off) is delivered to the others.
+    if !s.ui.borrow().chat {
+        if let Some(n) = s.talk.as_ref().and_then(|m| m.hand_over(&answer)) {
+            s.ui.borrow_mut().progress(Some(Style::Dim), &format!("talk: final answer delivered to the room as message {n}"));
+        }
+    }
 
     if s.o.json {
         println!("{summary}");
