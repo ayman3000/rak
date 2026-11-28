@@ -33,6 +33,15 @@ Two more appear only when needed: `load_tools` for a [large MCP server](mcp.md),
 
 ## Writing helpers
 
+**To get helpers, ask for them.** The system prompt tells the model when splitting work is worth it, but in our tries models usually did small and medium jobs alone (only deepseek sent a large read-only survey to helpers on its own; see the [field notes](field-notes.md)). Say it in the request:
+
+```
+Use sub-agents: one for frontend/, one for backend/. Then run both tests.
+Use a read-only sub-agent for each folder under services/ and give me one report.
+```
+
+Saying "don't use sub-agents" works the other way. What you write in the request comes before the system prompt.
+
 A `delegate` call may name the files or folders the helper owns:
 
 ```json
