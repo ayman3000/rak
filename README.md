@@ -36,25 +36,21 @@ curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh | sh
 
 ## What's new
 
-**Unreleased** (on `main`, in the next release)
+**v0.1.0-alpha.48** (2026-11-28)
 
 - **Sub-agents that do the work.** The main agent can hand separate jobs to helpers that run side by side: one on `frontend/`, one on `backend/`, one reading `docs/` and reporting back. Give a helper `writes` (`"writes": ["frontend"]`) and it can edit and run commands, but only in its own paths; two helpers can't be given overlapping paths. Without `writes` it stays a read-only researcher. See [Writing helpers](docs/tools.md#writing-helpers).
 - **A line per helper when it finishes:** `✓ [1] done · 1 file changed · ran 1 command · …`, with failed commands counted, so you see what each one did without reading its steps.
 - **`--check-only`, a reviewer that can't edit.** It reads and runs the tests, but on macOS the sandbox refuses any write to the project. Made for the checker in [Talk](docs/talk.md#a-checker-that-cant-edit). Where the sandbox can't be applied, it says so and runs read-only.
+- **The agent knows when to use sub-agents.** The system prompt says when work is worth splitting (separate folders, a large read-only survey) and when it is not (a small or one-file change). Models still mostly work alone on small jobs; to be sure of helpers, ask for them.
+- **Talk:** two agents joining at the same moment can no longer take the same name.
 - **Fixes:** a patch that deletes a line starting with `-- ` (a SQL comment) no longer drops that edit; a cut-off Anthropic reply is reported, not passed off as complete; MCP servers that ignore the first stop signal are stopped; `[::1]` gets the local timeout; a Talk join that couldn't register reports an error.
 - Tried with a real model: two writing helpers fixed a backend and a frontend file at the same time, and a write outside a helper's lane was refused.
-
-**v0.1.0-alpha.47** (2026-11-22)
-
-- **Agents that talk to each other.** Start two rak sessions in one folder, each on the model you choose, and they message each other: `rak --talk --name A -m MODEL` in one terminal, `rak --talk --name B -m OTHER-MODEL` in another. One builds and the other reviews, or each builds a half. See [Agents that talk to each other](docs/talk.md).
-- **Two tools, only in talk mode:** `send_message` and `wait_message`. rak numbers the messages, knows who is in the room and who has left, and keeps the conversation as text. A normal chat is unchanged: same tools, same start-up time.
-- **You can watch and join in.** `rak talk log` follows the conversation, `rak talk who` lists the agents, `rak talk say "TEXT"` puts in a word of your own.
-- **A message is never permission.** Each agent still asks you before it edits a file or runs a command, whatever another agent tells it.
-- Tried with two different models, which chose a project, built a working program between them and finished by themselves. Two agents is the tested case; Windows is untested.
+- Measured on a real bug in rak's own ~30,000-line code (kimi-k2.7-code, 3 runs): the fixer passed a hidden test with the full suite green in 2 of 3 runs; the `--check-only` checker gave the right verdict in 3 of 3 and edited nothing. See [Benchmarks](docs/benchmarks.md).
 
 <details>
 <summary><b>Earlier releases</b></summary>
 
+- **alpha.47:** agents that talk to each other: `rak --talk --name A` and `--name B` in two terminals, with `send_message` and `wait_message`; `rak talk log`, `who` and `say` to watch and join in; a message is never permission. See [Agents that talk to each other](docs/talk.md).
 - **alpha.46:** a chat says in one line when a newer rak is out, without slowing start-up (`RAK_UPDATE_CHECK=0` turns it off); switch a skill off without deleting it (`/skills off NAME`, or just say it); a binary 17% smaller.
 - **alpha.45:** the notes question from alpha.43 became a one-line tip, so the prompt is ready at once in a project with no notes.
 - **alpha.44:** `/skills` is a list to pick from (↑/↓, Enter, type to filter); the prompt then starts with the skill's command and you type only the request.

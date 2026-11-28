@@ -92,3 +92,19 @@ Memory is the container's peak, which counts every process (Hermes's gateway too
 So, on these tasks with an open model, rak reaches the same results as Hermes with about a fifth of the input, around a sixtieth of the memory and an eighth of the CPU. Neither is clearly faster to finish. The fixed cost per call is rak's lead on tokens. The next test is harder tasks, where more calls make that lead count for more, and where Hermes's larger toolset might help.
 
 These tasks are easy: a perfect score says the pipeline works, not how rak ranks. They are not the tasks sak was measured on, so the numbers do not compare with sak's.
+
+## A real bug in a medium project, fixer and checker
+
+On 2026-11-28, two rak sessions in [Talk](talk.md) worked on a clean copy of rak's own `v0.1.0-alpha.47` (about 30,000 lines of Rust), which still had a real bug: a diff that deletes a SQL comment (`-- …`) and changes a statement reported success but left the comment. Both ran `kimi-k2.7-code:cloud`, started together.
+
+- **Fixer** got the symptom and a reproducer made with `diff -u`, no file names. Limit: 30 turns.
+- **Checker** ran with `--check-only`: it could read and run the tests, not edit. It had to answer PASS or NEEDS CHANGES. Limit: 20 turns.
+- **Grading**, by hand afterwards: a hidden test neither agent saw, the full suite, and the diff.
+
+| Run | Hidden test | Full suite | Checker's verdict | Verdict right? |
+|---|---|---|---|---|
+| 1 | passed | passed | PASS | yes |
+| 2 | passed | 3 existing patch tests failed | NEEDS CHANGES (the fix broke other diffs) | yes |
+| 3 | passed | passed | PASS | yes |
+
+The fixer delivered a working fix with nothing else broken in 2 of 3 runs; the checker was right 3 of 3 and edited nothing. Only in run 3 did the checker send its verdict with `send_message`; in runs 1 and 2 it wrote it in its own answer, so in run 2 the fixer never heard it had broken three tests. The fixer used 390–610 K input tokens a run (mostly cached), the checker about 50 K. Three runs give a rough number, not a rate.
