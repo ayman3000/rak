@@ -1329,6 +1329,15 @@ pub fn run_one(s: &mut Session, task: &str) -> Outcome {
     let cached = s.agent.usage.cached - usage_before.cached;
     let tool_calls = s.agent.tool_calls - calls_before;
 
+    // Out of turns on the very wait that brought the checker's final PASS:
+    // the work is finished and approved, so this is done, not a stop.
+    let outcome = match outcome {
+        Outcome::MaxTurns if s.talk.as_ref().is_some_and(|m| m.approved()) && ended_on_wait(&s.agent.messages) => {
+            s.ui.borrow_mut().progress(Some(Style::Dim), "talk: the turn limit came on the wait that brought PASS: done");
+            Outcome::Done
+        }
+        other => other,
+    };
     let problem = match &outcome {
         Outcome::Done => None,
         Outcome::Failed(why) => Some(why.clone()),
@@ -1434,6 +1443,12 @@ pub fn turn_limit(asked: Option<usize>, chat: bool) -> usize {
     }
 }
 
+/// Pure — unit-tested. The last tool the model called was wait_message.
+pub fn ended_on_wait(messages: &[serde_json::Value]) -> bool {
+    let last = messages.iter().rev().find_map(|m| m["tool_calls"].as_array().and_then(|calls| calls.last()));
+    last.and_then(|call| call["function"]["name"].as_str()) == Some(rak::talk::WAIT)
+}
+
 pub fn exit_code(outcome: &Outcome) -> i32 {
     match outcome {
         Outcome::Done => 0,
@@ -1459,6 +1474,14 @@ pub fn outcome_name(outcome: &Outcome) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_run_ended_on_wait_only_when_the_last_tool_call_was_a_wait() {
+        let call = |name: &str| serde_json::json!({ "role": "assistant", "tool_calls": [{ "function": { "name": name } }] });
+        let summary = serde_json::json!({ "role": "assistant", "content": "done" });
+        assert!(super::ended_on_wait(&[call("edit_file"), call("wait_message"), summary.clone()]));
+        assert!(!super::ended_on_wait(&[call("wait_message"), call("run_shell"), summary]));
+        assert!(!super::ended_on_wait(&[]));
+    }
 
     #[test]
     fn check_only_prompt_does_not_also_forbid_commands() {

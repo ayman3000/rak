@@ -381,9 +381,16 @@ pub struct Member {
     pub me: Present,
     quiet: Arc<AtomicBool>,
     beating: Mutex<Option<std::thread::JoinHandle<()>>>,
+    /// The latest wait brought a final message whose verdict is PASS.
+    approved: AtomicBool,
 }
 
 impl Member {
+    /// The latest wait brought another agent's final PASS.
+    pub fn approved(&self) -> bool {
+        self.approved.load(Ordering::SeqCst)
+    }
+
     /// Leaves the room now: the others see it at their next look.
     pub fn leave(&self) {
         self.quiet.store(true, Ordering::SeqCst);
@@ -474,7 +481,7 @@ pub fn join(project: &Path, name: Option<&str>, model: &str, role: &str, continu
             }
         })
     };
-    Ok(Arc::new(Member { room, me, quiet, beating: Mutex::new(Some(thread)) }))
+    Ok(Arc::new(Member { room, me, quiet, beating: Mutex::new(Some(thread)), approved: AtomicBool::new(false) }))
 }
 
 /// What the model is told about the room, once, at the start.
@@ -672,6 +679,8 @@ impl WaitMessage {
                 None
             };
             if let Some(note) = end {
+                let pass = mine.iter().any(|m| m.last && m.from != HUMAN && is_pass(&m.text));
+                shared.member.approved.store(pass, Ordering::SeqCst);
                 let text = result_text(&me, &others, &mut state.known, &mine, note.as_deref());
                 return ToolResult::ok(text);
             }
@@ -682,6 +691,13 @@ impl WaitMessage {
             std::thread::sleep(every);
         }
     }
+}
+
+/// Pure — unit-tested. A verdict that opens with PASS (markdown bold and
+/// leading spaces allowed), not "PASS with changes" written later on.
+pub fn is_pass(text: &str) -> bool {
+    let text = text.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '*' | '_' | '#'));
+    text.get(..4).is_some_and(|w| w.eq_ignore_ascii_case("pass")) && !text[4..].starts_with(|c: char| c.is_alphanumeric())
 }
 
 /// Pure — unit-tested. What a wait hands the model: the room as it is now,
@@ -920,6 +936,29 @@ mod tests {
         // Already left (it sent its last message itself): nothing is sent twice.
         assert!(checker.hand_over("again").is_none());
         assert_eq!(fixer.room.after(0).0.iter().filter(|m| m.from == "Checker").count(), 1);
+    }
+
+    #[test]
+    fn a_verdict_is_a_pass_only_when_it_opens_with_pass() {
+        for yes in ["PASS", "PASS. Verified.", "**PASS** — done", "  pass: ok", "## PASS"] {
+            assert!(is_pass(yes), "{yes}");
+        }
+        for no in ["NEEDS CHANGES: one PASS missing", "Passing tests fail", "PASSED?", "", "No PASS"] {
+            assert!(!is_pass(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn a_wait_that_brings_a_final_pass_marks_the_work_approved() {
+        let project = temp_dir("talk-approved");
+        let checker = session(&project, "Checker", 0);
+        let fixer = session(&project, "Fixer", 0);
+        SendMessage(checker.clone()).run(&json!({ "text": "NEEDS CHANGES: 3 fail", "to": "Fixer" }));
+        WaitMessage(fixer.clone()).wait(Duration::from_secs(5), Duration::from_millis(10));
+        assert!(!fixer.member.approved(), "not final, not PASS");
+        SendMessage(checker).run(&json!({ "text": "**PASS**: all green", "to": "Fixer", "last": true }));
+        WaitMessage(fixer.clone()).wait(Duration::from_secs(5), Duration::from_millis(10));
+        assert!(fixer.member.approved());
     }
 
     #[test]
