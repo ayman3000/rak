@@ -108,3 +108,13 @@ On 2026-11-28, two rak sessions in [Talk](talk.md) worked on a clean copy of rak
 | 3 | passed | passed | PASS | yes |
 
 The fixer delivered a working fix with nothing else broken in 2 of 3 runs; the checker was right 3 of 3 and edited nothing. Only in run 3 did the checker send its verdict with `send_message`; in runs 1 and 2 it wrote it in its own answer, so in run 2 the fixer never heard it had broken three tests. The fixer used 390–610 K input tokens a run (mostly cached), the checker about 50 K. Three runs give a rough number, not a rate.
+
+Since then a one-shot Talk session that ends without sending its last message has its final answer delivered to the room, so a verdict written only in the checker's answer still reaches the fixer. On 2026-11-28 the same three runs were repeated with that build:
+
+| Run | Hidden test | Full suite | Checker's verdict | Reached the fixer? |
+|---|---|---|---|---|
+| 1 | passed | passed | PASS | yes |
+| 2 | passed | passed | PASS | yes |
+| 3 | passed | passed | PASS | yes |
+
+The fixer delivered a working fix 3 of 3; the checker was right 3 of 3 and edited nothing. In all three the checker sent its verdict itself, so the new delivery was not needed in a real run; only its unit test exercises it. In run 3 the fixer got PASS and then spent its remaining turns saying it was done, stopping at its 30-turn limit with the fix already complete. Six runs in all, on one model: still a rough number.
