@@ -179,7 +179,15 @@ rak -c "and now add the tests"         # continue this folder's last chat
 
 1. **Run `rak`.** The first time, it asks for a provider (Ollama on your machine comes first when it is running, and needs no key), the provider's key (hidden as you type, saved readable by you only, checked before your first message), and a model from the provider's own list.
 2. **Type `/init` in a project.** rak looks around and writes its notes in `rak/`, so every later session starts already knowing the project. A project with no notes reminds you with one line for its first three chats.
-3. **Type `/`** for every chat command. `/mcp add` (or `rak mcp add`) adds an MCP server from the JSON on its page or the page's address. `rak mcp login NAME` (or `/mcp login NAME`) signs in to one that asks for it. `rak setup` switches provider, model or key any time; `rak keys` shows what is set and `rak keys set NAME` (or `/key` in a chat) adds one; `rak login chatgpt` signs in with ChatGPT to use your ChatGPT plan; `rak update` gets the newest release.
+3. **Type `/`** for every chat command. `/mcp add` (or `rak mcp add`) adds an MCP server by name (`canva`), from the JSON on its page or from the page's address; `rak skills add pdf` adds a skill by name. `rak mcp login NAME` (or `/mcp login NAME`) signs in to one that asks for it. `rak setup` switches provider, model or key any time; `rak keys` shows what is set and `rak keys set NAME` (or `/key` in a chat) adds one; `rak login chatgpt` signs in with ChatGPT to use your ChatGPT plan; `rak update` gets the newest release.
+4. **Let two agents work together.** In two terminals in the same folder, start a builder and a reviewer (add `-m MODEL` to give each its own model; two different models catch more):
+
+   ```bash
+   rak --talk --name A --role builder                # type the task: "Add a CSV export to src/report.py"
+   rak --talk --name B --role reviewer --check-only  # its request is already typed: press Enter
+   ```
+
+   The builder does the work, sends it to B, and fixes what comes back. The reviewer runs the tests and answers PASS or NEEDS CHANGES, with file and line, without editing. `rak talk log` in a third terminal shows the conversation. See [Agents that talk to each other](docs/talk.md).
 
 The full walkthrough, every chat command and every option are in [docs/usage.md](docs/usage.md).
 
@@ -282,7 +290,7 @@ The tasks are easy: a perfect score says the pipeline works, not how rak ranks. 
 | [Providers and models](docs/providers.md) | The sixteen providers, signing in with ChatGPT, choosing a model, keys, fallback, prompt caching |
 | [Tools and large projects](docs/tools.md) | Every tool, tools of your own, the write check, working on big codebases |
 | [Project notes and skills](docs/memory-and-skills.md) | The `rak/` folder, the gate, writing and adding skills |
-| [Agents that talk to each other](docs/talk.md) | Talk mode: several sessions in one folder, the two message tools, watching and joining in |
+| [Agents that talk to each other](docs/talk.md) | Talk mode: several sessions in one folder, builder and reviewer roles, the two message tools, watching and joining in |
 | [MCP servers](docs/mcp.md) | Adding a server from its page, its JSON or a few questions; signing in; approvals; large servers |
 | [Safety](docs/safety.md) | What asks first, folder trust, keys, the limits |
 | [Development](docs/development.md) | rak as a library, the code layout, checks and releases |
