@@ -16,6 +16,7 @@ rak mcp — tools from MCP servers
   rak mcp add ADDRESS                             read the JSON from a page (a GitHub
                                                   repository, a README, a docs page)
   rak mcp add 'JSON'                              the JSON itself (- reads it from a pipe)
+  rak mcp add canva                               a server rak knows by name (below)
   rak mcp add NAME [options] -- COMMAND [ARG…]    a program rak starts
   rak mcp add NAME [options] --url URL            a server at a web address
   rak mcp list                                    the servers, and whether each connects
@@ -43,14 +44,19 @@ OPTIONS FOR add
       --timeout SECONDS   how long one tool call may take (default 120)
       --project           write ./.rak/mcp.json (this project only) instead of
                           the file for all projects
-  -y, --yes               with an address or JSON: don't ask (one server, nothing
-                          left to fill in)
+  -y, --yes               with an address, JSON or a known name: don't ask (one
+                          server, nothing left to fill in)
+
+KNOWN BY NAME
+  rak mcp add NAME, with nothing else, adds one of these (and signs in when it
+  asks for that):
+{KNOWN}
 
 EXAMPLES
+  rak mcp add canva                                      (your browser opens to sign in)
   rak mcp add https://github.com/ChromeDevTools/chrome-devtools-mcp
   rak mcp add files -- npx -y @modelcontextprotocol/server-filesystem .
   rak mcp add docs --url https://example.com/mcp -H 'Authorization: Bearer KEY'
-  rak mcp add canva --url https://mcp.canva.com/mcp      (then sign in)
 
 You can also edit the files yourself: ~/.config/rak/mcp.json for all projects
 and ./.rak/mcp.json for one, in the shape Claude Code and Cursor use, so an
@@ -64,7 +70,13 @@ pub fn in_hand(args: &[String]) -> Option<String> {
     let words: Vec<&str> = args.iter().map(String::as_str).filter(|a| !matches!(*a, "--project" | "-y" | "--yes")).collect();
     match words.as_slice() {
         [] => Some(String::new()),
-        [one] if *one == "-" || one.starts_with("http://") || one.starts_with("https://") || one.trim_start().starts_with('{') => {
+        [one]
+            if *one == "-"
+                || one.starts_with("http://")
+                || one.starts_with("https://")
+                || one.trim_start().starts_with('{')
+                || mcp::known::known(one).is_some() =>
+        {
             Some(one.to_string())
         }
         _ => None,
@@ -103,9 +115,10 @@ fn find_server(name: &str, files: &[PathBuf], cwd: &std::path::Path) -> Result<m
     let trusted = super::trust::is_trusted(cwd);
     let (servers, _) = mcp::load(files);
     match servers.into_iter().find(|(server, _)| server.name == name) {
-        Some((_, file)) if !trusted && file == files[0] => {
-            Err(format!("{name} is in this project's {}, and this folder is not trusted yet (start rak here to be asked)", file.display()))
-        }
+        Some((_, file)) if !trusted && file == files[0] => Err(format!(
+            "{name} is in this project's {}, and this folder is not trusted yet: run `rak` here and answer yes to trust it",
+            file.display()
+        )),
         Some((server, _)) => Ok(server),
         None => Err(format!("no server named {name} (rak mcp list shows them)")),
     }
@@ -204,6 +217,8 @@ pub fn run(args: &[String]) -> ! {
                 let mut value = |flag: &str| rest.next().unwrap_or_else(|| usage_error(&format!("{flag} needs a value")));
                 match arg.as_str() {
                     "--project" => project = true,
+                    // This form never asks before saving, so -y changes nothing.
+                    "-y" | "--yes" => {}
                     "--url" => url = Some(value("--url")),
                     "--timeout" => {
                         timeout =
@@ -240,7 +255,11 @@ pub fn run(args: &[String]) -> ! {
                 (Some(_), Some(_)) => usage_error("give a program or --url, not both"),
                 (Some((program, arguments)), None) => mcp::Transport::Stdio { command: program.clone(), args: arguments.to_vec(), env },
                 (None, Some(url)) => mcp::Transport::Http { url, headers },
-                (None, None) => usage_error("rak mcp add needs a program to run or --url (see rak mcp --help)"),
+                (None, None) => usage_error(&format!(
+                    "no server called {name} on rak's list. Give its address (rak mcp add {name} --url URL), the program to run \
+                     (rak mcp add {name} -- COMMAND), or the server's page (rak mcp add https://…). rak knows these by name: {}",
+                    mcp::known::names().join(", ")
+                )),
             };
             let server = mcp::ServerConfig { name: name.clone(), transport, timeout };
             let file = if project { project_file } else { user_file };
@@ -308,7 +327,7 @@ pub fn run(args: &[String]) -> ! {
                 };
                 let status = match connected.servers.iter().find(|(name, _)| name == &server.name) {
                     _ if !trusted && *file == project_file => {
-                        "not started: this folder is not trusted (start rak here to be asked)".to_string()
+                        "not started: this folder is not trusted (run `rak` here and answer yes to trust it)".to_string()
                     }
                     Some((_, count)) => format!("✓ {count} tool{}", plural(*count)),
                     None => {
@@ -385,7 +404,7 @@ pub fn run(args: &[String]) -> ! {
             std::process::exit(0);
         }
         Some("-h" | "--help" | "help") | None => {
-            print!("{MCP_HELP}");
+            print!("{}", MCP_HELP.replace("{KNOWN}", &mcp::known::listing()));
             std::process::exit(0);
         }
         Some(other) => usage_error(&format!("rak mcp has add, list, remove, login and logout, not `{other}` (see rak mcp --help)")),
@@ -415,5 +434,9 @@ mod tests {
         assert_eq!(in_hand(&args(&["files", "--", "npx", "-y", "fs"])), None);
         assert_eq!(in_hand(&args(&["docs", "--url", "https://example.com/mcp"])), None);
         assert_eq!(in_hand(&args(&["files"])), None);
+        // A name rak knows is the new form too: it is shown and asked about.
+        assert_eq!(in_hand(&args(&["canva"])).as_deref(), Some("canva"));
+        assert_eq!(in_hand(&args(&["canva", "-y"])).as_deref(), Some("canva"));
+        assert_eq!(in_hand(&args(&["canva", "--url", "https://mcp.canva.com/mcp", "-y"])), None);
     }
 }

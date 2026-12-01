@@ -11,14 +11,21 @@ Talk mode is off unless you ask for it. A normal chat or one-off run has no extr
 Open one terminal per agent, in the same folder, and give each a name:
 
 ```bash
-rak --talk --name A -m glm-5.3-flash
+rak --talk --name A -m glm-5.3-flash --role builder
 ```
 
 ```bash
-rak --talk --name B -m deepseek-v4.1-flash --role "reviewer: tests the code, edits nothing"
+rak --talk --name B -m deepseek-v4.1-flash --role reviewer --check-only
 ```
 
-Then give each its own request, as in any chat. Each agent is told its name, who else is in the room and how to reach them. A good request says what this agent's part is and what to send the other:
+Two roles come with a job, so each agent knows its part:
+
+- **`builder`** does the work you ask for, sends the others what it built and which files to look at, waits for the review, and fixes what comes back until the reviewer answers PASS.
+- **`reviewer`** (or `checker`) waits for the builder, reads the change, runs the tests and the build, and answers **PASS** or **NEEDS CHANGES** with the problems, most serious first, with file and line. It never edits the project. Its chat starts with its request already typed ("Wait for the builder's message, then review what it built."): press Enter.
+
+So the builder needs only your task, and the reviewer needs only Enter. Any other `--role` (`"docs writer"`) is a label: the others see it, and the agent is told it. A role's first word counts, so `--role "reviewer: be strict about tests"` is a reviewer too.
+
+Without a role, or for anything more, give each its own request, as in any chat. Each agent is told its name, who else is in the room and how to reach them. A good request says what this agent's part is and what to send the other:
 
 > Build the CSV exporter in `src/export/`. When it works, send B what you built and which files to look at, then wait for its review and fix what it finds.
 
@@ -30,7 +37,7 @@ Two different models catch more of each other's mistakes than two copies of one.
 |---|---|---|
 | `--talk` | Join this folder's room | off |
 | `--name NAME` | This agent's name: up to 20 letters, digits, `-` or `_` | `agent-1`, `agent-2`, … |
-| `--role TEXT` | One line the other agents see next to the name | none |
+| `--role TEXT` | One line the other agents see next to the name; `builder` or `reviewer` also gives the agent that job | none |
 | `--talk-limit N` | Messages this agent may send; 0 for no limit | 40 |
 
 `--name`, `--role` and `--talk-limit` turn talk mode on by themselves. A name already in the room is refused.

@@ -484,6 +484,42 @@ pub fn join(project: &Path, name: Option<&str>, model: &str, role: &str, continu
     Ok(Arc::new(Member { room, me, quiet, beating: Mutex::new(Some(thread)), approved: AtomicBool::new(false) }))
 }
 
+/// A role rak knows: the job the agent is given, and the first request a
+/// chat starts with (filled in, for Enter) when there is one.
+#[derive(Debug, PartialEq)]
+pub struct Job {
+    pub job: &'static str,
+    pub first: Option<&'static str>,
+}
+
+const BUILDER: Job = Job {
+    job: "Your role is builder. Do the work the user asks for. When it works, send the other agents what you built and \
+          which files to look at, then wait for the review. Fix what it finds and send again, until the reviewer answers \
+          PASS. Then send your last message, with last set to true, and report to the user.",
+    first: None,
+};
+
+const REVIEWER: Job = Job {
+    job: "Your role is reviewer. Wait for a message saying what was built. Read the changed code, run the tests and the \
+          build, and try cases the tests miss. Never edit project files: report, and let the builder fix. Answer the \
+          builder with PASS as the first word when the work is right, or NEEDS CHANGES followed by the problems, most \
+          serious first, each with file and line. Never answer PASS for anything you did not check. After a PASS, set \
+          last to true.",
+    first: Some("Wait for the builder's message, then review what it built."),
+};
+
+/// Pure — unit-tested. The job for a role rak knows (builder, reviewer, or
+/// checker for a reviewer), from its first word: "reviewer: edits nothing"
+/// is a reviewer too. Any other role is only a label.
+pub fn job(role: &str) -> Option<Job> {
+    let first = role.split(|c: char| !c.is_alphanumeric()).find(|w| !w.is_empty())?.to_ascii_lowercase();
+    match first.as_str() {
+        "builder" => Some(BUILDER),
+        "reviewer" | "checker" => Some(REVIEWER),
+        _ => None,
+    }
+}
+
 /// What the model is told about the room, once, at the start.
 pub fn prompt_block(member: &Member, limit: usize) -> String {
     let others = member.others();
@@ -493,6 +529,13 @@ pub fn prompt_block(member: &Member, limit: usize) -> String {
         format!("In the room now: {}", others.iter().map(Present::label).collect::<Vec<_>>().join(", "))
     };
     let cap = if limit == 0 { String::new() } else { format!(" You may send {limit} messages in all, so make each one count.") };
+    // The agent is told its own role too, and a role rak knows brings its job.
+    let role = &member.me.role;
+    let mine = match (role.is_empty(), job(role)) {
+        (true, _) => String::new(),
+        (false, Some(Job { job, .. })) => format!("\n- The others see you as: {role}. {job}"),
+        (false, None) => format!("\n- The others see you as: {role}. Act on that."),
+    };
     format!(
         "\n\n# Other agents\nYou are {me}, one of several agents working in this project folder, each in its own session. You talk to \
          the others only with {SEND} and {WAIT}. {who}.\n\
@@ -501,7 +544,7 @@ pub fn prompt_block(member: &Member, limit: usize) -> String {
          - After you send a message that needs an answer, call {WAIT}. It returns the new messages, or tells you that \
          everyone else has left, or that nothing arrived in time; waiting again is fine.\n\
          - Never read or change files under .rak/talk: the two tools are the only way in.\n\
-         - When your part is done, send a final message with last set to true, then report to the user.{cap}",
+         - When your part is done, send a final message with last set to true, then report to the user.{cap}{mine}",
         me = member.me.name
     )
 }
@@ -1203,5 +1246,25 @@ mod tests {
         let _b = join(&project, Some("B"), "deepseek", "reviewer", false).unwrap();
         let both = prompt_block(&a, 40);
         assert!(both.contains("In the room now: B (deepseek, reviewer).") && both.contains("You may send 40 messages"), "{both}");
+        assert!(!both.contains("Your role"), "no role, no job: {both}");
+    }
+
+    #[test]
+    fn builder_and_reviewer_bring_a_job_and_any_other_role_is_told_as_a_label() {
+        assert_eq!(job("builder").unwrap().first, None);
+        assert!(job("Reviewer: tests the code, edits nothing").unwrap().job.contains("PASS"));
+        assert_eq!(job("checker"), job("reviewer"));
+        assert_eq!(job("reviewer").unwrap().first, Some("Wait for the builder's message, then review what it built."));
+        assert!(job("tests the code").is_none() && job("").is_none() && job(" : ").is_none());
+        // The reviewer's job asks for the verdict the room already reads.
+        assert!(is_pass("PASS: all 12 tests pass"));
+
+        let project = temp_dir("talk-roles");
+        let b = join(&project, Some("B"), "deepseek", "reviewer", false).unwrap();
+        let text = prompt_block(&b, 0);
+        assert!(text.contains("The others see you as: reviewer. Your role is reviewer.") && text.contains("NEEDS CHANGES"), "{text}");
+        let c = join(&project, Some("C"), "glm", "docs writer", false).unwrap();
+        let text = prompt_block(&c, 0);
+        assert!(text.contains("The others see you as: docs writer. Act on that.") && !text.contains("Your role is"), "{text}");
     }
 }

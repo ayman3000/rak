@@ -21,6 +21,7 @@
 mod client;
 mod config;
 pub mod find;
+pub mod known;
 pub mod oauth;
 
 #[cfg(unix)]

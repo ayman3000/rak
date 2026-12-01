@@ -14,8 +14,10 @@ pub const SKILLS_HELP: &str = "\
 rak skills — know-how the agent loads when a task needs it
 
   rak skills [list]                       the skills, and where each comes from
-  rak skills add URL|FILE [--project] [-y]
-                                          show a skill, then save it if you say yes
+  rak skills add URL|FILE|NAME [--project] [-y]
+                                          show a skill, then save it if you say yes;
+                                          a NAME alone (pdf, docx, xlsx, …) is one
+                                          of Anthropic's skills
   rak skills remove NAME [--project]      delete one you saved, with its files
 
 OPTIONS
@@ -61,7 +63,7 @@ pub fn run(args: &[String]) -> ! {
             print_list(&on, &off, color);
         }
         Some("add") => {
-            let [source] = words.as_slice() else { usage_error("rak skills add needs one URL or file (see rak skills --help)") };
+            let [source] = words.as_slice() else { usage_error("rak skills add needs one URL, file or name (see rak skills --help)") };
             if project {
                 // The person adds it to this folder: it is theirs to trust.
                 super::trust::remember(&cwd);
@@ -138,12 +140,38 @@ pub fn print_list(skills: &[Skill], off: &[Skill], color: bool) {
     println!("{}", dim("Add one: rak skills add URL, or ask the agent to write one with you. Remove one: rak skills remove NAME."));
 }
 
+/// Where a skill named alone comes from.
+const ANTHROPIC_SKILLS: &str = "https://github.com/anthropics/skills";
+
+/// Pure — unit-tested. The page of a skill named alone ("pdf", "docx") in
+/// Anthropic's skills repository. A web address, a path, or a name that is
+/// also a file here is left as it is.
+pub fn by_name(source: &str, is_a_file_here: bool) -> Option<String> {
+    let name = source.trim();
+    let bare = !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    (bare && !is_a_file_here).then(|| format!("{ANTHROPIC_SKILLS}/tree/main/skills/{name}"))
+}
+
 /// `add` for everything an address stands for: one skill, or every skill in
 /// a GitHub repository (or folder of skills), each shown and asked about in
 /// turn. Returns the ones saved. One that can't be read is said and skipped
 /// when there are several.
 pub fn add_all(source: &str, folder: &Path, yes: bool, color: bool) -> Result<Vec<Skill>, String> {
-    let sources = if source.starts_with("https://") { fetch::expand(source)? } else { vec![source.to_string()] };
+    // A bare name ("pdf") is a skill from Anthropic's repository.
+    let named = by_name(source, Path::new(source).exists());
+    let source = named.as_deref().unwrap_or(source);
+    let sources = if source.starts_with("https://") {
+        fetch::expand(source).map_err(|why| match &named {
+            Some(_) if why.contains("no skill found") => format!(
+                "Anthropic's skills have none called {}. They are listed at {ANTHROPIC_SKILLS}, and rak skills add {ANTHROPIC_SKILLS} offers each",
+                source.rsplit('/').next().unwrap_or(source)
+            ),
+            Some(_) => format!("{why}. Anthropic's skills are listed at {ANTHROPIC_SKILLS}"),
+            None => why,
+        })?
+    } else {
+        vec![source.to_string()]
+    };
     if let [only] = sources.as_slice() {
         return Ok(add(only, folder, yes, color)?.into_iter().collect());
     }
@@ -261,4 +289,22 @@ pub fn add(source: &str, folder: &Path, yes: bool, color: bool) -> Result<Option
     let note = if replaced.is_some() { " (it replaces your earlier one)" } else { "" };
     println!("Saved {}{note}.", short_path(&skill.file.to_string_lossy(), &home(), 70));
     Ok(Some(skill))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bare_name_is_a_skill_from_anthropics_repository_and_anything_else_is_left_alone() {
+        assert_eq!(by_name("pdf", false).as_deref(), Some("https://github.com/anthropics/skills/tree/main/skills/pdf"));
+        assert_eq!(
+            by_name("frontend-design", false).as_deref(),
+            Some("https://github.com/anthropics/skills/tree/main/skills/frontend-design")
+        );
+        assert_eq!(by_name("pdf", true), None, "a file called pdf here wins");
+        for other in ["https://github.com/o/r", "./deploy.md", "deploy.md", "Deploy", "a/b", ""] {
+            assert_eq!(by_name(other, false), None, "{other}");
+        }
+    }
 }

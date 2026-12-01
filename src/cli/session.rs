@@ -847,7 +847,8 @@ pub fn run(mut o: Options) -> i32 {
         mcp_problems,
         server_of,
         continued_note: None,
-        next_line: None,
+        // A reviewer's first request is ready in its chat: Enter sends it.
+        next_line: talk.as_ref().and_then(|m| rak::talk::job(&m.me.role)).and_then(|j| j.first).map(str::to_string),
         granted,
         mcp_pending,
         mcp_sign_in,
@@ -1403,6 +1404,24 @@ pub fn login_mcp_in_chat(s: &mut Session, name: &str, color: bool) {
     finish_mcp(s);
 }
 
+/// Pure — unit-tested. An error with what to do next, when rak can tell:
+/// a model name the provider doesn't know says how to see the right names.
+pub fn with_next_step(problem: &str, chat: bool) -> String {
+    let lower = problem.to_ascii_lowercase();
+    let unknown_model = lower.contains("model")
+        && ["not found", "does not exist", "no such model", "unknown model", "model_not_found", "invalid model", "not a valid model"]
+            .iter()
+            .any(|sign| lower.contains(sign));
+    if !unknown_model || problem.ends_with(rak::fallback::DECLINED) {
+        return problem.to_string();
+    }
+    if chat {
+        format!("{problem}. Check the model's name: /models lists this provider's models, and /model picks one")
+    } else {
+        format!("{problem}. Check the model's name (-m NAME); in a chat, /models lists this provider's models")
+    }
+}
+
 pub fn run_one(s: &mut Session, task: &str) -> Outcome {
     finish_mcp(s);
     join_signed_in(s);
@@ -1450,7 +1469,7 @@ pub fn run_one(s: &mut Session, task: &str) -> Outcome {
     };
     let problem = match &outcome {
         Outcome::Done => None,
-        Outcome::Failed(why) => Some(why.clone()),
+        Outcome::Failed(why) => Some(with_next_step(why, s.ui.borrow().chat)),
         Outcome::Refused { tool } if s.ui.borrow().chat => {
             Some(format!("stopped: you said no to {tool}. Nothing was changed by it — say what to do instead."))
         }
@@ -1584,6 +1603,17 @@ pub fn outcome_name(outcome: &Outcome) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_unknown_model_says_how_to_find_the_right_name_and_other_errors_are_left_alone() {
+        let ollama = "the model server answered 404: model 'kimi-k2.6:cloud' not found";
+        assert!(super::with_next_step(ollama, true).ends_with("/models lists this provider's models, and /model picks one"));
+        assert!(super::with_next_step(ollama, false).contains("-m NAME"));
+        let other = "the model server answered 500: overloaded";
+        assert_eq!(super::with_next_step(other, true), other);
+        let file = "cannot read notes.md: not found";
+        assert_eq!(super::with_next_step(file, false), file);
+    }
+
     #[test]
     fn a_run_ended_on_wait_only_when_the_last_tool_call_was_a_wait() {
         let call = |name: &str| serde_json::json!({ "role": "assistant", "tool_calls": [{ "function": { "name": name } }] });

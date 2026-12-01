@@ -10,7 +10,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("/effort [level]", "show or switch the reasoning effort (no level: pick from a list)"),
     ("/add-dir [path]", "let the agent read and write in another folder, for this chat"),
     ("/tools", "list the tools the agent can use; /tools remove NAME deletes one of your own"),
-    ("/mcp", "the MCP servers and their tools; /mcp add adds one (paste its JSON or its page's address); /mcp login NAME signs in to one in your browser"),
+    ("/mcp", "the MCP servers and their tools; /mcp add adds one (a name such as canva, its JSON or its page's address); /mcp login NAME signs in to one in your browser"),
     ("/resume", "this folder's saved chats; /resume N picks one up"),
     ("/skills", "pick a skill and type your request (each is a command too: /NAME); /skills list, add URL, remove NAME, off NAME, on NAME"),
     ("/init", "set up this project's notes in rak/ (or bring them up to date)"),

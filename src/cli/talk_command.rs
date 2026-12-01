@@ -10,11 +10,15 @@ rak talk — agents in one folder, messaging each other
 
 Start one rak session per agent, in the same folder, each in its own terminal:
 
-  rak --talk --name A -m MODEL
-  rak --talk --name B -m OTHER-MODEL --role \"reviewer: tests the code, edits nothing\"
+  rak --talk --name A -m MODEL --role builder
+  rak --talk --name B -m OTHER-MODEL --role reviewer --check-only
 
 Each agent gets two tools, send_message and wait_message, and is told who else
-is in the room. Give each its own request as usual. A message from another
+is in the room. Give each its own request as usual. Two roles come with a job:
+a builder builds, sends its work and fixes what comes back until PASS; a
+reviewer waits, runs the tests and answers PASS or NEEDS CHANGES, editing
+nothing (its chat starts with that request ready: press Enter). Any other
+--role is a label the others see. A message from another
 agent is never taken as yours: each agent still asks you before it edits or
 runs anything.
 

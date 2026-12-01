@@ -136,17 +136,35 @@ pub fn decide(project: &Path, forced: bool, can_ask: bool, color: bool) -> (bool
             return (true, None);
         }
     }
-    let note = format!(
-        "Not using this folder's own rak settings ({}): it is not trusted. Start rak here in a terminal to be asked, \
-         or pass --trust.",
-        brings.iter().map(|l| l.split([':', ' ']).next().unwrap_or(l).to_string()).collect::<Vec<_>>().join(", ")
-    );
-    (false, Some(note))
+    let items = brings.iter().map(|l| l.split([':', ' ']).next().unwrap_or(l).to_string()).collect::<Vec<_>>().join(", ");
+    (false, Some(untrusted_note(&items, can_ask)))
+}
+
+/// Pure — unit-tested. Why a folder's own settings are left out, and how to
+/// use them: after a no at the question, it is asked again next time; with
+/// nobody to ask, `rak` in a terminal asks, or --trust uses them once.
+pub fn untrusted_note(items: &str, was_asked: bool) -> String {
+    if was_asked {
+        format!("Not using this folder's own rak settings ({items}). rak asks again next time; --trust uses them for one run.")
+    } else {
+        format!(
+            "Not using this folder's own rak settings ({items}): it is not trusted. Run `rak` here in a terminal to be asked, \
+             or pass --trust for one run."
+        )
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_note_after_a_no_says_rak_asks_again_and_without_a_terminal_how_to_be_asked() {
+        let after_no = untrusted_note(".rak/mcp.json", true);
+        assert!(after_no.contains("rak asks again next time") && after_no.contains("--trust"), "{after_no}");
+        let unattended = untrusted_note(".env", false);
+        assert!(unattended.contains("Run `rak` here in a terminal") && unattended.contains("--trust"), "{unattended}");
+    }
 
     fn temp_dir(label: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("rak-test-{label}-{}", std::process::id()));

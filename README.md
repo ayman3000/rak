@@ -36,17 +36,19 @@ curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh | sh
 
 ## What's new
 
-**v0.1.0-alpha.49** (2026-12-01)
+**v0.1.0-alpha.50** (2026-12-01): easier to use
 
-- **Sign in to MCP servers in your browser.** A server at a web address that asks you to sign in (Canva, say) now connects: `rak mcp login canva` opens your browser, you sign in and allow rak, and its tools load. Adding the server (`rak mcp add`, or `/mcp add` in a chat) opens the browser at once, with no extra question; in a script it only says to run `rak mcp login NAME`. Then ask in plain words, for example: "Make a folder in Canva called Launch, then list my designs from this week." See [Signing in](docs/mcp.md#signing-in).
-- **Safe by default.** rak registers itself with the server's sign-in and uses PKCE; the token works for that one server only. Tokens are kept in `~/.config/rak/mcp-auth.json`, readable by you only, and renewed by themselves. `rak mcp logout NAME` forgets a sign-in.
-- **Clear messages.** A server that wants a sign-in says so and names the command, instead of "rak cannot sign in yet".
-- **Talk:** a one-shot session's last answer reaches the room even when it was never sent, and a run that ends on the wait that brought a final PASS counts as done.
-- Tried for real with Canva: signed in, and its 44 tools connected. Costs 66 KB of binary (1.9%); start-up unchanged.
+- **MCP servers by name.** `rak mcp add canva` needs no address: rak knows `canva`, `chrome-devtools`, `linear`, `notion`, `paypal`, `playwright` and `sentry`, shows what it will add and asks, and the web ones open your browser to sign in. `/mcp add canva` works in a chat. See [Adding one](docs/mcp.md#adding-one).
+- **Skills by name.** `rak skills add pdf` fetches that skill from [Anthropic's skills](https://github.com/anthropics/skills), with the files it ships; `docx`, `xlsx`, `frontend-design` and the rest work the same.
+- **Talk roles with a job.** `--role builder` builds, sends its work and fixes what comes back until PASS; `--role reviewer` waits, runs the tests and answers PASS or NEEDS CHANGES without editing. A reviewer's chat starts with its request already typed, so the second terminal needs only Enter. Each agent is now told its own role. See [Start a room](docs/talk.md#start-a-room).
+- **Errors that say what to do next.** A model name the provider doesn't know points to `/models` (or `-m NAME`); a folder that isn't trusted says to run `rak` there and answer yes, and after a no it says rak asks again next time.
+- **Fixed:** `rak mcp add NAME --url URL -y` no longer fails with "give a program or --url, not both".
+- Costs 64 bytes of binary; start-up unchanged (about 2.8 ms on a Mac).
 
 <details>
 <summary><b>Earlier releases</b></summary>
 
+- **alpha.49:** sign in to MCP servers in your browser: `rak mcp login NAME` (and adding a server that asks for it) opens the browser, tokens are kept readable by you only and renewed by themselves, `rak mcp logout NAME` forgets one. Tried with Canva: 44 tools connected. See [Signing in](docs/mcp.md#signing-in).
 - **alpha.48:** sub-agents that do the work: helpers with `writes` edit and run commands in their own paths only; a summary line per helper; `--check-only` for a reviewer that can't edit; the agent knows when to split work. See [Writing helpers](docs/tools.md#writing-helpers).
 - **alpha.47:** agents that talk to each other: `rak --talk --name A` and `--name B` in two terminals, with `send_message` and `wait_message`; `rak talk log`, `who` and `say` to watch and join in; a message is never permission. See [Agents that talk to each other](docs/talk.md).
 - **alpha.46:** a chat says in one line when a newer rak is out, without slowing start-up (`RAK_UPDATE_CHECK=0` turns it off); switch a skill off without deleting it (`/skills off NAME`, or just say it); a binary 17% smaller.
@@ -205,7 +207,7 @@ Everything rak does, grouped by what it is for. The details are in the [docs](#d
 - **Images.** Paste a screenshot with Ctrl+V or drop in a path. A model that can see gets it directly; for one that can't, a vision model you set in the `.env` describes it ([how](docs/usage.md#images)).
 - **Servers in the background.** The agent can start a dev server and keep working; `/jobs` lists and stops them, and a chat that ends with some still running asks first.
 - **Web access:** `fetch_url` reads a page, and `web_search` searches when you give a Tavily key.
-- **Agents that talk to each other.** Start two sessions in one folder with `--talk --name A` and `--talk --name B`, each on its own model, and they message each other: one builds, the other reviews. `rak talk log` shows the conversation ([how](docs/talk.md)).
+- **Agents that talk to each other.** Start two sessions in one folder with `--talk --name A --role builder` and `--talk --name B --role reviewer`, each on its own model, and they message each other: one builds, the other reviews and answers PASS or NEEDS CHANGES. `rak talk log` shows the conversation ([how](docs/talk.md)).
 
 ### A chat that is pleasant to use
 
@@ -226,7 +228,7 @@ Everything rak does, grouped by what it is for. The details are in the [docs](#d
 ### Learns as it goes
 
 - **Project notes** in `rak/`: what the project is, a roadmap and a journal kept current after each request that changed something.
-- **Skills:** know-how in Markdown that the agent loads when a task matches, or that you run by name (`/sdd-plan …`: every skill is a chat command). It writes new ones with you, keeps lessons after you correct it, adds skills from a URL, or every skill in a GitHub repository (`rak skills add …`), and removes them (`/skills remove NAME`), in both SwiftAgentKit's and Claude's Agent Skills format.
+- **Skills:** know-how in Markdown that the agent loads when a task matches, or that you run by name (`/sdd-plan …`: every skill is a chat command). It writes new ones with you, keeps lessons after you correct it, adds skills by name (`rak skills add pdf`, from Anthropic's skills), from a URL, or every skill in a GitHub repository (`rak skills add …`), and removes them (`/skills remove NAME`), in both SwiftAgentKit's and Claude's Agent Skills format.
 - **`remember`** keeps one-line notes for later sessions; **routines** replay steps that worked, with no model calls between them.
 
 ### Stays in your control
@@ -240,7 +242,7 @@ Everything rak does, grouped by what it is for. The details are in the [docs](#d
 ### Extends and embeds
 
 - **[Tools of your own](#make-your-own-tools):** ask for one and rak writes it, shows it and asks. One script per tool, keys kept out of the script, and `rak update` leaves them alone.
-- **MCP servers,** added from the JSON on a server's page, from the page's address (`rak mcp add https://github.com/…`), or by a few questions, in the same `mcp.json` shape as Claude Code and Cursor. A server that asks you to sign in (Canva, say) gets one in your browser with `rak mcp login NAME`. Large servers load their tools only when needed.
+- **MCP servers,** added by name (`rak mcp add canva`), from the JSON on a server's page, from the page's address (`rak mcp add https://github.com/…`), or by a few questions, in the same `mcp.json` shape as Claude Code and Cursor. A server that asks you to sign in (Canva, say) gets one in your browser with `rak mcp login NAME`. Large servers load their tools only when needed.
 - **Scripts and CI:** `--json` output, `--log` of every step, clear exit codes, and progress on stderr so stdout holds only the answer.
 - **A Rust library:** the agent loop, tools and providers with no terminal code, for your own agent.
 - **`rak update`** installs the newest release in place, checked against its SHA-256. A chat says in one line when a newer release is out, from a once-a-day check that never delays the prompt.

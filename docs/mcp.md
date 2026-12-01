@@ -7,6 +7,7 @@ Tools from outside rak come through the [Model Context Protocol](https://modelco
 Most servers' pages show a block of JSON to "add to your MCP client". rak takes it in whichever way is easiest:
 
 ```bash
+rak mcp add canva                                                    # a server rak knows by name
 rak mcp add                                                          # paste the JSON, or the page's address, or answer questions
 rak mcp add https://github.com/ChromeDevTools/chrome-devtools-mcp    # read it from the page
 rak mcp add '{ "mcpServers": { "files": { "command": "npx", "args": ["-y", "fs-mcp", "."] } } }'
@@ -22,11 +23,12 @@ This is a program rak will start on your machine. It is downloaded when it start
 Add it? y: for all projects · p: this project only · n: no ›
 ```
 
+- **By name:** rak knows a few servers by name, so there is no address to look up: `canva`, `chrome-devtools`, `linear`, `notion`, `paypal`, `playwright` and `sentry` (`rak mcp --help` lists them). The web ones ask you to sign in, and your browser opens for it. A name rak doesn't know says so and lists these.
 - **A page with several configs** (one per client, or with options) lists them numbered for you to pick. Repeats of the same one are shown once.
 - **A value the page left blank** (`<YOUR_API_KEY>`, `/path/to/project`) is asked for; a key is typed without showing.
 - **Nothing found?** Some pages have no JSON, or keep it elsewhere. rak says so and asks you to paste it, or press Enter to answer three questions: a name, the command or web address, and any variables it needs.
 - **In a chat,** `/mcp add` does the same, and the server's tools are usable at once, with no restart.
-- **In a script,** `-y` skips the question when the source names one server with nothing to fill in; `rak mcp add -` reads the JSON from a pipe.
+- **In a script,** `-y` skips the question when the source names one server with nothing to fill in; `rak mcp add -` reads the JSON from a pipe. `-y` may also come after `NAME --url URL`, where it changes nothing.
 
 Or name it yourself, or edit the file:
 

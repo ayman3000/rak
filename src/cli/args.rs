@@ -94,7 +94,9 @@ TALK (several rak sessions in one folder, messaging each other)
       --talk              join this folder's room: the agent gets send_message and
                           wait_message, and sees who else is there
       --name NAME         this agent's name in the room (default agent-1, agent-2, …)
-      --role TEXT         one line the other agents see next to the name
+      --role TEXT         one line the other agents see next to the name;
+                          builder or reviewer also gives the agent that job
+                          (a reviewer's chat starts with its request ready)
       --talk-limit N      messages this agent may send (default 40; 0: no limit)
   --name, --role and --talk-limit turn talk mode on. Start one session per
   agent, each in its own terminal; `rak talk log` shows the conversation.

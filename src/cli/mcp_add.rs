@@ -93,7 +93,14 @@ fn candidates(source: &str, windows: bool, h: &mut Hands) -> Result<(Vec<ServerC
     if source.contains('{') {
         return Ok((find::servers_in(source, windows), String::new()));
     }
-    Err("that is neither JSON nor a web address (http or https)".to_string())
+    if let Some(server) = rak::mcp::known::known(source) {
+        let name = server.name.clone();
+        return Ok((vec![server], name));
+    }
+    Err(format!(
+        "no server called {source} on rak's list. Give the server's page address or its JSON. rak knows these by name: {}",
+        rak::mcp::known::names().join(", ")
+    ))
 }
 
 /// A server from a few questions. None: the person stopped.
@@ -170,7 +177,13 @@ pub fn choose(req: &Request, h: &mut Hands) -> Result<Vec<Chosen>, String> {
             }
         }
         let (servers, name) = candidates(&source, req.windows, h)?;
-        from = if source.contains('{') { "what you pasted".to_string() } else { source.clone() };
+        from = if source.contains('{') {
+            "what you pasted".to_string()
+        } else if rak::mcp::known::known(&source).is_some() {
+            "rak's list of known servers".to_string()
+        } else {
+            source.clone()
+        };
         if !servers.is_empty() {
             (found, spare_name) = (servers, name);
             break;
@@ -370,6 +383,18 @@ mod tests {
     }
 
     #[test]
+    fn a_known_name_is_shown_and_asked_about_without_fetching_and_an_unknown_one_lists_them() {
+        let (result, heard) = run(request("canva"), &["y"], Err("unused"));
+        let chosen = result.unwrap();
+        assert_eq!(chosen[0].server.name, "canva");
+        assert!(heard.contains("rak's list of known servers") && heard.contains("https://mcp.canva.com/mcp"), "{heard}");
+        assert!(!heard.contains("FETCH"), "{heard}");
+        let (result, _) = run(request("nonesuch"), &[], Err("unused"));
+        let why = result.unwrap_err();
+        assert!(why.contains("no server called nonesuch on rak's list") && why.contains("canva"), "{why}");
+    }
+
+    #[test]
     fn pasted_json_is_read_over_several_lines_and_a_replacement_is_said() {
         let mut req = request("");
         req.have = vec!["chrome-devtools".into()];
@@ -452,6 +477,6 @@ mod tests {
         let mut empty = request("");
         empty.can_ask = false;
         assert!(run(empty, &[], Err("unused")).0.is_err());
-        assert!(run(request("just some words"), &[], Err("unused")).0.unwrap_err().contains("neither JSON nor a web address"));
+        assert!(run(request("just some words"), &[], Err("unused")).0.unwrap_err().contains("on rak's list"));
     }
 }

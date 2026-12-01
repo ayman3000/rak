@@ -822,6 +822,7 @@ pub fn run_command(s: &mut Session, line: &str) -> bool {
                 println!("{}", dim("No MCP servers. Add one here:"));
                 println!("{}", dim("  /mcp add            paste the JSON from the server's page, or its address"));
                 println!("{}", dim("  /mcp add https://github.com/ChromeDevTools/chrome-devtools-mcp"));
+                println!("{}", dim(&format!("  /mcp add canva       by name: {}", rak::mcp::known::names().join(", "))));
             }
             for (server, count) in &s.mcp_servers {
                 println!(
