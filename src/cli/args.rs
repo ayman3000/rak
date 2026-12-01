@@ -18,6 +18,8 @@ USAGE
   rak login chatgpt               sign in with ChatGPT, to use your ChatGPT plan (the
                                   chatgpt provider); rak logout chatgpt signs out
   rak mcp add|list|remove         tools from MCP servers (see `rak mcp --help`)
+  rak mcp login NAME              sign in to an MCP server that asks for it (your browser
+                                  opens); rak mcp logout NAME forgets it
   rak talk log|who|say|clear      the room of agents started with --talk (see `rak talk --help`)
 
 MODEL

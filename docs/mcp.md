@@ -42,4 +42,21 @@ rak mcp remove files
 - **Approval:** a tool the server marks read-only runs freely; any other asks first (`s` at the prompt allows all of that server's tools for the session). `--read-only` keeps only read-only tools; `--no-mcp` leaves servers out.
 - **Large servers load when needed.** Tool descriptions are sent on every call, so a server whose descriptions pass about 1,000 tokens is named in one line instead, and its tools are sent only after the model calls `load_tools` for it.
 - **A project's servers wait for trust.** A `./.rak/mcp.json` that came with a cloned repository is used only once you trust the folder (see [Safety](safety.md)).
-- **Not there yet:** OAuth sign-in (a key in a header works), and MCP prompts and resources.
+- **Not there yet:** MCP prompts and resources.
+
+## Signing in
+
+Some servers at a web address ask you to sign in first: Canva, for example. rak says so, and one command opens your browser:
+
+```bash
+rak mcp add canva --url https://mcp.canva.com/mcp   # in a terminal, your browser opens to sign in
+rak mcp login canva                                 # sign in (again) at any time
+rak mcp logout canva                                # forget the sign-in
+```
+
+- **No extra step.** Adding a server that wants a sign-in opens your browser at once, after the usual question about saving it. In a script or CI, where no one can use a browser, nothing waits: rak says `needs a sign-in` and to run `rak mcp login NAME`.
+- **In a chat,** `/mcp add` signs in the same way, and `/mcp login canva` signs in again; the server's tools join that chat. A sign-in made from the shell (`rak mcp login`) also reaches an open chat: the waiting server is tried again before your next request.
+- **What happens:** rak finds the server's sign-in page from its own description, registers itself there as "rak", and opens your browser. After you allow it, the browser comes back to rak on 127.0.0.1 and rak connects. This is the sign-in the MCP specification describes (OAuth 2.1 with PKCE); the token it gets works for that one server only.
+- **The tokens** are kept in `~/.config/rak/mcp-auth.json`, readable by you only. rak renews them before they end. When a sign-in can no longer be renewed, the server says `needs a sign-in` again and `rak mcp login NAME` fixes it.
+- **A key instead:** a server that gives you a key takes it in a header (`-H 'Authorization: Bearer KEY'`); rak then sends that key and never asks for a sign-in.
+- **On a remote machine,** the browser must reach that machine's 127.0.0.1: open the address rak prints on a computer that can, after forwarding the port with `ssh -L`.

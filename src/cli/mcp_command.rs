@@ -1,4 +1,5 @@
-//! `rak mcp add|list|remove`: edits the list of MCP servers from the shell.
+//! `rak mcp add|list|remove|login|logout`: the list of MCP servers, from the
+//! shell, and signing in to the ones that ask for it.
 
 use super::args::usage_error;
 use super::settings::config_dir;
@@ -19,10 +20,22 @@ rak mcp — tools from MCP servers
   rak mcp add NAME [options] --url URL            a server at a web address
   rak mcp list                                    the servers, and whether each connects
   rak mcp remove NAME [--project]
+  rak mcp login NAME                              sign in to a server that asks for it
+                                                  (Canva, say): your browser opens
+  rak mcp logout NAME                             forget that sign-in
 
 rak shows what it found and asks before it saves: a server is a program that
 runs on your machine. In a chat, /mcp add does the same and the server's tools
 are usable at once.
+
+SIGNING IN
+A server at a web address may ask you to sign in (it answers 401). rak then
+says so, and `rak mcp login NAME` opens your browser to sign in there; rak
+waits for the browser on 127.0.0.1 and connects. In a terminal, rak mcp add
+does this at once; in a chat, /mcp add does too, and /mcp login NAME signs in
+again. In a script, rak only says to run rak mcp login NAME. rak registers itself
+with the server's sign-in (OAuth, with PKCE), keeps the tokens in
+~/.config/rak/mcp-auth.json, readable by you only, and renews them by itself.
 
 OPTIONS FOR add
   -e, --env KEY=VALUE     an environment variable for the program (repeatable)
@@ -37,6 +50,7 @@ EXAMPLES
   rak mcp add https://github.com/ChromeDevTools/chrome-devtools-mcp
   rak mcp add files -- npx -y @modelcontextprotocol/server-filesystem .
   rak mcp add docs --url https://example.com/mcp -H 'Authorization: Bearer KEY'
+  rak mcp add canva --url https://mcp.canva.com/mcp      (then sign in)
 
 You can also edit the files yourself: ~/.config/rak/mcp.json for all projects
 and ./.rak/mcp.json for one, in the shape Claude Code and Cursor use, so an
@@ -83,7 +97,47 @@ pub fn names_in(files: &[PathBuf]) -> Vec<String> {
     mcp::load(files).0.into_iter().map(|(server, _)| server.name).collect()
 }
 
-/// `rak mcp add|list|remove`: edits the list of MCP servers. Never returns.
+/// The server named `name` in these files. A project's servers count only in
+/// a trusted folder.
+fn find_server(name: &str, files: &[PathBuf], cwd: &std::path::Path) -> Result<mcp::ServerConfig, String> {
+    let trusted = super::trust::is_trusted(cwd);
+    let (servers, _) = mcp::load(files);
+    match servers.into_iter().find(|(server, _)| server.name == name) {
+        Some((_, file)) if !trusted && file == files[0] => {
+            Err(format!("{name} is in this project's {}, and this folder is not trusted yet (start rak here to be asked)", file.display()))
+        }
+        Some((server, _)) => Ok(server),
+        None => Err(format!("no server named {name} (rak mcp list shows them)")),
+    }
+}
+
+/// Pure — unit-tested. Whether a server just added that wants a sign-in
+/// gets one at once: only with someone at the terminal to use the browser.
+/// Otherwise (a script, CI) nothing waits; the problem line says to run
+/// `rak mcp login NAME`.
+pub fn signs_in_at_once(wanting: usize, stdin_terminal: bool, stderr_terminal: bool) -> bool {
+    wanting > 0 && stdin_terminal && stderr_terminal
+}
+
+/// Signs in, in the browser, to each server that wants it, with no question
+/// first: adding it was the yes. Returns whether any sign-in was made.
+fn sign_in_at_once(servers: &[mcp::ServerConfig], color: bool) -> bool {
+    use std::io::IsTerminal;
+    if !signs_in_at_once(servers.len(), std::io::stdin().is_terminal(), std::io::stderr().is_terminal()) {
+        return false;
+    }
+    let mut any = false;
+    for server in servers {
+        println!("{} needs you to sign in.", server.name);
+        match super::mcp_login::sign_in(server, color, &|| false) {
+            Ok(_) => any = true,
+            Err(why) => println!("Not signed in: {why}. Later: rak mcp login {}", server.name),
+        }
+    }
+    any
+}
+
+/// `rak mcp add|list|remove|login|logout`. Never returns.
 pub fn run(args: &[String]) -> ! {
     // Ctrl-C while servers are being tried quits, stopping them first.
     super::signals::install(Stop::new());
@@ -124,7 +178,11 @@ pub fn run(args: &[String]) -> ! {
             }
             let saved = save(chosen, &project_file, &user_file, &cwd).unwrap_or_else(|why| fail(why));
             // Try them now, so a mistake shows here and not in the next chat.
-            let connected = mcp::connect_all(&saved, &cwd, false, &Stop::new());
+            let mut connected = mcp::connect_all(&saved, &cwd, false, &Stop::new());
+            if sign_in_at_once(&connected.sign_in, color) {
+                drop(connected);
+                connected = mcp::connect_all(&saved, &cwd, false, &Stop::new());
+            }
             for (name, count) in &connected.servers {
                 println!("{name} connected: {count} tool{}", plural(*count));
             }
@@ -194,7 +252,15 @@ pub fn run(args: &[String]) -> ! {
             println!("{} {name} in {}", if replaced { "Replaced" } else { "Added" }, file.display());
 
             // Try it now, so a typo shows here and not in the next chat.
-            let connected = mcp::connect_all(&[server], &cwd, false, &Stop::new());
+            let mut connected = mcp::connect_all(std::slice::from_ref(&server), &cwd, false, &Stop::new());
+            let color = {
+                use std::io::IsTerminal;
+                std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none()
+            };
+            if sign_in_at_once(&connected.sign_in, color) {
+                drop(connected);
+                connected = mcp::connect_all(&[server], &cwd, false, &Stop::new());
+            }
             let code = match connected.problems.first() {
                 Some(problem) => {
                     println!("It is saved, but it did not connect: {problem}");
@@ -263,8 +329,18 @@ pub fn run(args: &[String]) -> ! {
             let Some(name) = args[1..].iter().find(|a| !a.starts_with('-')) else { usage_error("rak mcp remove needs a name") };
             let (file, other, other_flag) =
                 if project { (project_file, user_file, "without --project") } else { (user_file, project_file, "with --project") };
+            let address = std::fs::read_to_string(&file).ok().and_then(|text| mcp::parse_config(&text).ok()).and_then(|list| {
+                list.into_iter().find(|s| &s.name == name).and_then(|s| match s.transport {
+                    mcp::Transport::Http { url, .. } => Some(url),
+                    mcp::Transport::Stdio { .. } => None,
+                })
+            });
             if mcp::remove_from_file(&file, name).unwrap_or_else(|why| fail(why)) {
                 println!("Removed {name} from {}", file.display());
+                // Its sign-in goes with it.
+                if let Some(url) = address {
+                    super::mcp_login::forget(&url);
+                }
                 std::process::exit(0);
             }
             let elsewhere = std::fs::read_to_string(&other)
@@ -276,17 +352,57 @@ pub fn run(args: &[String]) -> ! {
             }
             fail(format!("no server named {name} in {}", file.display()));
         }
+        Some("login") => {
+            let Some(name) = args.get(1).filter(|a| !a.starts_with('-')) else { usage_error("rak mcp login needs a server's name") };
+            let server = find_server(name, &files, &cwd).unwrap_or_else(|why| fail(why));
+            use std::io::IsTerminal;
+            let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+            match super::mcp_login::sign_in(&server, color, &|| false) {
+                Ok(true) => println!("Signed in to {name}."),
+                Ok(false) => println!("{name} did not ask for a sign-in."),
+                Err(why) => fail(why),
+            }
+            let connected = mcp::connect_all(&[server], &cwd, false, &Stop::new());
+            let code = match connected.problems.first() {
+                Some(problem) => {
+                    println!("It did not connect: {problem}");
+                    1
+                }
+                None => {
+                    let names: Vec<&str> = connected.tools.iter().map(|t| t.name()).collect();
+                    println!("Connected: {} tool{} — {}", names.len(), plural(names.len()), cut(&names.join(", "), 160));
+                    println!("Its tools are in your next chat (in a chat that is open, they join before your next request).");
+                    0
+                }
+            };
+            drop(connected);
+            std::process::exit(code);
+        }
+        Some("logout") => {
+            let Some(name) = args.get(1).filter(|a| !a.starts_with('-')) else { usage_error("rak mcp logout needs a server's name") };
+            let server = find_server(name, &files, &cwd).unwrap_or_else(|why| fail(why));
+            println!("{}", super::mcp_login::sign_out(&server).unwrap_or_else(|why| fail(why)));
+            std::process::exit(0);
+        }
         Some("-h" | "--help" | "help") | None => {
             print!("{MCP_HELP}");
             std::process::exit(0);
         }
-        Some(other) => usage_error(&format!("rak mcp has add, list and remove, not `{other}` (see rak mcp --help)")),
+        Some(other) => usage_error(&format!("rak mcp has add, list, remove, login and logout, not `{other}` (see rak mcp --help)")),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_server_that_wants_a_sign_in_gets_one_at_once_only_at_a_terminal() {
+        assert!(signs_in_at_once(1, true, true));
+        assert!(!signs_in_at_once(0, true, true), "nothing wants one");
+        assert!(!signs_in_at_once(1, false, true), "a pipe or a script: no waiting for a browser");
+        assert!(!signs_in_at_once(1, true, false), "output captured (CI)");
+    }
 
     #[test]
     fn an_address_json_a_pipe_or_nothing_is_the_new_form_and_a_name_is_the_old() {

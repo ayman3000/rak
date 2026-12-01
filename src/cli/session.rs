@@ -71,6 +71,12 @@ pub struct Session {
     /// MCP servers still connecting: a chat shows its prompt first, and
     /// `finish_mcp` brings their tools in before the first request.
     pub mcp_pending: Option<mcp::Connecting>,
+    /// MCP servers that did not connect because they want a sign-in. They are
+    /// tried again before a request once the sign-ins file has changed (a
+    /// `/mcp login`, or `rak mcp login` run anywhere), and their tools join.
+    pub mcp_sign_in: Vec<mcp::ServerConfig>,
+    /// When that file was last changed, as seen when they failed.
+    pub mcp_auth_seen: Option<std::time::SystemTime>,
     /// Where chats are saved (`~/.config/rak/sessions`), this project's folder
     /// in it, and this chat's id.
     pub sessions_dir: Option<PathBuf>,
@@ -730,7 +736,12 @@ pub fn run(mut o: Options) -> i32 {
         // The certificates, read while the person types their first request.
         rak::http::warm_up();
     }
+    if chat {
+        connected.problems = connected.problems.iter().map(|p| chat_words(p)).collect();
+    }
     mcp_problems.append(&mut connected.problems);
+    let mcp_sign_in = std::mem::take(&mut connected.sign_in);
+    let mcp_auth_seen = if mcp_sign_in.is_empty() { None } else { auth_changed_at() };
     // Settings set twice in a .env file: shown with the MCP warnings.
     mcp_problems.extend(super::settings::key_notes());
     mcp_problems.extend(trust_note);
@@ -839,6 +850,8 @@ pub fn run(mut o: Options) -> i32 {
         next_line: None,
         granted,
         mcp_pending,
+        mcp_sign_in,
+        mcp_auth_seen,
         fresh_tools,
         tool_folders,
         talk,
@@ -1189,6 +1202,13 @@ pub fn finish_mcp(s: &mut Session) {
         s.ui.borrow_mut().progress(Some(Style::Dim), &format!("waiting for MCP: {}…", pending.names().join(", ")));
     }
     let mut connected = pending.finish();
+    connected.problems = connected.problems.iter().map(|p| chat_words(p)).collect();
+    if !connected.sign_in.is_empty() {
+        if s.mcp_sign_in.is_empty() {
+            s.mcp_auth_seen = auth_changed_at();
+        }
+        s.mcp_sign_in.append(&mut connected.sign_in);
+    }
     let summary = connected.summary();
     s.agent.defer_more(connected.to_defer());
     s.agent.add_tools(std::mem::take(&mut connected.tools));
@@ -1202,7 +1222,11 @@ pub fn finish_mcp(s: &mut Session) {
         ui.progress(Some(Style::Yellow), problem);
     }
     drop(ui);
-    s.mcp_summary = summary;
+    // A server that joins later (after a sign-in) adds to what is shown.
+    s.mcp_summary = match (s.mcp_summary.take(), summary) {
+        (Some(before), Some(now)) => Some(format!("{before}; {now}")),
+        (before, now) => now.or(before),
+    };
     s.mcp_problems.append(&mut connected.problems);
     s.log.write(json!({ "event": "mcp", "servers": s.mcp_servers.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), "tools": s.agent.tool_names() }));
 }
@@ -1291,11 +1315,97 @@ pub fn add_mcp_in_chat(s: &mut Session, source: &str, color: bool) {
         s.stop.clear();
         s.mcp_pending = Some(mcp::start(&fresh, &s.cwd, s.o.read_only, &s.stop));
         finish_mcp(s);
+        // One that wants a sign-in gets it at once, in the browser.
+        let wanting: Vec<String> =
+            s.mcp_sign_in.iter().filter(|w| fresh.iter().any(|f| f.name == w.name)).map(|w| w.name.clone()).collect();
+        for name in wanting {
+            println!("{name} needs you to sign in.");
+            login_mcp_in_chat(s, &name, color);
+        }
     }
+}
+
+/// Pure — unit-tested. A connection problem as a chat says it: a sign-in is
+/// given there with /mcp login.
+pub fn chat_words(problem: &str) -> String {
+    problem.replace("run `rak mcp login ", "type `/mcp login ")
+}
+
+/// When the sign-ins file last changed; None when there is none.
+fn auth_changed_at() -> Option<std::time::SystemTime> {
+    std::fs::metadata(mcp::oauth::file()?).and_then(|m| m.modified()).ok()
+}
+
+/// Servers that wanted a sign-in are tried again once the sign-ins file has
+/// changed: their tools join this chat. Costs nothing when none is waiting.
+pub fn join_signed_in(s: &mut Session) {
+    if s.mcp_sign_in.is_empty() || s.mcp_pending.is_some() {
+        return;
+    }
+    let now = auth_changed_at();
+    if now == s.mcp_auth_seen {
+        return;
+    }
+    s.mcp_auth_seen = now;
+    let waiting = std::mem::take(&mut s.mcp_sign_in);
+    s.mcp_problems.retain(|p| !waiting.iter().any(|w| p.starts_with(&format!("{}: ", w.name))));
+    s.stop.clear();
+    s.mcp_pending = Some(mcp::start(&waiting, &s.cwd, s.o.read_only, &s.stop));
+    finish_mcp(s);
+}
+
+/// `/mcp login NAME`: signs in to the server in the browser, and its tools
+/// join this chat.
+pub fn login_mcp_in_chat(s: &mut Session, name: &str, color: bool) {
+    finish_mcp(s);
+    let dim = |text: &str| paint(color, Style::Dim, text);
+    let name = name.trim();
+    if name.is_empty() {
+        let waiting: Vec<&str> = s.mcp_sign_in.iter().map(|w| w.name.as_str()).collect();
+        println!("{}", dim("/mcp login NAME signs in to an MCP server that asks for it: your browser opens."));
+        if !waiting.is_empty() {
+            println!("{}", dim(&format!("Waiting for a sign-in: {}.", waiting.join(", "))));
+        }
+        return;
+    }
+    let files = mcp_files(&s.cwd, super::trust::is_trusted(&s.cwd));
+    let Some(server) = mcp::load(&files).0.into_iter().map(|(server, _)| server).find(|server| server.name == name) else {
+        println!("{}", paint(color, Style::Yellow, &format!("No MCP server named {name} (/mcp lists them).")));
+        return;
+    };
+    s.stop.clear();
+    // Ctrl-C stops the wait for the browser, not rak.
+    signals::set_running(true);
+    let stop = s.stop.clone();
+    let outcome = super::mcp_login::sign_in(&server, color, &|| stop.requested());
+    signals::set_running(false);
+    s.stop.clear();
+    match outcome {
+        Ok(true) => println!("Signed in to {name}."),
+        Ok(false) => println!("{}", dim(&format!("{name} did not ask for a sign-in."))),
+        Err(why) => {
+            println!("{}", paint(color, Style::Yellow, &format!("Not signed in: {why}")));
+            return;
+        }
+    }
+    if s.o.no_mcp || s.o.tools.is_some() {
+        println!("{}", dim("This chat has no MCP servers (--no-mcp or a --tools list): the server is used from the next chat."));
+        return;
+    }
+    if s.mcp_servers.iter().any(|(have, _)| have == name) {
+        println!("{}", dim(&format!("{name} is connected in this chat; it uses the new sign-in from now on.")));
+        return;
+    }
+    s.mcp_sign_in.retain(|w| w.name != name);
+    s.mcp_problems.retain(|p| !p.starts_with(&format!("{name}: ")));
+    s.mcp_auth_seen = auth_changed_at();
+    s.mcp_pending = Some(mcp::start(&[server], &s.cwd, s.o.read_only, &s.stop));
+    finish_mcp(s);
 }
 
 pub fn run_one(s: &mut Session, task: &str) -> Outcome {
     finish_mcp(s);
+    join_signed_in(s);
     let started = Instant::now();
     let (usage_before, calls_before) = (s.agent.usage, s.agent.tool_calls);
     s.log.write(json!({ "event": "request", "text": task }));
@@ -1521,6 +1631,13 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_sign_in_is_offered_in_a_chat_with_its_slash_command() {
+        let problem = format!("canva: couldn't connect — {}", rak::mcp::oauth::sign_in_needed("canva", None));
+        assert_eq!(chat_words(&problem), "canva: couldn't connect — needs a sign-in: type `/mcp login canva` to sign in in your browser");
+        assert_eq!(chat_words("x: could not reach y"), "x: could not reach y");
+    }
 
     fn options(provider: Option<&str>, provider_flag: bool, base_url: Option<&str>, base_url_flag: bool) -> Options {
         let mut o = super::super::args::parse_args(Vec::new());

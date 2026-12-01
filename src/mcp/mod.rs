@@ -15,11 +15,13 @@
 //!
 //!   config   the mcp.json files: read, added to, removed from
 //!   client   one connection: the handshake, tools/list, tools/call
+//!   oauth    signing in to a web server that asks for it (in the browser)
 //!   (here)   a server's tools as the agent's, and connecting them all
 
 mod client;
 mod config;
 pub mod find;
+pub mod oauth;
 
 #[cfg(unix)]
 pub use client::stop_all_servers_now;
@@ -136,6 +138,9 @@ pub struct Connected {
     /// Each connected server's tools as a group, with the size of their
     /// definitions in characters (what they add to every request).
     pub groups: Vec<(ToolGroup, usize)>,
+    /// Servers that did not connect because they want a sign-in (also in
+    /// `problems`): `rak mcp login NAME` gives them one.
+    pub sign_in: Vec<ServerConfig>,
 }
 
 /// A server whose tool definitions are longer than this (about 1,000 tokens)
@@ -253,7 +258,10 @@ fn gather(servers: &[ServerConfig], results: Vec<Answer>, read_only: bool) -> Co
         let (client, tools) = match result {
             Ok(connected) => connected,
             Err(why) => {
-                out.problems.push(format!("{}: couldn't connect — {}", server.name, one_line(&why, 160)));
+                if why.contains(oauth::NEEDS_SIGN_IN) {
+                    out.sign_in.push(server.clone());
+                }
+                out.problems.push(format!("{}: couldn't connect — {}", server.name, one_line(&why, 200)));
                 continue;
             }
         };
@@ -491,6 +499,72 @@ done
             requests
         });
         (url, handle)
+    }
+
+    #[test]
+    fn a_web_server_that_wants_a_sign_in_gets_the_saved_token_renewed_when_refused() {
+        let dir = temp_dir("mcp-oauth");
+        let auth_file = dir.join("mcp-auth.json");
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let log = seen.clone();
+        let base = oauth::testing::serve(move |_, path, head, body| {
+            let head = head.to_lowercase();
+            log.lock().unwrap().push(format!("{path} {}", head.lines().find(|l| l.starts_with("authorization:")).unwrap_or("-")));
+            let json = |v: serde_json::Value| (200, "application/json", String::new(), v.to_string());
+            match path {
+                "/token" if body.contains("refresh_token=rt") => json(json!({ "access_token": "at-new", "expires_in": 3600 })),
+                "/mcp" if !head.contains("authorization: bearer at-new") => {
+                    (401, "application/json", "WWW-Authenticate: Bearer error=\"invalid_token\"\r\n".into(), "{}".into())
+                }
+                "/mcp" if body.contains("\"initialize\"") => {
+                    json(json!({ "jsonrpc": "2.0", "id": 1, "result": { "protocolVersion": PROTOCOL } }))
+                }
+                "/mcp" if body.contains("\"tools/list\"") => {
+                    json(json!({ "jsonrpc": "2.0", "id": 2, "result": { "tools": [{ "name": "designs" }] } }))
+                }
+                "/mcp" => (202, "application/json", String::new(), String::new()),
+                _ => (404, "text/plain", String::new(), String::new()),
+            }
+        });
+        let url = format!("{base}/mcp");
+        let config =
+            ServerConfig { name: "web".into(), transport: Transport::Http { url: url.clone(), headers: BTreeMap::new() }, timeout: None };
+
+        // Never signed in: it says so, and how to sign in.
+        let why = Client::connect_with(&config, &dir, &Stop::new(), Some(auth_file.clone())).err().unwrap();
+        assert_eq!(why, "needs a sign-in: run `rak mcp login web` to sign in in your browser");
+        let connected = gather(std::slice::from_ref(&config), vec![Err(why)], false);
+        assert_eq!(connected.sign_in.len(), 1);
+        assert!(connected.problems[0].starts_with("web: couldn't connect — needs a sign-in"));
+
+        // Signed in, but the server refuses the token: it is renewed once, and the tools load.
+        let sign_in = oauth::SignIn {
+            client_id: "c".into(),
+            token_endpoint: format!("{base}/token"),
+            resource: url.clone(),
+            access_token: Some("at-old".into()),
+            refresh_token: Some("rt".into()),
+            expires_at: u64::MAX / 2,
+            ..Default::default()
+        };
+        oauth::save(&auth_file, &url, Some(&sign_in)).unwrap();
+        seen.lock().unwrap().clear();
+        let client = Client::connect_with(&config, &dir, &Stop::new(), Some(auth_file.clone())).unwrap();
+        assert_eq!(client.list_tools().unwrap()[0].name, "designs");
+        let requests = seen.lock().unwrap().clone();
+        assert_eq!(requests[0], "/mcp authorization: bearer at-old");
+        assert_eq!(requests[1], "/token -");
+        assert!(requests[2..].iter().all(|r| r == "/mcp authorization: bearer at-new"), "{requests:?}");
+        assert_eq!(oauth::load(&auth_file, &url).unwrap().unwrap().access_token.as_deref(), Some("at-new"), "the renewed token is kept");
+
+        // A key the person gave in a header is sent as it is, never replaced.
+        let keyed = ServerConfig {
+            transport: Transport::Http { url, headers: BTreeMap::from([("Authorization".to_string(), "Bearer mine".to_string())]) },
+            ..config
+        };
+        let why = Client::connect_with(&keyed, &dir, &Stop::new(), Some(auth_file)).err().unwrap();
+        assert!(why.contains("refused the Authorization header"), "{why}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

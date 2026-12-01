@@ -812,8 +812,12 @@ pub fn run_command(s: &mut Session, line: &str) -> bool {
         "mcp" if args == "add" || args.starts_with("add ") => {
             super::session::add_mcp_in_chat(s, args.strip_prefix("add").unwrap_or(""), color);
         }
+        "mcp" if args == "login" || args.starts_with("login ") => {
+            super::session::login_mcp_in_chat(s, args.strip_prefix("login").unwrap_or(""), color);
+        }
         "mcp" => {
             super::session::finish_mcp(s);
+            super::session::join_signed_in(s);
             if s.mcp_servers.is_empty() && s.mcp_problems.is_empty() {
                 println!("{}", dim("No MCP servers. Add one here:"));
                 println!("{}", dim("  /mcp add            paste the JSON from the server's page, or its address"));

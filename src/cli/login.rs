@@ -21,7 +21,7 @@ rak keeps the sign-in in ~/.config/rak/chatgpt.json, readable by you only.";
 
 /// The port tried first; the callback's address may differ only in its port.
 const PORT: u16 = 1455;
-const PATH: &str = "/auth/callback";
+pub const PATH: &str = "/auth/callback";
 /// How long the browser has to come back.
 const WAIT: Duration = Duration::from_secs(300);
 
@@ -29,7 +29,7 @@ const WAIT: Duration = Duration::from_secs(300);
 /// named first (only `chatgpt` so far), then its own arguments. A missing or
 /// unknown name is answered with what can be signed in to.
 pub fn after_name<'a>(command: &str, args: &'a [String]) -> Result<Vec<&'a str>, String> {
-    let known = "rak can sign in to: chatgpt (your ChatGPT plan). Providers with an API key take `rak keys set NAME` instead.";
+    let known = "rak can sign in to: chatgpt (your ChatGPT plan). Providers with an API key take `rak keys set NAME` instead; an MCP server takes `rak mcp login NAME`.";
     match args.first().map(String::as_str) {
         Some("chatgpt") => Ok(args[1..].iter().map(String::as_str).collect()),
         Some("-h" | "--help") => Ok(vec!["--help"]),
@@ -169,7 +169,7 @@ pub fn sign_in(color: bool, another: bool) -> Result<Account, String> {
     open_browser(&url);
     println!("{}", paint(color, Style::Dim, "Waiting for the browser… (Ctrl-C to stop)"));
 
-    let callback = wait_for_callback(&listener, &state)?;
+    let callback = wait_for_callback(&listener, &state, "rak login chatgpt", &|| false)?;
     let client_id = issued_client(account.client_id.as_deref(), callback.client_id.as_deref())?;
     let tokens = auth::exchange(&client_id, &callback.code, &verifier, &redirect_uri)
         .map_err(|e| format!("ChatGPT did not complete the sign-in: {}. Run `rak login chatgpt` again", e.message))?;
@@ -241,7 +241,7 @@ fn listen() -> Result<TcpListener, String> {
         .map_err(|e| format!("could not listen on 127.0.0.1 for the browser's answer: {e}"))
 }
 
-fn open_browser(url: &str) {
+pub fn open_browser(url: &str) {
     let program = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
     let _ = std::process::Command::new(program)
         .arg(url)
@@ -253,17 +253,20 @@ fn open_browser(url: &str) {
 
 /// Waits for the browser to come to the callback, answers it with a short
 /// page, and returns what it brought. Other requests (a favicon) get a 404.
-fn wait_for_callback(listener: &TcpListener, state: &str) -> Result<auth::Callback, String> {
+/// `again`: the command that starts over, for the messages. `stopped`: the
+/// person gave up (Ctrl-C in a chat); the wait ends with nothing changed.
+pub fn wait_for_callback(listener: &TcpListener, state: &str, again: &str, stopped: &dyn Fn() -> bool) -> Result<auth::Callback, String> {
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let deadline = Instant::now() + WAIT;
     loop {
+        if stopped() {
+            return Err("the sign-in was stopped; nothing was changed".to_string());
+        }
         let mut stream = match listener.accept() {
             Ok((stream, _)) => stream,
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 if Instant::now() > deadline {
-                    return Err(
-                        "the browser did not come back within 5 minutes; nothing was changed. Run `rak login chatgpt` again".to_string()
-                    );
+                    return Err(format!("the browser did not come back within 5 minutes; nothing was changed. Run `{again}` again"));
                 }
                 std::thread::sleep(Duration::from_millis(100));
                 continue;
@@ -386,7 +389,7 @@ mod tests {
                 get("/auth/callback?code=abc&state=st&client_id=oaiapp_7"),
             )
         });
-        let callback = wait_for_callback(&listener, "st").unwrap();
+        let callback = wait_for_callback(&listener, "st", "rak login chatgpt", &|| false).unwrap();
         assert_eq!(callback, auth::Callback { code: "abc".into(), client_id: Some("oaiapp_7".into()) });
         let (favicon, stray, stateless, page) = browser.join().unwrap();
         assert!(favicon.starts_with("HTTP/1.1 404"));

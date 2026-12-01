@@ -348,7 +348,7 @@ pub fn read_callback(query: &str, state: &str) -> Result<Callback, String> {
     if let Some(error) = get("error") {
         return Err(match error.as_str() {
             "access_denied" => "the sign-in was cancelled in the browser; nothing was changed".to_string(),
-            _ => format!("ChatGPT refused the sign-in: {error}{}", get("error_description").map(|d| format!(" ({d})")).unwrap_or_default()),
+            _ => format!("the sign-in was refused: {error}{}", get("error_description").map(|d| format!(" ({d})")).unwrap_or_default()),
         });
     }
     let code = get("code").ok_or("the sign-in answer carried no code")?;
@@ -459,10 +459,10 @@ fn refresh(client_id: &str, refresh_token: &str) -> Result<Tokens, TokenError> {
 }
 
 /// Held while a refresh is done, so two raks don't spend one refresh token.
-struct Lock(#[allow(dead_code)] std::fs::File);
+pub(crate) struct Lock(#[allow(dead_code)] std::fs::File);
 
 impl Lock {
-    fn take(account_file: &Path) -> Option<Lock> {
+    pub(crate) fn take(account_file: &Path) -> Option<Lock> {
         let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(account_file.with_extension("lock")).ok()?;
         #[cfg(unix)]
         {

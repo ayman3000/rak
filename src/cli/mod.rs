@@ -6,7 +6,8 @@
 //!   approval     asking before a tool changes something
 //!   output       the answer as it arrives, a line per step
 //!   log          --log: every step as JSON lines
-//!   mcp_command  rak mcp add|list|remove
+//!   mcp_command  rak mcp add|list|remove|login|logout
+//!   mcp_login    the browser sign-in for MCP servers that ask for one
 //!   keys_command rak keys: the key file and what is set
 //!   login        rak login chatgpt / rak logout chatgpt: Sign in with ChatGPT
 //!   skills_command rak skills list|add|remove, and /skills add
@@ -33,6 +34,7 @@ pub mod login;
 pub mod markdown;
 pub mod mcp_add;
 pub mod mcp_command;
+pub mod mcp_login;
 pub mod menu;
 pub mod output;
 pub mod picker;

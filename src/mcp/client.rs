@@ -2,6 +2,7 @@
 //! reached at a web address, then spoken to in JSON-RPC.
 
 use super::config::{ServerConfig, Transport};
+use super::oauth;
 use crate::interrupt::Stop;
 use crate::text::one_line;
 use serde_json::{json, Value};
@@ -41,14 +42,24 @@ enum Conn {
         /// The last of what the program wrote to stderr, for error messages.
         errors: Arc<Mutex<String>>,
     },
-    Http {
-        http: ureq::Agent,
-        url: String,
-        headers: BTreeMap<String, String>,
-        session: Option<String>,
-        /// After `initialize`: the protocol version goes on every request.
-        ready: bool,
-    },
+    Http(Web),
+}
+
+/// A server at a web address.
+struct Web {
+    http: ureq::Agent,
+    /// The server's name, for "run `rak mcp login NAME`".
+    name: String,
+    url: String,
+    headers: BTreeMap<String, String>,
+    session: Option<String>,
+    /// After `initialize`: the protocol version goes on every request.
+    ready: bool,
+    /// Where a browser sign-in's tokens are kept; None when the person
+    /// gives their own Authorization header (that one is sent as it is).
+    auth_file: Option<PathBuf>,
+    /// The token in use, read from `auth_file` when first needed.
+    token: Option<oauth::Token>,
 }
 
 struct State {
@@ -70,15 +81,23 @@ pub struct Client {
 impl Client {
     /// Starts (or reaches) the server and completes the protocol's handshake.
     pub fn connect(config: &ServerConfig, project: &Path, stop: &Stop) -> Result<Client, String> {
+        Client::connect_with(config, project, stop, oauth::file())
+    }
+
+    /// `connect`, with the sign-ins kept in `auth_file` (tests use their own).
+    pub fn connect_with(config: &ServerConfig, project: &Path, stop: &Stop, auth_file: Option<PathBuf>) -> Result<Client, String> {
         let conn = match &config.transport {
             Transport::Stdio { command, args, env } => start_program(command, args, env, project)?,
-            Transport::Http { url, headers } => Conn::Http {
+            Transport::Http { url, headers } => Conn::Http(Web {
                 http: crate::http::builder().timeout_connect(Duration::from_secs(15)).build(),
+                name: config.name.clone(),
                 url: url.clone(),
                 headers: headers.clone(),
                 session: None,
                 ready: false,
-            },
+                auth_file: auth_file.filter(|_| !headers.keys().any(|k| k.eq_ignore_ascii_case("authorization"))),
+                token: None,
+            }),
         };
         let mut client = Client {
             name: config.name.clone(),
@@ -95,8 +114,8 @@ impl Client {
         });
         let welcome = client.request("initialize", hello, CONNECT_TIMEOUT)?;
         client.instructions = welcome["instructions"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
-        if let Conn::Http { ready, .. } = &mut client.state.lock().unwrap().conn {
-            *ready = true;
+        if let Conn::Http(web) = &mut client.state.lock().unwrap().conn {
+            web.ready = true;
         }
         client.notify("notifications/initialized", json!({}));
         Ok(client)
@@ -131,9 +150,7 @@ impl Client {
         let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
         let reply = match &mut state.conn {
             Conn::Stdio { stdin, lines, errors, .. } => self.ask_program(stdin, lines, errors, &message, id, timeout)?,
-            Conn::Http { http, url, headers, session, ready } => {
-                ask_address(http, url, headers, session, *ready, &message, Some(id), timeout)?
-            }
+            Conn::Http(web) => web.ask(&message, Some(id), timeout)?,
         };
         match reply.get("error").filter(|e| !e.is_null()) {
             Some(error) => Err(error["message"].as_str().map(str::to_string).unwrap_or_else(|| error.to_string())),
@@ -148,8 +165,8 @@ impl Client {
             Conn::Stdio { stdin, .. } => {
                 let _ = writeln!(stdin, "{message}").and_then(|_| stdin.flush());
             }
-            Conn::Http { http, url, headers, session, ready } => {
-                let _ = ask_address(http, url, headers, session, *ready, &message, None, Duration::from_secs(15));
+            Conn::Http(web) => {
+                let _ = web.ask(&message, None, Duration::from_secs(15));
             }
         }
     }
@@ -379,56 +396,102 @@ pub fn stop_all_servers_now() {
     signal_all(libc::SIGKILL);
 }
 
-/// One message to a server at a web address. With an `id`, waits for the
-/// reply to it: the body itself, or an event stream that carries it.
-#[allow(clippy::too_many_arguments)]
-fn ask_address(
-    http: &ureq::Agent,
-    url: &str,
-    headers: &BTreeMap<String, String>,
-    session: &mut Option<String>,
-    ready: bool,
-    message: &Value,
-    id: Option<u64>,
-    timeout: Duration,
-) -> Result<Value, String> {
-    let mut request =
-        http.post(url).timeout(timeout).set("Content-Type", "application/json").set("Accept", "application/json, text/event-stream");
-    if ready {
-        request = request.set("MCP-Protocol-Version", PROTOCOL);
-    }
-    if let Some(session) = session.as_deref() {
-        request = request.set("Mcp-Session-Id", session);
-    }
-    for (name, value) in headers {
-        request = request.set(name, value);
-    }
-    let response = match request.send_string(&message.to_string()) {
-        Ok(response) => response,
-        Err(ureq::Error::Status(401 | 403, _)) => {
-            return Err(format!("{url} needs a sign-in. rak cannot sign in yet; a key can go in a header (--header)"))
-        }
-        Err(ureq::Error::Status(code, response)) => {
-            return Err(format!("{url} answered {code}: {}", one_line(&response.into_string().unwrap_or_default(), 200)));
-        }
-        Err(ureq::Error::Transport(t)) => return Err(format!("could not reach {url}: {t}")),
-    };
-    if let Some(given) = response.header("Mcp-Session-Id") {
-        *session = Some(given.to_string());
-    }
-    let Some(id) = id else { return Ok(Value::Null) };
-    let is_ours = |v: &Value| v["id"] == json!(id) && v.get("method").is_none();
-    if response.content_type() == "text/event-stream" {
-        for line in BufReader::new(response.into_reader()).lines().map_while(Result::ok) {
-            let Some(data) = line.strip_prefix("data:") else { continue };
-            if let Some(reply) = serde_json::from_str::<Value>(data.trim()).ok().filter(is_ours) {
-                return Ok(reply);
+/// Why a message to a web server got no reply.
+enum Failure {
+    /// 401 or 403: it wants a (new) sign-in.
+    Refused,
+    Other(String),
+}
+
+impl Web {
+    /// One message to the server. With an `id`, waits for the reply to it.
+    /// A token the server refuses is renewed once and the message sent again.
+    fn ask(&mut self, message: &Value, id: Option<u64>, timeout: Duration) -> Result<Value, String> {
+        let token = self.bearer(None)?;
+        match self.send(message, id, timeout, token.as_deref()) {
+            Ok(reply) => Ok(reply),
+            Err(Failure::Other(why)) => Err(why),
+            Err(Failure::Refused) if self.auth_file.is_none() => {
+                Err(format!("{} refused the Authorization header given for it (401)", self.url))
+            }
+            Err(Failure::Refused) => {
+                let Some(refused) = token else { return Err(oauth::sign_in_needed(&self.name, None)) };
+                let renewed = self.bearer(Some(&refused))?;
+                if renewed.as_deref().is_none_or(|t| t == refused) {
+                    return Err(oauth::sign_in_needed(&self.name, Some("the sign-in has ended")));
+                }
+                match self.send(message, id, timeout, renewed.as_deref()) {
+                    Ok(reply) => Ok(reply),
+                    Err(Failure::Refused) => Err(oauth::sign_in_needed(&self.name, Some("the server refused the new token"))),
+                    Err(Failure::Other(why)) => Err(why),
+                }
             }
         }
-        return Err(format!("{url} ended its answer without the reply"));
     }
-    let body: Value = response.into_json().map_err(|e| format!("unreadable answer from {url}: {e}"))?;
-    Some(body).filter(is_ours).ok_or_else(|| format!("{url} answered something else than the reply"))
+
+    /// The token to send, if there is a browser sign-in for this server:
+    /// the one in hand while it is good, else from the file (renewed there).
+    fn bearer(&mut self, refused: Option<&str>) -> Result<Option<String>, String> {
+        let Some(file) = &self.auth_file else { return Ok(None) };
+        if let Some(token) = self.token.as_ref().filter(|t| t.usable(refused)) {
+            return Ok(Some(token.value.clone()));
+        }
+        // No file: never signed in here. Nothing is read or locked.
+        if !file.exists() {
+            return Ok(None);
+        }
+        self.token = oauth::access_token(file, &self.url, refused).map_err(|why| oauth::sign_in_needed(&self.name, Some(&why)))?;
+        Ok(self.token.as_ref().map(|t| t.value.clone()))
+    }
+
+    fn send(&mut self, message: &Value, id: Option<u64>, timeout: Duration, token: Option<&str>) -> Result<Value, Failure> {
+        let url = &self.url;
+        let mut request = self
+            .http
+            .post(url)
+            .timeout(timeout)
+            .set("Content-Type", "application/json")
+            .set("Accept", "application/json, text/event-stream");
+        if self.ready {
+            request = request.set("MCP-Protocol-Version", PROTOCOL);
+        }
+        if let Some(session) = self.session.as_deref() {
+            request = request.set("Mcp-Session-Id", session);
+        }
+        for (name, value) in &self.headers {
+            request = request.set(name, value);
+        }
+        if let Some(token) = token {
+            request = request.set("Authorization", &format!("Bearer {token}"));
+        }
+        let response = match request.send_string(&message.to_string()) {
+            Ok(response) => response,
+            Err(ureq::Error::Status(401 | 403, _)) => return Err(Failure::Refused),
+            Err(ureq::Error::Status(code, response)) => {
+                return Err(Failure::Other(format!(
+                    "{url} answered {code}: {}",
+                    one_line(&response.into_string().unwrap_or_default(), 200)
+                )));
+            }
+            Err(ureq::Error::Transport(t)) => return Err(Failure::Other(format!("could not reach {url}: {t}"))),
+        };
+        if let Some(given) = response.header("Mcp-Session-Id") {
+            self.session = Some(given.to_string());
+        }
+        let Some(id) = id else { return Ok(Value::Null) };
+        let is_ours = |v: &Value| v["id"] == json!(id) && v.get("method").is_none();
+        if response.content_type() == "text/event-stream" {
+            for line in BufReader::new(response.into_reader()).lines().map_while(Result::ok) {
+                let Some(data) = line.strip_prefix("data:") else { continue };
+                if let Some(reply) = serde_json::from_str::<Value>(data.trim()).ok().filter(is_ours) {
+                    return Ok(reply);
+                }
+            }
+            return Err(Failure::Other(format!("{url} ended its answer without the reply")));
+        }
+        let body: Value = response.into_json().map_err(|e| Failure::Other(format!("unreadable answer from {url}: {e}")))?;
+        Some(body).filter(is_ours).ok_or_else(|| Failure::Other(format!("{url} answered something else than the reply")))
+    }
 }
 
 /// Pure — unit-tested. One entry of `tools/list`.

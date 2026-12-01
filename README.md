@@ -36,20 +36,18 @@ curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh | sh
 
 ## What's new
 
-**v0.1.0-alpha.48** (2026-11-28)
+**v0.1.0-alpha.49** (2026-12-01)
 
-- **Sub-agents that do the work.** The main agent can hand separate jobs to helpers that run side by side: one on `frontend/`, one on `backend/`, one reading `docs/` and reporting back. Give a helper `writes` (`"writes": ["frontend"]`) and it can edit and run commands, but only in its own paths; two helpers can't be given overlapping paths. Without `writes` it stays a read-only researcher. See [Writing helpers](docs/tools.md#writing-helpers).
-- **A line per helper when it finishes:** `✓ [1] done · 1 file changed · ran 1 command · …`, with failed commands counted, so you see what each one did without reading its steps.
-- **`--check-only`, a reviewer that can't edit.** It reads and runs the tests, but on macOS the sandbox refuses any write to the project. Made for the checker in [Talk](docs/talk.md#a-checker-that-cant-edit). Where the sandbox can't be applied, it says so and runs read-only.
-- **The agent knows when to use sub-agents.** The system prompt says when work is worth splitting (separate folders, a large read-only survey) and when it is not (a small or one-file change). Models still mostly work alone on small jobs; to be sure of helpers, ask for them.
-- **Talk:** two agents joining at the same moment can no longer take the same name.
-- **Fixes:** a patch that deletes a line starting with `-- ` (a SQL comment) no longer drops that edit; a cut-off Anthropic reply is reported, not passed off as complete; MCP servers that ignore the first stop signal are stopped; `[::1]` gets the local timeout; a Talk join that couldn't register reports an error.
-- Tried with a real model: two writing helpers fixed a backend and a frontend file at the same time, and a write outside a helper's lane was refused.
-- Measured on a real bug in rak's own ~30,000-line code (kimi-k2.7-code, 3 runs): the fixer passed a hidden test with the full suite green in 2 of 3 runs; the `--check-only` checker gave the right verdict in 3 of 3 and edited nothing. See [Benchmarks](docs/benchmarks.md).
+- **Sign in to MCP servers in your browser.** A server at a web address that asks you to sign in (Canva, say) now connects: `rak mcp login canva` opens your browser, you sign in and allow rak, and its tools load. Adding the server (`rak mcp add`, or `/mcp add` in a chat) opens the browser at once, with no extra question; in a script it only says to run `rak mcp login NAME`. Then ask in plain words, for example: "Make a folder in Canva called Launch, then list my designs from this week." See [Signing in](docs/mcp.md#signing-in).
+- **Safe by default.** rak registers itself with the server's sign-in and uses PKCE; the token works for that one server only. Tokens are kept in `~/.config/rak/mcp-auth.json`, readable by you only, and renewed by themselves. `rak mcp logout NAME` forgets a sign-in.
+- **Clear messages.** A server that wants a sign-in says so and names the command, instead of "rak cannot sign in yet".
+- **Talk:** a one-shot session's last answer reaches the room even when it was never sent, and a run that ends on the wait that brought a final PASS counts as done.
+- Tried for real with Canva: signed in, and its 44 tools connected. Costs 66 KB of binary (1.9%); start-up unchanged.
 
 <details>
 <summary><b>Earlier releases</b></summary>
 
+- **alpha.48:** sub-agents that do the work: helpers with `writes` edit and run commands in their own paths only; a summary line per helper; `--check-only` for a reviewer that can't edit; the agent knows when to split work. See [Writing helpers](docs/tools.md#writing-helpers).
 - **alpha.47:** agents that talk to each other: `rak --talk --name A` and `--name B` in two terminals, with `send_message` and `wait_message`; `rak talk log`, `who` and `say` to watch and join in; a message is never permission. See [Agents that talk to each other](docs/talk.md).
 - **alpha.46:** a chat says in one line when a newer rak is out, without slowing start-up (`RAK_UPDATE_CHECK=0` turns it off); switch a skill off without deleting it (`/skills off NAME`, or just say it); a binary 17% smaller.
 - **alpha.45:** the notes question from alpha.43 became a one-line tip, so the prompt is ready at once in a project with no notes.
@@ -179,7 +177,7 @@ rak -c "and now add the tests"         # continue this folder's last chat
 
 1. **Run `rak`.** The first time, it asks for a provider (Ollama on your machine comes first when it is running, and needs no key), the provider's key (hidden as you type, saved readable by you only, checked before your first message), and a model from the provider's own list.
 2. **Type `/init` in a project.** rak looks around and writes its notes in `rak/`, so every later session starts already knowing the project. A project with no notes reminds you with one line for its first three chats.
-3. **Type `/`** for every chat command. `/mcp add` (or `rak mcp add`) adds an MCP server from the JSON on its page or the page's address. `rak setup` switches provider, model or key any time; `rak keys` shows what is set and `rak keys set NAME` (or `/key` in a chat) adds one; `rak login chatgpt` signs in with ChatGPT to use your ChatGPT plan; `rak update` gets the newest release.
+3. **Type `/`** for every chat command. `/mcp add` (or `rak mcp add`) adds an MCP server from the JSON on its page or the page's address. `rak mcp login NAME` (or `/mcp login NAME`) signs in to one that asks for it. `rak setup` switches provider, model or key any time; `rak keys` shows what is set and `rak keys set NAME` (or `/key` in a chat) adds one; `rak login chatgpt` signs in with ChatGPT to use your ChatGPT plan; `rak update` gets the newest release.
 
 The full walkthrough, every chat command and every option are in [docs/usage.md](docs/usage.md).
 
@@ -242,7 +240,7 @@ Everything rak does, grouped by what it is for. The details are in the [docs](#d
 ### Extends and embeds
 
 - **[Tools of your own](#make-your-own-tools):** ask for one and rak writes it, shows it and asks. One script per tool, keys kept out of the script, and `rak update` leaves them alone.
-- **MCP servers,** added from the JSON on a server's page, from the page's address (`rak mcp add https://github.com/…`), or by a few questions, in the same `mcp.json` shape as Claude Code and Cursor. Large servers load their tools only when needed.
+- **MCP servers,** added from the JSON on a server's page, from the page's address (`rak mcp add https://github.com/…`), or by a few questions, in the same `mcp.json` shape as Claude Code and Cursor. A server that asks you to sign in (Canva, say) gets one in your browser with `rak mcp login NAME`. Large servers load their tools only when needed.
 - **Scripts and CI:** `--json` output, `--log` of every step, clear exit codes, and progress on stderr so stdout holds only the answer.
 - **A Rust library:** the agent loop, tools and providers with no terminal code, for your own agent.
 - **`rak update`** installs the newest release in place, checked against its SHA-256. A chat says in one line when a newer release is out, from a once-a-day check that never delays the prompt.
@@ -283,7 +281,7 @@ The tasks are easy: a perfect score says the pipeline works, not how rak ranks. 
 | [Tools and large projects](docs/tools.md) | Every tool, tools of your own, the write check, working on big codebases |
 | [Project notes and skills](docs/memory-and-skills.md) | The `rak/` folder, the gate, writing and adding skills |
 | [Agents that talk to each other](docs/talk.md) | Talk mode: several sessions in one folder, the two message tools, watching and joining in |
-| [MCP servers](docs/mcp.md) | Adding a server from its page, its JSON or a few questions; approvals; large servers |
+| [MCP servers](docs/mcp.md) | Adding a server from its page, its JSON or a few questions; signing in; approvals; large servers |
 | [Safety](docs/safety.md) | What asks first, folder trust, keys, the limits |
 | [Development](docs/development.md) | rak as a library, the code layout, checks and releases |
 | [Benchmarks](docs/benchmarks.md) · [Field notes](docs/field-notes.md) | How rak was measured; what happened with real models |
