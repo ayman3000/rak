@@ -21,6 +21,7 @@ pub mod private_file;
 pub mod provider;
 pub mod providers;
 pub mod read_slice;
+pub mod remote;
 pub mod replay;
 pub mod routines;
 pub mod sessions;

@@ -194,12 +194,27 @@ mod tests {
     #[test]
     fn a_slash_offers_everything_and_typing_narrows_it() {
         assert_eq!(matches("/", &all()).len(), HELP.len());
-        assert_eq!(names(&matches("/mo", &all())), ["/model", "/models"]);
-        assert_eq!(names(&matches("/MO", &all())), ["/model", "/models"]);
+        // "/remote" contains "mo": it comes after the names that start with it.
+        assert_eq!(names(&matches("/mo", &all())), ["/model", "/models", "/remote"]);
+        assert_eq!(names(&matches("/MO", &all())), ["/model", "/models", "/remote"]);
         // Names that start with the text come before names that contain it.
         assert_eq!(
             names(&matches("/e", &all())),
-            ["/effort", "/exit", "/model", "/models", "/provider", "/key", "/resume", "/notes", "/yes", "/usage", "/clear", "/help"]
+            [
+                "/effort",
+                "/exit",
+                "/model",
+                "/models",
+                "/provider",
+                "/key",
+                "/resume",
+                "/notes",
+                "/yes",
+                "/usage",
+                "/remote",
+                "/clear",
+                "/help"
+            ]
         );
     }
 

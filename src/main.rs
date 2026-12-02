@@ -30,6 +30,14 @@ fn main() {
     if argv.first().map(String::as_str) == Some("talk") && cli::talk_command::is_command(&argv[1..]) {
         cli::talk_command::run(&argv[1..]);
     }
+    // `rak telegram`: its own commands, or a chat the phone follows.
+    let mut argv = argv;
+    if argv.first().map(String::as_str) == Some("telegram") {
+        if cli::telegram_command::is_command(&argv[1..]) {
+            cli::telegram_command::run(&argv[1..]);
+        }
+        argv[0] = "--remote".to_string();
+    }
     let options = cli::args::parse_args(argv);
     std::process::exit(cli::session::run(options));
 }

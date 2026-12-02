@@ -13,7 +13,10 @@ USAGE
   rak setup                       pick a provider, give its key, pick a model (asked
                                   on the first chat too)
   rak keys                        create ~/.config/rak/.env and see which keys are set
-  rak keys set NAME               give one key (pasted, not shown): a provider, or tavily
+  rak keys set NAME               give one key (pasted, not shown): a provider, tavily,
+                                  or telegram (a bot's token, for --remote)
+  rak telegram setup              pair your phone with your Telegram bot (once)
+  rak telegram                    a chat your phone follows (the same as rak --remote)
   rak keys --update               bring an older key file up to date, keeping its values
   rak login chatgpt               sign in with ChatGPT, to use your ChatGPT plan (the
                                   chatgpt provider); rak logout chatgpt signs out
@@ -101,6 +104,11 @@ TALK (several rak sessions in one folder, messaging each other)
   --name, --role and --talk-limit turn talk mode on. Start one session per
   agent, each in its own terminal; `rak talk log` shows the conversation.
 
+REMOTE (experimental: your phone follows a chat, through your Telegram bot)
+      --remote            start a chat your phone follows: requests from the phone,
+                          approvals with buttons there or here (the first counts);
+                          /remote in a chat does the same. Never with -y.
+
 OUTPUT
       --json              print one JSON object with the answer and the numbers
       --log FILE          append every step to FILE as JSON lines
@@ -180,6 +188,8 @@ pub struct Options {
     /// Talk mode: this session joins the folder's room (--talk, or any of the
     /// options below).
     pub talk: bool,
+    /// The phone follows this chat from the start (--remote, rak telegram).
+    pub remote: bool,
     pub talk_name: Option<String>,
     pub talk_role: Option<String>,
     /// Messages this agent may send; 0 is no limit.
@@ -263,6 +273,7 @@ pub fn parse_args(args: Vec<String>) -> Options {
         replay: None,
         quiet: false,
         talk: false,
+        remote: false,
         talk_name: None,
         talk_role: None,
         talk_limit: rak::talk::DEFAULT_LIMIT,
@@ -333,6 +344,7 @@ pub fn parse_args(args: Vec<String>) -> Options {
             "--replay" => o.replay = Some(PathBuf::from(value("--replay"))),
             "-q" | "--quiet" => o.quiet = true,
             "--talk" => o.talk = true,
+            "--remote" => o.remote = true,
             "--name" => {
                 let name = value("--name");
                 if let Err(why) = rak::talk::valid_name(&name) {
@@ -349,6 +361,13 @@ pub fn parse_args(args: Vec<String>) -> Options {
     }
     if !words.is_empty() {
         o.task = Some(words.join(" "));
+    }
+    // Running without asking stays a decision made at the keyboard.
+    if o.remote && o.yes {
+        usage_error("--remote and -y don't go together: a chat your phone follows always asks before edits and commands");
+    }
+    if o.remote && o.task.is_some() {
+        usage_error("--remote is for a chat: start rak --remote with no request, then type or send one");
     }
     if let Some(provider) = o.provider.as_deref().filter(|p| rak::providers::find(p).is_none()) {
         usage_error(&format!("unknown provider `{provider}`. Known: {}", rak::providers::names()));
@@ -372,6 +391,7 @@ mod tests {
         let plain = super::parse_args(["fix it"].map(String::from).to_vec());
         assert!(!plain.talk && plain.talk_name.is_none() && plain.talk_limit == rak::talk::DEFAULT_LIMIT);
         assert!(super::parse_args(["--talk"].map(String::from).to_vec()).talk);
+        assert!(super::parse_args(["--remote"].map(String::from).to_vec()).remote);
         let named = super::parse_args(["--name", "B", "--role", "tests the code", "--talk-limit", "0"].map(String::from).to_vec());
         assert!(named.talk);
         assert_eq!((named.talk_name.as_deref(), named.talk_role.as_deref(), named.talk_limit), (Some("B"), Some("tests the code"), 0));

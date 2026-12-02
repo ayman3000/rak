@@ -223,6 +223,7 @@ pub const TEMPLATE: &str = include_str!("../../.env.example");
 /// is for. The defaults are not secrets, so their values are shown.
 pub const KNOWN: &[(&str, &str)] = &[
     ("TAVILY_API_KEY", "web_search"),
+    ("RAK_TELEGRAM_TOKEN", "your Telegram bot, for rak --remote (only from this file or the shell)"),
     ("RAK_PROVIDER", "the default provider"),
     ("RAK_MODEL", "the default model"),
     ("RAK_EFFORT", "the default reasoning effort"),
@@ -232,6 +233,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("RAK_VISION_PROVIDER", "the provider of the model that reads images"),
     ("RAK_VISION_MODEL", "the model that reads images for one that can't"),
     ("RAK_API_KEY", "the key for a server named only by --base-url"),
+    ("RAK_REMOTE_WAIT_MINUTES", "minutes a question waits on the phone before it counts as no (default 60)"),
 ];
 
 /// Which of `KNOWN` are settings whose values may be shown.
@@ -246,6 +248,7 @@ pub fn shows_value(name: &str) -> bool {
             | "RAK_UPDATE_CHECK"
             | "RAK_VISION_PROVIDER"
             | "RAK_VISION_MODEL"
+            | "RAK_REMOTE_WAIT_MINUTES"
     )
 }
 

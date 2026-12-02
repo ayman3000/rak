@@ -103,6 +103,19 @@ pub fn read_byte(wait_ms: Option<i32>) -> Option<u8> {
     }
 }
 
+/// Whether a line (or end of input) can be read from the terminal now,
+/// waiting up to `ms`: for a question also answered from the phone.
+#[cfg(unix)]
+pub fn input_waiting(ms: i32) -> bool {
+    let mut fds = libc::pollfd { fd: libc::STDIN_FILENO, events: libc::POLLIN, revents: 0 };
+    unsafe { libc::poll(&mut fds, 1, ms) > 0 }
+}
+
+#[cfg(not(unix))]
+pub fn input_waiting(_ms: i32) -> bool {
+    true
+}
+
 #[cfg(not(unix))]
 pub fn read_byte(_wait_ms: Option<i32>) -> Option<u8> {
     None

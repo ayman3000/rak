@@ -1,0 +1,84 @@
+# Your phone follows a chat (experimental)
+
+> [!WARNING]
+> **Experimental.** Tested against a stand-in for Telegram, not yet in daily use with a real bot and phone. It may change, and it may have rough edges: report what you find in an [issue](https://github.com/ayman3000/rak/issues).
+
+Start something in rak at your computer, walk away, and carry on from your phone through your own Telegram bot. It's the same chat, in the same folder, with the same rules: you see what rak is doing, answer its questions with a button, send the next request, or stop it. Back to the [README](../README.md).
+
+**Contents:** [Set it up once](#set-it-up-once) · [Use it](#use-it) · [On the phone](#on-the-phone) · [What the phone can and can't do](#what-the-phone-can-and-cant-do) · [How it works](#how-it-works) · [Limits](#limits)
+
+Remote use is off unless you ask for it. A chat without `/remote` starts no thread, reads no Telegram file and makes no Telegram call.
+
+## Set it up once
+
+1. **Make a bot.** In Telegram, message [@BotFather](https://t.me/BotFather), send `/newbot`, and follow it. It gives you the bot's token.
+2. **Give rak the token** (pasted, not shown; saved in `~/.config/rak/.env` as `RAK_TELEGRAM_TOKEN`):
+
+   ```bash
+   rak keys set telegram
+   ```
+
+3. **Pair your phone:**
+
+   ```bash
+   rak telegram setup
+   ```
+
+   rak asks you to send `/start` to your bot, shows who sent it, and pairs that account only after you answer yes at the terminal. It keeps your numeric Telegram id (not your username, which can change hands) in `~/.config/rak/telegram.json`, readable by you only. `rak telegram forget` unpairs.
+
+## Use it
+
+In any chat:
+
+```
+/remote
+```
+
+Your phone now follows this chat. `/remote off` stops it, and so does ending the chat; the phone is told either way. You can also start a chat that's followed from the start:
+
+```bash
+rak --remote          # or: rak telegram
+```
+
+Only one session follows the phone at a time: `/remote` in another chat moves the phone there, and the first one says so and goes on at the terminal only. A chat's history is saved as always, so `rak -c` continues one at the computer.
+
+## On the phone
+
+- **Type a request** as you would in the chat. The terminal shows it marked "(from the phone)" and runs it. A request sent while one runs is queued and starts after it.
+- **Progress:** one message shows the step rak is on ("edit_file calc.py…"), and is removed when the answer arrives. Requests typed at the computer show on the phone too.
+- **Questions** before an edit or a command go to the phone and to the terminal; the first answer counts, and the other side shows who answered. On the phone: **Yes**, **Always for this tool**, or **No**. A command is shown whole; an edit shows the lines it removes and adds. A No stops the request, as at the terminal.
+- **Answers** arrive as normal messages, code in code blocks, long ones split.
+
+| Command | What it does |
+|---|---|
+| `/stop` | Stop the running request (a question waiting counts as stopped) |
+| `/new` | Start a fresh conversation |
+| `/status` | The folder, model, effort and mode, and whether a request is running |
+| `/ask` | Ask again before every edit and command (forgets "Always for this tool") |
+| `/help` | The commands and how approvals work |
+
+## What the phone can and can't do
+
+The phone is never a way around anything the terminal asks.
+
+- **Only you.** Every message and every button press is checked against the paired account. Anyone else, and any group chat, is ignored and logged by id only. Without a pairing file, rak answers nobody.
+- **It always asks.** Attaching turns "allow everything" off (`-y`, an `A` answer, `/yes`), and `/yes` can't turn it on while the phone follows. There is no "everything" button, and `rak --remote -y` is refused. "Always for this tool" answers given before stay.
+- **Only a button for this question counts.** A press on an older question's button answers nothing and says so; typed text such as "yes" never approves anything. A question nobody answers counts as no after an hour (`RAK_REMOTE_WAIT_MINUTES` in the key file sets another length).
+- **Nothing old runs.** Messages sent to the bot while no chat was following are skipped when one attaches, and rak says how many.
+- **Only its own commands.** From the phone, only the commands above work; the chat's own commands (`/add-dir`, `/key`, `/exit`, …) work at the computer only. The phone can't trust a folder either.
+- **The token stays put.** It is read from the shell's environment or rak's own key file only, never from a project's `.env` (a cloned project could otherwise name its own bot). It goes only to Telegram, is replaced with `<token>` in every error and log line, and is not passed to commands the agent runs. rak also checks the token belongs to the bot you paired.
+
+## How it works
+
+- **Nothing listens on the network.** rak asks Telegram for new messages (long polling, every 10 seconds); there is no webhook and no open port.
+- **Two threads while attached:** one reads from Telegram and answers `/stop`, `/status` and `/help` at once, even while a request runs; the other sends, so the chat never waits on the network. Progress edits are made at most every 2 seconds.
+- **One reader per bot.** Telegram hands a bot's messages to one reader. Attaching writes `~/.config/rak/telegram.lock`; the session that had the phone sees it change and stops reading.
+- **A delivery log**, `~/.config/rak/telegram.log`: one line per message sent or failed and per stranger ignored, never the text.
+- No new dependencies: the Bot API is a few JSON calls over HTTPS.
+
+## Limits
+
+- One session follows the phone at a time; several at once, each in its own topic, is planned.
+- Text only for now: photos from the phone and files back to it are planned.
+- If you answer a question at the computer, the phone's copy changes to say so; if you answer on the phone, the terminal prints the answer and carries on.
+- Linux and macOS, like the rest of rak.

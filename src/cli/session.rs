@@ -66,6 +66,8 @@ pub struct Session {
     pub fresh_tools: rak::tools::user::Fresh,
     /// This session's place in the folder's room (--talk); None otherwise.
     pub talk: Option<std::sync::Arc<rak::talk::Member>>,
+    /// The phone, while this chat is attached with /remote (remote.rs).
+    pub remote: Rc<RefCell<Option<std::sync::Arc<super::remote::Link>>>>,
     /// Where those tools live: this project's folder, and the one for every project.
     pub tool_folders: (PathBuf, Option<PathBuf>),
     /// MCP servers still connecting: a chat shows its prompt first, and
@@ -806,6 +808,7 @@ pub fn run(mut o: Options) -> i32 {
     // another way.
     let server_of = Rc::new(RefCell::new(std::mem::take(&mut connected.server_of)));
     let granted: Rc<RefCell<approval::Granted>> = Default::default();
+    let remote: Rc<RefCell<Option<std::sync::Arc<super::remote::Link>>>> = Default::default();
     let asking = approval::Prompter {
         ui: ui.clone(),
         auto: auto.clone(),
@@ -814,13 +817,24 @@ pub fn run(mut o: Options) -> i32 {
         granted: granted.clone(),
         interactive,
         color: err_color,
+        remote: remote.clone(),
     };
     // Writing helpers get a clone: the same auto mode (-y, /yes) and the
     // same "always" answers (a, s, A), so in auto mode they are not asked either.
     *helper_approve.borrow_mut() = Some(Box::new(approval::prompter(asking.clone())));
     agent.on_approval(approval::prompter(asking));
 
-    agent.on_event(output::reporter(log.clone(), ui.clone()));
+    // What the agent does is shown on the phone too, while one follows.
+    let mut report = output::reporter(log.clone(), ui.clone());
+    let mirror = remote.clone();
+    agent.on_event(move |event: &rak::agent::Event<'_>| {
+        report(event);
+        if let rak::agent::Event::ToolStarted { name, args } = event {
+            if let Some(link) = mirror.borrow().as_ref().filter(|link| link.live()) {
+                link.step(&output::describe(name, args));
+            }
+        }
+    });
 
     log.write(json!({ "event": "start", "version": VERSION, "model": model_name, "base_url": backend.base_url, "provider": backend.provider.as_deref().unwrap_or("custom"), "cwd": ctx.cwd,
         "effort": o.effort, "auto_approve": o.yes, "read_only": o.read_only, "tools": agent.tool_names() }));
@@ -860,6 +874,7 @@ pub fn run(mut o: Options) -> i32 {
         fresh_tools,
         tool_folders,
         talk,
+        remote,
         sessions_dir: config_dir().map(|d| d.join("sessions")),
         project_key: rak::sessions::project_key(&ctx.cwd),
         chat_id: rak::sessions::new_id(),
@@ -1474,6 +1489,8 @@ pub fn run_one(s: &mut Session, task: &str) -> Outcome {
     let problem = match &outcome {
         Outcome::Done => None,
         Outcome::Failed(why) => Some(with_next_step(why, s.ui.borrow().chat)),
+        // Stopped while a question waited (Ctrl-C, or /stop from the phone): a stop, not a no.
+        Outcome::Refused { .. } if s.stop.requested() => Some("stopped".to_string()),
         Outcome::Refused { tool } if s.ui.borrow().chat => {
             Some(format!("stopped: you said no to {tool}. Nothing was changed by it — say what to do instead."))
         }
@@ -1485,6 +1502,9 @@ pub fn run_one(s: &mut Session, task: &str) -> Outcome {
         Outcome::Loop => Some("stopped: the model kept repeating the same call with the same result.".to_string()),
         Outcome::Stopped => Some("stopped".to_string()),
     };
+    if let Some(link) = s.remote.borrow().as_ref().filter(|link| link.live()) {
+        link.finish(&answer, problem.as_deref());
+    }
     let summary = json!({
         "outcome": outcome_name(&outcome), "answer": answer, "error": problem, "turns": turns, "tool_calls": tool_calls,
         "helper_tool_calls": helper_calls,

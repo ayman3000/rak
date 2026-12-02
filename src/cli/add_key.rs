@@ -28,6 +28,7 @@ pub struct Target {
 }
 
 const TAVILY: (&str, &str) = ("TAVILY_API_KEY", "web search (Tavily)");
+const TELEGRAM: (&str, &str) = (super::remote::TOKEN, "your Telegram bot (rak --remote)");
 
 /// Every key that can be given: each provider's (one row per key, so Z.ai's
 /// two providers share theirs), then web search's.
@@ -41,6 +42,7 @@ pub fn targets() -> Vec<Target> {
         }
     }
     out.push(Target { key: TAVILY.0.to_string(), label: TAVILY.1.to_string(), check: None });
+    out.push(Target { key: TELEGRAM.0.to_string(), label: TELEGRAM.1.to_string(), check: None });
     out
 }
 
@@ -50,6 +52,9 @@ pub fn target(word: &str) -> Result<Target, String> {
     let word = word.trim();
     if word.eq_ignore_ascii_case("tavily") || word.eq_ignore_ascii_case("web_search") {
         return Ok(Target { key: TAVILY.0.to_string(), label: TAVILY.1.to_string(), check: None });
+    }
+    if word.eq_ignore_ascii_case("telegram") {
+        return Ok(Target { key: TELEGRAM.0.to_string(), label: TELEGRAM.1.to_string(), check: None });
     }
     if let Some(found) = targets().into_iter().find(|t| t.key.eq_ignore_ascii_case(word)) {
         return Ok(found);
@@ -250,7 +255,8 @@ mod tests {
         names.dedup();
         assert_eq!(names.len(), count, "no key twice");
         assert!(all.iter().any(|t| t.key == "ZAI_API_KEY" && t.label.contains("zai-coding")), "both Z.ai providers on one row");
-        assert_eq!(all.last().unwrap().key, "TAVILY_API_KEY");
+        assert_eq!(all.last().unwrap().key, "RAK_TELEGRAM_TOKEN");
+        assert_eq!(target("telegram").unwrap().key, "RAK_TELEGRAM_TOKEN");
     }
 
     #[test]

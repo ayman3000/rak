@@ -313,6 +313,9 @@ pub struct Editor {
     /// Text the next line starts with (a skill picked from /skills), for the
     /// person to finish and send.
     starts_with: Option<String>,
+    /// Asked while the prompt waits for a key: a line from elsewhere (the
+    /// phone, with /remote) is taken as if typed.
+    wake: Option<Box<dyn FnMut() -> Option<String>>>,
 }
 
 impl Editor {
@@ -322,12 +325,17 @@ impl Editor {
             .and_then(|f| std::fs::read_to_string(f).ok())
             .map(|text| text.lines().filter(|l| !l.is_empty()).map(decode_entry).collect())
             .unwrap_or_default();
-        Editor { history, history_file, commands, color, starts_with: None }
+        Editor { history, history_file, commands, color, starts_with: None, wake: None }
     }
 
     /// The next line read begins with this text, the cursor after it.
     pub fn start_with(&mut self, text: &str) {
         self.starts_with = Some(text.to_string());
+    }
+
+    /// What the prompt asks while it waits for a key (None: nothing).
+    pub fn set_wake(&mut self, wake: Option<Box<dyn FnMut() -> Option<String>>>) {
+        self.wake = wake;
     }
 
     /// The "/" menu's commands from here on (the skills come and go in a chat).
@@ -406,6 +414,24 @@ impl Editor {
                 let _ = out.flush();
             }
 
+            // While nothing is typed, a line from the phone may come instead;
+            // what was half typed here is kept for the next prompt.
+            if let Some(wake) = self.wake.as_mut() {
+                let mut came = None;
+                while !wait_for_key(250) {
+                    if let Some(text) = wake() {
+                        came = Some(text);
+                        break;
+                    }
+                }
+                if let Some(text) = came {
+                    if !buffer.chars.is_empty() {
+                        self.starts_with = Some(buffer.text());
+                    }
+                    buffer.set(&text);
+                    break Some(text);
+                }
+            }
             let key = read_key(&mut next_byte);
             if pasting {
                 match key {
@@ -547,6 +573,21 @@ pub fn next_byte(wait_ms: Option<i32>) -> Option<u8> {
 thread_local! {
     /// A byte read while checking whether more input was waiting.
     static PEEKED: std::cell::Cell<Option<u8>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether a key comes within `ms`; it is kept for the next read.
+/// The end of input counts as a key too, so the prompt reads it and ends.
+fn wait_for_key(ms: i32) -> bool {
+    PEEKED.with(|p| {
+        if p.get().is_some() {
+            return true;
+        }
+        if !term::input_waiting(ms) {
+            return false;
+        }
+        p.set(term::read_byte(Some(0)));
+        true
+    })
 }
 
 /// Whether another key is already waiting.

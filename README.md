@@ -218,6 +218,7 @@ Everything rak does, grouped by what it is for. The details are in the [docs](#d
 - **Servers in the background.** The agent can start a dev server and keep working; `/jobs` lists and stops them, and a chat that ends with some still running asks first.
 - **Web access:** `fetch_url` reads a page, and `web_search` searches when you give a Tavily key.
 - **Agents that talk to each other.** Start two sessions in one folder with `--talk --name A --role builder` and `--talk --name B --role reviewer`, each on its own model, and they message each other: one builds, the other reviews and answers PASS or NEEDS CHANGES. `rak talk log` shows the conversation ([how](docs/talk.md)).
+- **Your phone follows a chat** (experimental). `/remote` shares a chat with your own Telegram bot: send requests from the phone, see the progress, and answer approval questions with a button there or at the computer, whichever comes first. The phone always asks first and only you can use it ([how](docs/remote.md)).
 
 ### A chat that is pleasant to use
 
@@ -295,6 +296,7 @@ The tasks are easy: a perfect score says the pipeline works, not how rak ranks. 
 | [Project notes and skills](docs/memory-and-skills.md) | The `rak/` folder, the gate, writing and adding skills |
 | [Agents that talk to each other](docs/talk.md) | Talk mode: several sessions in one folder, builder and reviewer roles, the two message tools, watching and joining in |
 | [MCP servers](docs/mcp.md) | Adding a server from its page, its JSON or a few questions; signing in; approvals; large servers |
+| [Your phone follows a chat](docs/remote.md) | Experimental. `/remote` and `rak --remote`: requests, progress and approval buttons through your own Telegram bot |
 | [Safety](docs/safety.md) | What asks first, folder trust, keys, the limits |
 | [Development](docs/development.md) | rak as a library, the code layout, checks and releases |
 | [Benchmarks](docs/benchmarks.md) · [Field notes](docs/field-notes.md) | How rak was measured; what happened with real models |

@@ -155,7 +155,21 @@ pub fn run(s: &mut Session, editor: &mut Editor) {
         println!("{}", paint(color, Style::Yellow, &newer));
     }
     super::update::check_in_background();
+    if s.o.remote {
+        super::remote::attach(s);
+    }
     loop {
+        // The phone (with /remote): its requests come in at the prompt.
+        super::remote::check_taken(s);
+        let link = super::remote::live(s);
+        match &link {
+            Some(link) => {
+                link.set_status(super::remote::status_line(s));
+                let phone = link.clone();
+                editor.set_wake(Some(Box::new(move || phone.next_text())));
+            }
+            None => editor.set_wake(None),
+        }
         // The chat's commands, then one for each skill (they come and go in a chat).
         let skill_commands = skill_commands(s);
         let mut slash_commands = menu::commands(commands::HELP);
@@ -183,6 +197,21 @@ pub fn run(s: &mut Session, editor: &mut Editor) {
             editor.start_with(&text);
         }
         let Some(mut line) = editor.read_line("❯ ", Style::C45, true) else { break };
+        let from_phone = link.as_ref().is_some_and(|link| link.take_from_phone());
+        if from_phone {
+            let link = link.clone().unwrap();
+            if line.starts_with('/') {
+                super::remote::phone_command_in_chat(s, &link, &line);
+                continue;
+            }
+            println!("{}", paint(color, Style::Dim, "(from the phone)"));
+            println!();
+            link.set_busy(true);
+            link.begin(&line, true);
+            run_one(s, &line);
+            link.set_busy(false);
+            continue;
+        }
         // A trailing backslash continues the request on the next line.
         while line.ends_with('\\') {
             line.pop();
@@ -203,8 +232,17 @@ pub fn run(s: &mut Session, editor: &mut Editor) {
             continue;
         }
         println!();
+        let link = super::remote::live(s);
+        if let Some(link) = &link {
+            link.set_busy(true);
+            link.begin(&input, false);
+        }
         run_one(s, &input);
+        if let Some(link) = &link {
+            link.set_busy(false);
+        }
     }
+    super::remote::detach(s, "⏹ The rak session ended. Its chat is saved: rak -c continues it at the computer.");
     offer_to_stop_jobs(s);
     println!("{}", paint(color, Style::Dim, "bye"));
 }
@@ -649,7 +687,7 @@ fn effort_label(effort: Option<&str>) -> String {
 
 /// The effort this chat's requests carry now: none for a model that refused
 /// the chat's default.
-fn effort_now(s: &Session) -> Option<String> {
+pub fn effort_now(s: &Session) -> Option<String> {
     super::session::effort_for(&s.o, &s.backend, &s.model)
 }
 
@@ -895,6 +933,10 @@ pub fn run_command(s: &mut Session, line: &str) -> bool {
         }
         // Asking is off when auto-approve is on or the person answered A: either way /yes turns it back on,
         // and forgets the "always" answers with it.
+        "yes" | "auto" if super::remote::live(s).is_some() && !(s.auto.get() || s.granted.borrow().everything) => {
+            println!("{}", dim("Not while your phone follows this chat: it always asks first. /remote off, then /yes."));
+        }
+        "remote" => super::remote::command(s, args),
         "yes" | "auto" => {
             let was_on = s.auto.get() || s.granted.borrow().everything;
             s.auto.set(!was_on);

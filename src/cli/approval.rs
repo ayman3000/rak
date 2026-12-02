@@ -302,6 +302,63 @@ pub struct Prompter {
     /// Someone is at a terminal to answer.
     pub interactive: bool,
     pub color: bool,
+    /// The phone, while this chat is attached (`/remote`): questions go
+    /// there too, and the first answer counts.
+    pub remote: Rc<RefCell<Option<std::sync::Arc<super::remote::Link>>>>,
+}
+
+/// Pure — unit-tested. What the phone shows for a question: a title, and
+/// the command or the change, line by line (cut to fit a message).
+pub fn phone_question(name: &str, args: &Value) -> (String, Vec<String>) {
+    let lines: Vec<String> = match (name, args.get("command").and_then(Value::as_str)) {
+        ("run_shell", Some(command)) => command.trim_end().lines().map(str::to_string).collect(),
+        _ => change_lines(name, args).into_iter().map(|l| l.strip_prefix("    ").unwrap_or(&l).to_string()).collect(),
+    };
+    let title = match name {
+        "run_shell" if args.get("background") == Some(&Value::Bool(true)) => "Run in the background?".to_string(),
+        "run_shell" => "Run this command?".to_string(),
+        _ => format!("Allow {}?", describe(name, args)),
+    };
+    let mut lines = rak::remote::format::cut_lines(&lines, MAX_CHANGE_LINES);
+    // Under Telegram's limit whatever the lines hold.
+    let mut size = 0;
+    lines.retain(|line| {
+        size += line.chars().count() + 1;
+        size < 3_000
+    });
+    (title, lines)
+}
+
+/// A line typed at the terminal, or the phone's answer: whichever comes
+/// first. None when the wait ran out or the request was stopped.
+enum Heard {
+    Typed(std::io::Result<usize>, String),
+    Phone(rak::remote::Choice),
+    Nothing,
+}
+
+fn listen(p: &Prompter, link: Option<&super::remote::Link>, question: u64, until: std::time::Instant) -> Heard {
+    let Some(link) = link else {
+        let mut typed = String::new();
+        let read = std::io::stdin().lock().read_line(&mut typed);
+        return Heard::Typed(read, typed);
+    };
+    loop {
+        if let Some(choice) = link.answer(question) {
+            return Heard::Phone(choice);
+        }
+        if p.stop.requested() || std::time::Instant::now() >= until || !link.live() {
+            return Heard::Nothing;
+        }
+        if p.interactive && super::term::input_waiting(200) {
+            let mut typed = String::new();
+            let read = std::io::stdin().lock().read_line(&mut typed);
+            return Heard::Typed(read, typed);
+        }
+        if !p.interactive {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    }
 }
 
 /// The approval step for the agent: remembers the "always" answers for the
@@ -317,7 +374,8 @@ pub fn prompter(p: Prompter) -> impl FnMut(&str, &Value) -> Approval {
             return Approval::Yes;
         }
         p.ui.borrow_mut().end_line();
-        if !p.interactive {
+        let link = p.remote.borrow().clone().filter(|link| link.live());
+        if !p.interactive && link.is_none() {
             eprintln!("  {name} needs approval and there's no terminal to ask — stopping (use -y to allow)");
             return Approval::No;
         }
@@ -325,14 +383,56 @@ pub fn prompter(p: Prompter) -> impl FnMut(&str, &Value) -> Approval {
         super::term::discard_typed_ahead();
         eprint!("{}", painted(p.color, name, &question(name, args, server.as_deref())));
         let options = if server.is_some() { "y, n, a, s or A" } else { "y, n, a or A" };
+        // The phone gets the question too; the first answer counts.
+        let (title, lines) = phone_question(name, args);
+        let asked = link.as_ref().map(|link| link.ask(&title, &lines)).unwrap_or(0);
+        let minutes = super::remote::wait_minutes(super::settings::key("RAK_REMOTE_WAIT_MINUTES").as_deref());
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(minutes * 60);
+        let tell_phone = |said: &str| {
+            if let Some(link) = &link {
+                link.answered(asked, &title, said);
+            }
+        };
         for attempt in 0..3 {
             let _ = std::io::stderr().flush();
-            let mut typed = String::new();
-            let read = std::io::stdin().lock().read_line(&mut typed);
+            let (read, typed) = match listen(&p, link.as_deref(), asked, until) {
+                Heard::Typed(read, typed) => (read, typed),
+                Heard::Phone(choice) => {
+                    let (word, approval) = match choice {
+                        rak::remote::Choice::Yes => ("yes", Approval::Yes),
+                        rak::remote::Choice::AlwaysTool => {
+                            let mut granted = p.granted.borrow_mut();
+                            granted.tools.insert(name.to_string());
+                            granted.stamp(rak::sessions::now_seconds());
+                            ("always for this tool", Approval::Yes)
+                        }
+                        rak::remote::Choice::No => ("no", Approval::No),
+                    };
+                    eprintln!("{}", paint(p.color, Style::Yellow, &format!("{word} (answered on the phone)")));
+                    tell_phone(&format!("✓ {word}"));
+                    return approval;
+                }
+                Heard::Nothing => {
+                    let why = if p.stop.requested() { "stopped" } else { "no answer in time: taken as no" };
+                    eprintln!("{}", paint(p.color, Style::Yellow, &format!("({why})")));
+                    tell_phone(&format!("✗ {why}"));
+                    return Approval::No;
+                }
+            };
             if p.stop.requested() {
+                tell_phone("✗ stopped");
                 return Approval::No;
             }
-            match answer(&typed, server.is_some()) {
+            let heard = answer(&typed, server.is_some());
+            match &heard {
+                Answer::Once => tell_phone("✓ yes, at the computer"),
+                Answer::AlwaysTool => tell_phone("✓ always for this tool, at the computer"),
+                Answer::AlwaysServer => tell_phone("✓ all of this server's tools, at the computer"),
+                Answer::Everything => tell_phone("✓ everything, at the computer"),
+                Answer::No => tell_phone("✗ no, at the computer"),
+                Answer::Unclear => {}
+            }
+            match heard {
                 Answer::Once => return Approval::Yes,
                 Answer::AlwaysTool => {
                     let mut granted = p.granted.borrow_mut();
@@ -354,7 +454,10 @@ pub fn prompter(p: Prompter) -> impl FnMut(&str, &Value) -> Approval {
                 }
                 Answer::No => return Approval::No,
                 // No more input (the terminal closed) is a no, not a loop.
-                Answer::Unclear if attempt == 2 || !matches!(read, Ok(n) if n > 0) => return Approval::No,
+                Answer::Unclear if attempt == 2 || !matches!(read, Ok(n) if n > 0) => {
+                    tell_phone("✗ no answer at the computer: taken as no");
+                    return Approval::No;
+                }
                 Answer::Unclear => {
                     let again = format!("  rak read \"{}\", which is not an answer. Type {options}, then Enter › ", as_typed(&typed));
                     eprint!("{}", paint(p.color, Style::Yellow, &again));
@@ -552,6 +655,7 @@ mod tests {
             granted: Default::default(),
             interactive: false,
             color: false,
+            remote: Default::default(),
         };
         let mut helper = prompter(main.clone());
         let args = json!({ "path": "a.txt" });
