@@ -43,6 +43,8 @@ pub struct Session {
     pub has_notes: bool,
     /// Notes from earlier sessions put in this session's prompt.
     pub memory_notes: usize,
+    /// The profile block now in the instructions (empty when none), so /me can replace it.
+    pub profile_block: String,
     pub skills: rak::skills::Shared,
     /// The skills switched off, and the file that remembers them.
     pub skills_off: rak::skills::Shared,
@@ -555,6 +557,9 @@ pub fn run(mut o: Options) -> i32 {
         config.system_prompt.push_str(&rak::memory::prompt_block(&project_notes, &user_notes));
         project_notes.len() + user_notes.len()
     };
+    // The person's own profile (user.md), read with the memory: one small file.
+    let profile_block = rak::profile::prompt_block(&rak::profile::load(config_dir().as_deref()));
+    config.system_prompt.push_str(&profile_block);
     let skills: rak::skills::Shared = std::sync::Arc::new(std::sync::RwLock::new(loaded));
     let skills_off: rak::skills::Shared = std::sync::Arc::new(std::sync::RwLock::new(loaded_off));
     let log = Log::open(o.log.as_ref());
@@ -854,6 +859,7 @@ pub fn run(mut o: Options) -> i32 {
         instruction_files,
         has_notes,
         memory_notes,
+        profile_block,
         skill_folder: skill_folders.last().cloned().unwrap_or_default(),
         skills,
         skills_off,

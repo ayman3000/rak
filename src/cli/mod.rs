@@ -35,6 +35,7 @@ pub mod markdown;
 pub mod mcp_add;
 pub mod mcp_command;
 pub mod mcp_login;
+pub mod me;
 pub mod menu;
 pub mod output;
 pub mod picker;

@@ -259,6 +259,7 @@ mod tests {
                 "/key",
                 "/resume",
                 "/notes",
+                "/me",
                 "/yes",
                 "/usage",
                 "/remote",

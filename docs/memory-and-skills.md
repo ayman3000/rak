@@ -2,7 +2,22 @@
 
 How rak remembers a project between sessions, and how it learns know-how it can load when a task needs it. Back to the [README](../README.md).
 
-**Contents:** [Project notes: the `rak/` folder](#project-notes-the-rak-folder) · [Skills](#skills)
+**Contents:** [Your profile: `user.md`](#your-profile-usermd) · [Project notes: the `rak/` folder](#project-notes-the-rak-folder) · [Skills](#skills)
+
+## Your profile: `user.md`
+
+A few lines about you, so rak's answers fit you: your name, what you work on, how much experience you have, how you like answers, and the language to answer in.
+
+- **Asked once, only with your yes.** The first chat asks *"Tell rak about yourself, so answers fit you? 5 short questions. [y/N]"*. Press Enter to skip any question; you see the result and save it with a yes. Say no and rak never asks again. It doesn't ask with a request already given, in talk mode, with `--remote`, or when input isn't a terminal.
+- **Kept in `~/.config/rak/user.md`,** readable by you only. It's plain Markdown, one `- Label: answer` line each, so you can edit it by hand.
+- **Used in every chat and run,** in every project. It is sent to your model with each request, like your project notes, and kept under 1,500 characters. A profile saved during a chat is used from the next request.
+- **The agent never writes it.** Notes the agent keeps go to `memory.md` with `remember`; your profile is yours.
+
+| Command | What it does |
+|---|---|
+| `/me` | Show your profile |
+| `/me edit` | Ask the five questions again |
+| `/me forget` | Delete it (rak won't ask again) |
 
 ## Project notes: the `rak/` folder
 

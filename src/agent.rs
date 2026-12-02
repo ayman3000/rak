@@ -322,6 +322,17 @@ impl Agent {
         self.loaded.clear();
     }
 
+    /// Puts the person's profile block in the instructions in place of
+    /// `old` (the block there now, empty when none), for the requests still
+    /// to come: a profile written or changed during the chat.
+    pub fn set_profile(&mut self, old: &str, new: &str) {
+        match self.config.system_prompt.find(old).filter(|_| !old.is_empty()) {
+            Some(at) => self.config.system_prompt.replace_range(at..at + old.len(), new),
+            None => self.config.system_prompt.push_str(new),
+        }
+        self.messages[0] = json!({ "role": "system", "content": self.config.system_prompt });
+    }
+
     /// Puts a tool in, in place of one with its name when there is one (a
     /// tool of the user's own, saved or changed during the chat).
     pub fn replace_tool(&mut self, tool: Box<dyn Tool>) {

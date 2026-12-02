@@ -155,6 +155,8 @@ pub fn run(s: &mut Session, editor: &mut Editor) {
         println!("{}", paint(color, Style::Yellow, &newer));
     }
     super::update::check_in_background();
+    // Once ever: offer to fill in the person's profile (user.md).
+    super::me::offer(s);
     if s.o.remote {
         super::remote::attach(s);
     }
@@ -752,6 +754,7 @@ pub fn run_command(s: &mut Session, line: &str) -> bool {
                 println!("{}", dim("Every session here now starts with these notes, and the journal is kept after each change."));
             }
         }
+        "me" => super::me::command(s, args),
         "help" | "?" => {
             let columns = super::term::size().0.saturating_sub(20).max(30);
             for (usage, about) in commands::HELP {

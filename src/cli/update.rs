@@ -140,19 +140,39 @@ fn release_tags() -> Result<Vec<String>, String> {
     release_tags_page(100)
 }
 
-/// The newest `count` release tags (GitHub lists the newest first). The
-/// daily check asks for a few: the whole list is hundreds of kilobytes.
+/// The newest `count` release tags (GitHub lists the newest first), plus the
+/// one GitHub marks Latest. The daily check asks for a few: the whole list is
+/// hundreds of kilobytes. GitHub's list can leave out a release for many
+/// minutes after it is published while Latest already names it, so both are
+/// asked; a failed Latest is ignored.
 fn release_tags_page(count: usize) -> Result<Vec<String>, String> {
-    let url = format!("https://api.github.com/repos/{REPO}/releases?per_page={count}");
-    let releases: serde_json::Value = agent()
-        .get(&url)
+    let releases = github(&format!("https://api.github.com/repos/{REPO}/releases?per_page={count}"))?;
+    let latest = github(&format!("https://api.github.com/repos/{REPO}/releases/latest")).ok();
+    Ok(with_latest(tags_of(&releases), latest.as_ref()))
+}
+
+fn github(url: &str) -> Result<serde_json::Value, String> {
+    agent()
+        .get(url)
         .set("User-Agent", "rak")
         .set("Accept", "application/vnd.github+json")
         .call()
         .map_err(|e| format!("could not ask GitHub for rak's releases: {e}"))?
         .into_json()
-        .map_err(|e| format!("unreadable answer from GitHub: {e}"))?;
-    Ok(tags_of(&releases))
+        .map_err(|e| format!("unreadable answer from GitHub: {e}"))
+}
+
+/// Pure — unit-tested. The listed tags, with the Latest release's tag added
+/// when the list doesn't have it yet (drafts left out, as in the list).
+fn with_latest(mut tags: Vec<String>, latest: Option<&serde_json::Value>) -> Vec<String> {
+    let tag = latest
+        .filter(|r| !r["draft"].as_bool().unwrap_or(false))
+        .and_then(|r| r["tag_name"].as_str())
+        .filter(|t| !tags.iter().any(|known| known == t));
+    if let Some(tag) = tag {
+        tags.push(tag.to_string());
+    }
+    tags
 }
 
 /// Pure — unit-tested. The tag names in GitHub's list of releases, drafts left out.
@@ -364,6 +384,18 @@ mod tests {
         assert_eq!(normalize("0.1.0-alpha.24", current), "v0.1.0-alpha.24");
         assert_eq!(normalize("v0.1.0-alpha.24", current), "v0.1.0-alpha.24");
         assert_eq!(normalize(" 0.2.0 ", current), "v0.2.0");
+    }
+
+    #[test]
+    fn a_release_github_marks_latest_counts_before_the_list_shows_it() {
+        let listed = tags(&["v0.1.0-alpha.53", "v0.1.0-alpha.52"]);
+        let latest = json!({"tag_name": "v0.1.0-alpha.54", "draft": false});
+        let all = with_latest(listed.clone(), Some(&latest));
+        assert_eq!(newest(&all), Some("v0.1.0-alpha.54"));
+        // Already listed, a draft, or no answer: the list stays as it is.
+        assert_eq!(with_latest(listed.clone(), Some(&json!({"tag_name": "v0.1.0-alpha.53"}))), listed);
+        assert_eq!(with_latest(listed.clone(), Some(&json!({"tag_name": "v9", "draft": true}))), listed);
+        assert_eq!(with_latest(listed.clone(), None), listed);
     }
 
     #[test]
