@@ -83,6 +83,12 @@ rak_agent_bot
 
 With Threaded Mode off, one chat follows at a time: `/remote` in another chat moves the phone there, and the first one says so and goes on at the terminal only. rak says which mode you're in when a chat starts following. If you turned Threaded Mode on and rak still says one chat at a time, the line under it gives Telegram's answer.
 
+**Turned it on, but Telegram answers "the chat is not a forum"?** Telegram's bot server can keep the bot's old settings. Make it read them again with a new token:
+
+1. In @BotFather: **Open** → your bot → **API Token → Revoke**, and copy the new token.
+2. `rak keys set telegram` and paste it. It's the same bot, so your phone stays paired.
+3. Start the chats again with `rak --remote`.
+
 ## On the phone
 
 - **Type a request** as you would in the chat. The terminal shows it marked "(from the phone)" and runs it. A request sent while one runs is queued and starts after it.

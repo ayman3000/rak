@@ -721,6 +721,9 @@ Type a request, or /help."
         format!("Its own topic in the bot's chat: \"{label}\". Other chats can follow your phone too.")
     } else {
         let why = match no_topic.strip_prefix("Could not make a topic for this chat: ") {
+            // Seen with Threaded Mode on: Telegram's bot server kept the old
+            // settings until the token was replaced.
+            Some(reason) if reason.contains("not a forum") => "\nTelegram's answer: the chat is not a forum. Already on? Get a new token:\n@BotFather → Open → your bot → API Token → Revoke, then rak keys set telegram".to_string(),
             Some(reason) => format!("\nTelegram's answer: {}", rak::text::one_line(reason.trim_start_matches("Telegram: "), 60)),
             None => String::new(),
         };
