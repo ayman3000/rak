@@ -21,7 +21,7 @@ use crate::tools::{Tool, ToolResult};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -383,6 +383,8 @@ pub struct Member {
     beating: Mutex<Option<std::thread::JoinHandle<()>>>,
     /// The latest wait brought a final message whose verdict is PASS.
     approved: AtomicBool,
+    /// Messages this session has sent, for the builder's review check.
+    sent: AtomicUsize,
 }
 
 impl Member {
@@ -481,7 +483,7 @@ pub fn join(project: &Path, name: Option<&str>, model: &str, role: &str, continu
             }
         })
     };
-    Ok(Arc::new(Member { room, me, quiet, beating: Mutex::new(Some(thread)), approved: AtomicBool::new(false) }))
+    Ok(Arc::new(Member { room, me, quiet, beating: Mutex::new(Some(thread)), approved: AtomicBool::new(false), sent: AtomicUsize::new(0) }))
 }
 
 /// A role rak knows: the job the agent is given, and the first request a
@@ -494,7 +496,8 @@ pub struct Job {
 
 const BUILDER: Job = Job {
     job: "Your role is builder. Do the work the user asks for. When it works, send the other agents what you built and \
-          which files to look at, then wait for the review. Fix what it finds and send again, until the reviewer answers \
+          which files to look at (to all, even if nobody has joined yet: a reviewer who joins later reads it), then wait \
+          for the review. Fix what it finds and send again, until the reviewer answers \
           PASS. Then send your last message, with last set to true, and report to the user.",
     first: None,
 };
@@ -520,11 +523,63 @@ pub fn job(role: &str) -> Option<Job> {
     }
 }
 
+/// Asked when a builder gives its final answer: a request that changed
+/// files or ran commands but sent nothing to the room is sent back once to send it for
+/// review. The room the agent was told about at the start may have filled
+/// since (a reviewer started a second later), so it must not decide alone
+/// that there is nobody to review.
+pub struct ReviewCheck {
+    member: Arc<Member>,
+    /// Messages sent when the check last ran: about the start of this request.
+    seen: usize,
+    asked: bool,
+}
+
+impl ReviewCheck {
+    /// None for a session whose role is not builder: nothing to check.
+    pub fn new(member: Arc<Member>) -> Option<ReviewCheck> {
+        (job(&member.me.role) == Some(BUILDER)).then(|| {
+            let seen = member.sent.load(Ordering::SeqCst);
+            ReviewCheck { member, seen, asked: false }
+        })
+    }
+
+    /// `acted`: this request changed a file or ran a command (an edit made
+    /// with a shell command counts). A note at most once per request.
+    pub fn note(&mut self, acted: bool) -> Option<String> {
+        let sent = self.member.sent.load(Ordering::SeqCst);
+        let silent = sent == self.seen;
+        self.seen = sent;
+        if self.asked || !silent || !acted || self.member.has_left() {
+            self.asked = false;
+            return None;
+        }
+        self.asked = true;
+        let others = self.member.others();
+        let room = if others.is_empty() {
+            "Nobody has joined the room yet, but a reviewer who joins later reads every message. Send it to all, then call \
+             wait_message; if nobody has joined when the wait ends, say so to the user."
+                .to_string()
+        } else {
+            format!(
+                "In the room now: {}. Send them what you built, then call wait_message for the review.",
+                others.iter().map(Present::label).collect::<Vec<_>>().join(", ")
+            )
+        };
+        Some(format!(
+            "[talk] You are the builder and you worked on the project, but you have sent nothing to the room, so nobody has \
+             reviewed it. {room} Say what you built and which files to look at."
+        ))
+    }
+}
+
 /// What the model is told about the room, once, at the start.
 pub fn prompt_block(member: &Member, limit: usize) -> String {
     let others = member.others();
     let who = if others.is_empty() {
-        "Nobody else is in the room yet".to_string()
+        "Nobody else is in the room yet. Others may join at any time and read every message sent before they came, so \
+         send what you would send them anyway"
+            .to_string()
     } else {
         format!("In the room now: {}", others.iter().map(Present::label).collect::<Vec<_>>().join(", "))
     };
@@ -659,15 +714,29 @@ impl Tool for SendMessage {
                 None => return ToolResult::err(format!("{asked} is not in the room ({room}). Send to someone who is, or to \"all\".")),
             }
         };
+        // A builder leaves only after the review: its last message before a
+        // reviewer in the room has answered PASS would never read the verdict.
+        let reviewers: Vec<String> = others.iter().filter(|p| job(&p.role) == Some(REVIEWER)).map(Present::label).collect();
+        if last && job(&shared.member.me.role) == Some(BUILDER) && !shared.member.approved() && !reviewers.is_empty() {
+            return ToolResult::err(format!(
+                "Not sent: {} is in the room and has not answered PASS yet. Send without last, then call {WAIT} for the \
+                 review; send your last message after the PASS.",
+                reviewers.join(", ")
+            ));
+        }
         let n = match shared.member.room.send(me, &to, text, last) {
             Ok(n) => n,
             Err(why) => return ToolResult::err(format!("The message could not be sent: {why}")),
         };
         state.sent += 1;
+        shared.member.sent.fetch_add(1, Ordering::SeqCst);
         let whom = if to == EVERYONE { "everyone".to_string() } else { to };
         let mut said = format!("Delivered as message {n} to {whom}.{unread}");
         if others.is_empty() && unread.is_empty() {
             said.push_str(" Nobody else is in the room yet: whoever joins will read it.");
+        } else if !others.is_empty() {
+            // Said every time: the room the agent was told about at the start may have changed.
+            said.push_str(&format!(" {}.", capitalize(&room)));
         }
         if last {
             state.done = true;
@@ -734,6 +803,12 @@ impl WaitMessage {
             std::thread::sleep(every);
         }
     }
+}
+
+/// "in the room: …" as the start of a sentence.
+fn capitalize(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
 /// Pure — unit-tested. A verdict that opens with PASS (markdown bold and
@@ -1247,6 +1322,44 @@ mod tests {
         let both = prompt_block(&a, 40);
         assert!(both.contains("In the room now: B (deepseek, reviewer).") && both.contains("You may send 40 messages"), "{both}");
         assert!(!both.contains("Your role"), "no role, no job: {both}");
+    }
+
+    #[test]
+    fn a_builder_that_worked_and_sent_nothing_is_asked_once_to_send_it_for_review() {
+        let project = temp_dir("talk-review-check");
+        let a = join(&project, Some("A"), "sonnet", "builder", false).unwrap();
+        let only_reviewers = join(&project, Some("R"), "haiku", "reviewer", false).unwrap();
+        assert!(ReviewCheck::new(only_reviewers.clone()).is_none(), "only a builder is checked");
+        only_reviewers.leave();
+        // Told at the start that nobody is there, and not left to settle it alone.
+        let text = prompt_block(&a, 0);
+        assert!(text.contains("Others may join at any time") && text.contains("even if nobody has joined yet"), "{text}");
+
+        let mut check = ReviewCheck::new(a.clone()).unwrap();
+        assert_eq!(check.note(false), None, "nothing changed or run, nothing to review");
+        // Alone: still asked to send, for a reviewer who joins later.
+        let note = check.note(true).unwrap();
+        assert!(note.starts_with("[talk]") && note.contains("Nobody has joined"), "{note}");
+        assert_eq!(check.note(true), None, "once per request");
+
+        // The reviewer started a moment later: named in the note.
+        let _b = join(&project, Some("B"), "haiku", "reviewer", false).unwrap();
+        let note = check.note(true).unwrap();
+        assert!(note.contains("In the room now: B (haiku, reviewer)"), "{note}");
+        // It sends: done, and the next request starts clean.
+        let tools = tools(a.clone(), Stop::new(), 0, false);
+        assert!(tools[0].run(&json!({ "text": "Built median in calc.py.", "to": "B" })).ok);
+        assert_eq!(check.note(true), None, "it sent its work");
+        // The next request that changes files and sends nothing is asked again.
+        assert!(check.note(true).is_some());
+        // Its send says who is there, and it may not leave before the reviewer's PASS.
+        let sent = tools[0].run(&json!({ "text": "Also added a test.", "to": "B" }));
+        assert!(sent.ok && sent.text.contains("In the room: B (haiku, reviewer)."), "{}", sent.text);
+        let early = tools[0].run(&json!({ "text": "Done.", "last": true }));
+        assert!(!early.ok && early.text.contains("has not answered PASS yet"), "{}", early.text);
+        a.approved.store(true, Ordering::SeqCst);
+        assert!(tools[0].run(&json!({ "text": "Thanks, done.", "last": true })).ok, "after the PASS it may leave");
+        assert_eq!(check.note(true), None, "it has left the room");
     }
 
     #[test]

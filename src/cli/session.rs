@@ -793,7 +793,11 @@ pub fn run(mut o: Options) -> i32 {
         agent.refusal_note.push_str(rak::skills::save::AFTER_REFUSAL);
     }
     let open_steps = todo.clone();
-    agent.finish_check = Some(Box::new(move || open_steps.open_note()));
+    // A builder in talk mode that worked on the project but sent nothing is sent back
+    // once to send its work for review.
+    let mut review_check = talk.clone().and_then(rak::talk::ReviewCheck::new);
+    agent.finish_check =
+        Some(Box::new(move |acted| open_steps.open_note().or_else(|| review_check.as_mut().and_then(|check| check.note(acted)))));
 
     agent.stream = live;
 

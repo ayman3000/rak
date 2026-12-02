@@ -187,6 +187,10 @@ pub fn group_index(groups: &[ToolGroup]) -> String {
 /// Asked before a tool that changes something runs.
 type ApproveFn = Box<dyn FnMut(&str, &Value) -> Approval>;
 
+/// Asked when the model gives its final answer, with whether the request
+/// changed a file or ran a command: a note sends it back to work.
+pub type FinishCheck = Box<dyn FnMut(bool) -> Option<String>>;
+
 pub struct Agent {
     model: Box<dyn Model>,
     tools: Vec<Box<dyn Tool>>,
@@ -208,7 +212,8 @@ pub struct Agent {
     /// Asked when the model gives its final answer: a note sends it back to
     /// work (rak: steps still open in the task list). Should say something
     /// only once per request, or the model never gets to finish.
-    pub finish_check: Option<Box<dyn FnMut() -> Option<String>>>,
+    /// Given the files this request changed.
+    pub finish_check: Option<FinishCheck>,
     /// Asked for another model when the one in use fails (rak builds it from
     /// the key file). None: a failure ends the request, as before.
     pub fallback: Option<fallback::Hook>,
@@ -707,8 +712,13 @@ impl Agent {
                     }
                 }
                 // Work left undone (an open task list): asked once to finish it.
-                if let Some(note) = self.finish_check.as_mut().and_then(|check| check()) {
-                    (self.on_event)(&Event::Note("the task list has open steps: asked to finish them"));
+                if let Some(note) = self.finish_check.as_mut().and_then(|check| check(self.acted)) {
+                    let why = if note.starts_with("[talk]") {
+                        "nothing was sent for review: asked to send it"
+                    } else {
+                        "the task list has open steps: asked to finish them"
+                    };
+                    (self.on_event)(&Event::Note(why));
                     self.messages.push(json!({ "role": "user", "content": note }));
                     continue;
                 }
@@ -1631,7 +1641,7 @@ mod tests {
     fn work_left_open_sends_the_model_back_once() {
         let mut s = setup("finish-check", vec![Ok(text("Done.")), Ok(text("Now really done."))], 10);
         let mut asked = 0;
-        s.agent.finish_check = Some(Box::new(move || {
+        s.agent.finish_check = Some(Box::new(move |_| {
             asked += 1;
             (asked == 1).then(|| "[task list] Run the tests.".to_string())
         }));
