@@ -39,16 +39,18 @@ curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh | sh
 
 ## What's new
 
-**v0.1.0-alpha.51** (2026-12-02): see before you say yes
+**v0.1.0-alpha.52** (2026-12-02): your phone follows a chat (experimental)
 
-- **Edits show what they change.** Before you approve `edit_file`, `apply_patch` or `write_file`, the prompt shows the lines it removes (red, `-`) and adds (green, `+`), with two unchanged lines around them; a long change is cut at 40 lines. Text from the model can't send control codes to your terminal.
-- **Talk: the review always happens.** A builder started a moment before its reviewer was told "nobody else is in the room yet", believed it, and skipped the review. Now it is told others may still join, it is sent back once if it worked but sent nothing, every send names who is in the room, and it can't leave before the reviewer in the room answers PASS. Tried with Claude Sonnet as builder and Claude Haiku as reviewer.
-- 📘 **[The rak Manual](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf)** (PDF, 79 pages) teaches rak step by step.
-- Costs about 16 KB of binary; start-up unchanged (about 2.5 ms on a Mac mini M1, 24 GB).
+- **`/remote`** shares a chat with your own Telegram bot. From the phone you send requests, see the step rak is on and read the answers; requests typed at the computer show there too. `rak --remote` (or `rak telegram`) starts a chat that's shared from the start, and `/remote off` stops it.
+- **Questions on both sides.** Before an edit or a command, the phone gets the question with **Yes**, **Always for this tool** and **No** buttons (an edit shows its lines), and the terminal asks as always: the first answer counts, and the other side is told. `/stop`, `/new`, `/status`, `/ask` and `/help` work from the phone.
+- **Set up once:** make a bot with @BotFather, then `rak keys set telegram` and `rak telegram setup` (it pairs your account only after a yes at the terminal).
+- **Safe by default.** Only your account counts, for messages and buttons; the phone always asks first (no "everything", no `-y`); messages sent before attaching are skipped; the token is read only from your shell or `~/.config/rak/.env` and never shows in errors or logs. Nothing listens on the network. See [Your phone follows a chat](docs/remote.md).
+- **Experimental:** tested against a stand-in for Telegram, not yet in daily use. Costs 116 KB of binary (3.3%), no new dependencies; start-up unchanged.
 
 <details>
 <summary><b>Earlier releases</b></summary>
 
+- **alpha.51:** see before you say yes: an edit's approval shows the lines it removes and adds; in talk mode a builder that started before its reviewer still sends its work for review and waits for the PASS.
 - **alpha.50:** easier to use: MCP servers by name (`rak mcp add canva`), skills by name (`rak skills add pdf`), talk roles with a job (`--role builder`, `--role reviewer`), errors that say what to do next. See [Adding one](docs/mcp.md#adding-one).
 - **alpha.49:** sign in to MCP servers in your browser: `rak mcp login NAME` (and adding a server that asks for it) opens the browser, tokens are kept readable by you only and renewed by themselves, `rak mcp logout NAME` forgets one. Tried with Canva: 44 tools connected. See [Signing in](docs/mcp.md#signing-in).
 - **alpha.48:** sub-agents that do the work: helpers with `writes` edit and run commands in their own paths only; a summary line per helper; `--check-only` for a reviewer that can't edit; the agent knows when to split work. See [Writing helpers](docs/tools.md#writing-helpers).
