@@ -43,7 +43,7 @@ curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh | sh
 - **Talk roles with a job.** `--role builder` builds, sends its work and fixes what comes back until PASS; `--role reviewer` waits, runs the tests and answers PASS or NEEDS CHANGES without editing. A reviewer's chat starts with its request already typed, so the second terminal needs only Enter. Each agent is now told its own role. See [Start a room](docs/talk.md#start-a-room).
 - **Errors that say what to do next.** A model name the provider doesn't know points to `/models` (or `-m NAME`); a folder that isn't trusted says to run `rak` there and answer yes, and after a no it says rak asks again next time.
 - **Fixed:** `rak mcp add NAME --url URL -y` no longer fails with "give a program or --url, not both".
-- Costs 64 bytes of binary; start-up unchanged (about 2.8 ms on a Mac).
+- Costs 64 bytes of binary; start-up unchanged (about 2.8 ms on a Mac mini M1, 24 GB).
 
 <details>
 <summary><b>Earlier releases</b></summary>
@@ -58,7 +58,7 @@ curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh | sh
 - **alpha.42:** a key pressed early can no longer answer an approval question, and an answer rak doesn't recognise is asked about again where it used to count as a no. Update if you use an earlier release.
 - **alpha.41:** [tools of your own](#make-your-own-tools): say "I need a tool that …" or type `/make-tool`; rak writes a small script, shows it, and asks before saving. Keys stay out of scripts (`/key NAME`), and `/tools remove NAME` deletes one.
 - **alpha.40:** add an MCP server from its page: `rak mcp add https://github.com/…` reads the JSON, shows what will run and asks; `rak mcp add` alone takes pasted JSON or three questions; `/mcp add` does it inside a chat.
-- **alpha.39:** a chat shows its prompt at once and connects MCP servers behind it: on a Mac with one MCP server, the time until typed text appears went from 811 ms to about 8 ms.
+- **alpha.39:** a chat shows its prompt at once and connects MCP servers behind it: on a Mac mini M1 (24 GB) with one MCP server, the time until typed text appears went from 811 ms to about 8 ms.
 - **alpha.38:** a `--tools` list holds for helper agents too; the agent no longer sends you to `/add-dir` for folders it can never open, and uses `past_chats` for earlier chats; fixes to Sign in with ChatGPT and to adding skills from very large repositories.
 - **alpha.37:** every skill is a chat command: `/sdd-plan add a login page` asks the agent to load that skill and follow it for your request.
 - **alpha.36:** `rak skills add … -y` sums each skill up in a few lines, and a repository of skills costs GitHub two requests, not one more per skill.
@@ -134,7 +134,7 @@ Ask in plain words ("I need a tool that converts CSV to JSON") or type `/make-to
 ## Why rak
 
 <table>
-<tr><td><b>Small and light</b></td><td>One binary of <b>under 5 MB</b>. A chat is ready for typing in about 8 ms on a Mac (measured on alpha.39). A short request uses about <b>18 MB</b> of memory on a Mac (measured on alpha.33); Hermes Agent used 357 MB in the <a href="docs/benchmarks.md#head-to-head-with-hermes">head-to-head</a>.</td></tr>
+<tr><td><b>Small and light</b></td><td>One binary of <b>under 5 MB</b>. A chat is ready for typing in about 8 ms on a Mac mini M1 with 24 GB (measured on alpha.39). A short request uses about <b>18 MB</b> of memory on the same Mac (measured on alpha.33); Hermes Agent used 357 MB in the <a href="docs/benchmarks.md#head-to-head-with-hermes">head-to-head</a>.</td></tr>
 <tr><td><b>Cheap per call</b></td><td>A short prompt and a lean tool set, so every model call sends less. On the same six tasks rak sent <b>314K</b> input tokens where Hermes Agent sent 1,660K.</td></tr>
 <tr><td><b>Any model</b></td><td>Sixteen providers by name, your ChatGPT plan by signing in, any OpenAI-compatible server by address, Claude through Anthropic's own API with prompt caching, and automatic fallback to another provider when one fails.</td></tr>
 <tr><td><b>Asks first</b></td><td>Every edit and command waits for your yes and shows exactly what will run. A no stops the request.</td></tr>
