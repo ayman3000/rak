@@ -48,10 +48,79 @@ pub fn as_typed(typed: &str) -> String {
     shown.replace("\\u{1b}", "<Esc>")
 }
 
+/// Most lines of a change shown before its approval; the rest are counted.
+const MAX_CHANGE_LINES: usize = 40;
+/// Unchanged lines shown around an edit, on each side.
+const CONTEXT: usize = 2;
+
+/// Pure — unit-tested. The lines an edit removes and adds, as `    - old` and
+/// `    + new`, with up to two unchanged lines around them: the lines both
+/// texts share at the start and the end are not shown as changed.
+pub fn edit_lines(old: &str, new: &str) -> Vec<String> {
+    let old: Vec<&str> = old.trim_end_matches('\n').split('\n').collect();
+    let new: Vec<&str> = new.trim_end_matches('\n').split('\n').collect();
+    let start = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let end = old[start..].iter().rev().zip(new[start..].iter().rev()).take_while(|(a, b)| a == b).count();
+    let mut lines: Vec<String> = old[start.saturating_sub(CONTEXT)..start].iter().map(|l| format!("      {l}")).collect();
+    lines.extend(old[start..old.len() - end].iter().map(|l| format!("    - {l}")));
+    lines.extend(new[start..new.len() - end].iter().map(|l| format!("    + {l}")));
+    lines.extend(old[old.len() - end..].iter().take(CONTEXT).map(|l| format!("      {l}")));
+    lines
+}
+
+/// Pure — unit-tested. What a file-changing tool will change, line by line,
+/// cut at `MAX_CHANGE_LINES`. Empty for any other tool.
+pub fn change_lines(name: &str, args: &Value) -> Vec<String> {
+    let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("");
+    let mut lines = match name {
+        "edit_file" => edit_lines(text("old_text"), text("new_text")),
+        "write_file" => text("content").trim_end_matches('\n').split('\n').map(|l| format!("    + {l}")).collect(),
+        "apply_patch" => text("patch")
+            .lines()
+            .filter(|l| !l.starts_with("--- ") && !l.starts_with("+++ "))
+            .map(|l| match l.split_at_checked(1) {
+                Some(("+" | "-", rest)) => format!("    {} {rest}", &l[..1]),
+                _ if l.starts_with("@@") => format!("    {l}"),
+                _ => format!("      {}", l.strip_prefix(' ').unwrap_or(l)),
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    // The text is the model's: a control character (an escape sequence that
+    // could redraw the screen) is shown, never sent to the terminal.
+    for line in &mut lines {
+        if line.chars().any(|c| c.is_control() && c != '\t') {
+            *line = line.chars().flat_map(|c| if c.is_control() && c != '\t' { c.escape_debug().collect() } else { vec![c] }).collect();
+        }
+    }
+    if lines.len() > MAX_CHANGE_LINES {
+        let more = lines.len() - MAX_CHANGE_LINES;
+        lines.truncate(MAX_CHANGE_LINES);
+        lines.push(format!("    … {more} more line{}", if more == 1 { "" } else { "s" }));
+    }
+    lines
+}
+
+/// The question in colour: a change's removed lines red and added lines green.
+fn painted(color: bool, name: &str, question: &str) -> String {
+    let edits = matches!(name, "edit_file" | "write_file" | "apply_patch");
+    question
+        .split_inclusive('\n')
+        .map(|line| {
+            let style = match line.get(..6) {
+                Some("    - ") if edits => Style::Red,
+                Some("    + ") if edits => Style::Green,
+                _ => Style::Yellow,
+            };
+            paint(color, style, line)
+        })
+        .collect()
+}
+
 /// Pure — unit-tested. The question, for `name` called with `args`.
 /// A shell command is shown whole, line breaks kept: nobody should approve a
-/// command they could only read the start of. Other tools get their short
-/// description.
+/// command they could only read the start of. A file change shows the lines
+/// it removes and adds. Other tools get their short description.
 pub fn question(name: &str, args: &Value, server: Option<&str>) -> String {
     let scope = server.map(|s| format!("  [s] all {s} tools")).unwrap_or_default();
     let what = match (name, args.get("command").and_then(Value::as_str)) {
@@ -108,6 +177,14 @@ pub fn question(name: &str, args: &Value, server: Option<&str>) -> String {
             let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("").trim();
             let scope = if text("scope") == "everywhere" { "every project" } else { "this project" };
             format!("remember, for {scope}:\n    │ {}", text("note"))
+        }
+        ("edit_file" | "write_file" | "apply_patch", _) => {
+            let lines = change_lines(name, args);
+            if lines.is_empty() {
+                describe(name, args)
+            } else {
+                format!("{}:\n{}", describe(name, args), lines.join("\n"))
+            }
         }
         _ => describe(name, args),
     };
@@ -246,7 +323,7 @@ pub fn prompter(p: Prompter) -> impl FnMut(&str, &Value) -> Approval {
         }
         // Only what is typed after the question is on screen counts.
         super::term::discard_typed_ahead();
-        eprint!("{}", paint(p.color, Style::Yellow, &question(name, args, server.as_deref())));
+        eprint!("{}", painted(p.color, name, &question(name, args, server.as_deref())));
         let options = if server.is_some() { "y, n, a, s or A" } else { "y, n, a or A" };
         for attempt in 0..3 {
             let _ = std::io::stderr().flush();
@@ -372,6 +449,42 @@ mod tests {
         assert!(question("run_shell", &args, None).starts_with("? allow run_shell:\n    ls\n"));
         let note = json!({ "note": "Prefers tabs.", "scope": "everywhere" });
         assert!(question("remember", &note, None).starts_with("? allow remember, for every project:\n    │ Prefers tabs.\n"));
+    }
+
+    #[test]
+    fn an_edit_shows_the_lines_it_removes_and_adds_with_a_little_context() {
+        let old = "def average(numbers):\n    \"\"\"Mean.\"\"\"\n    return sum(numbers) / len(numbers)\n";
+        let new =
+            "def average(numbers):\n    \"\"\"Mean.\"\"\"\n    if not numbers:\n        return 0\n    return sum(numbers) / len(numbers)\n";
+        assert_eq!(
+            edit_lines(old, new),
+            vec![
+                "      def average(numbers):",
+                "          \"\"\"Mean.\"\"\"",
+                "    +     if not numbers:",
+                "    +         return 0",
+                "          return sum(numbers) / len(numbers)",
+            ]
+        );
+        assert_eq!(edit_lines("a\nb\nc", "a\nB\nc"), vec!["      a", "    - b", "    + B", "      c"]);
+        let asked = question("edit_file", &json!({ "path": "calc.py", "old_text": "x = 1", "new_text": "x = 2" }), None);
+        assert!(asked.starts_with("? allow edit_file calc.py  (1 → 1 lines):\n    - x = 1\n    + x = 2\n  [y]es"), "{asked}");
+    }
+
+    #[test]
+    fn a_patch_or_a_new_file_is_shown_line_by_line_and_cut_when_long() {
+        let patch = "--- a/calc.py\n+++ b/calc.py\n@@ -1,2 +1,2 @@\n def f():\n-    return 1\n+    return 2\n";
+        assert_eq!(
+            change_lines("apply_patch", &json!({ "path": "calc.py", "patch": patch })),
+            vec!["    @@ -1,2 +1,2 @@", "      def f():", "    -     return 1", "    +     return 2"]
+        );
+        let long: String = (0..100).map(|i| format!("line {i}\n")).collect();
+        let lines = change_lines("write_file", &json!({ "path": "a.txt", "content": long }));
+        assert_eq!((lines.len(), lines[0].as_str(), lines[40].as_str()), (41, "    + line 0", "    … 60 more lines"));
+        // The model's text never reaches the terminal as an escape sequence.
+        let sneaky = change_lines("write_file", &json!({ "path": "a.txt", "content": "ok\u{1b}[2Jgone" }));
+        assert_eq!(sneaky, vec!["    + ok\\u{1b}[2Jgone"]);
+        assert!(change_lines("read_file", &json!({ "path": "a.txt" })).is_empty());
     }
 
     #[test]
