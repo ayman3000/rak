@@ -15,6 +15,7 @@
 use super::settings::config_dir;
 use rak::interrupt::Stop;
 use rak::remote::format::{escape, split, to_html, PART};
+use rak::remote::hub::{self, Member, Route};
 use rak::remote::telegram::{Telegram, POLL_SECONDS};
 use rak::remote::{incoming, phone_command, Choice, Incoming, Pairing, PhoneCommand, HELP, PAIRING_FILE};
 use serde_json::Value;
@@ -131,27 +132,43 @@ pub struct Link {
     progress: Mutex<Progress>,
     nonce: String,
     stop: Stop,
+    /// With the bot's Threaded Mode on: the hub folder and this chat's topic.
+    topic: Option<(PathBuf, Member)>,
+    telegram: Telegram,
+}
+
+/// How a chat attached: its link, how many old messages were skipped, and
+/// whether it has a topic of its own (Threaded Mode on).
+pub struct Attached {
+    pub link: Arc<Link>,
+    pub skipped: usize,
+    pub topics: bool,
 }
 
 impl Link {
     /// Attaches: checks the token and the pairing, takes the phone from any
     /// other session, skips what was sent while nothing listened, and starts
     /// the two threads. The number of messages skipped, too.
-    pub fn attach(label: &str, stop: Stop) -> Result<(Arc<Link>, usize), String> {
+    pub fn attach(label: &str, folder: &str, stop: Stop) -> Result<Attached, String> {
         let token = token().ok_or("No Telegram bot token yet. Make a bot with @BotFather in Telegram, then: rak keys set telegram")?;
         let pairing = pairing_file()
             .and_then(|file| Pairing::load(&file))
             .ok_or("No phone is paired yet: run rak telegram setup (once), then /remote again.")?;
         let telegram = telegram(&token);
-        let (bot_id, bot) = telegram.me().map_err(|f| f.text)?;
+        let (bot_id, bot, topics) = telegram.me_with_topics().map_err(|f| f.text)?;
         if bot_id != pairing.bot_id {
             return Err(format!(
                 "The token in the key file is for @{bot}, but your phone was paired with @{}. Run rak telegram setup again.",
                 pairing.bot_username
             ));
         }
-        // Take the phone: the session that had it sees the lock change and stops.
         let nonce = format!("{}-{}", std::process::id(), rak::sessions::now_seconds());
+        if topics {
+            if let Some(hub) = config_dir().map(|d| hub::folder(&d)) {
+                return Link::attach_topic(label, folder, stop, telegram, bot, pairing.user_id, nonce, hub);
+            }
+        }
+        // Take the phone: the session that had it sees the lock change and stops.
         if let Some(lock) = lock_file() {
             let _ = rak::private_file::write(&lock, &nonce);
         }
@@ -177,13 +194,84 @@ impl Link {
             progress: Mutex::new(Progress::default()),
             nonce,
             stop,
+            topic: None,
+            telegram: telegram.clone(),
         });
         let sender = telegram.clone();
         let owner = pairing.user_id;
-        std::thread::spawn(move || send_loop(sender, owner, outbox));
+        std::thread::spawn(move || send_loop(sender, owner, None, outbox));
         let poller = link.clone();
         std::thread::spawn(move || poll_loop(poller, telegram, offset, to_chat));
-        Ok((link, skipped))
+        Ok(Attached { link, skipped, topics: false })
+    }
+
+    /// Attaches in a topic of its own: the folder's earlier topic when it
+    /// is still there, else a new one. Several chats can be attached at once;
+    /// one of them reads Telegram for all (hub.rs).
+    #[allow(clippy::too_many_arguments)]
+    fn attach_topic(
+        label: &str,
+        folder: &str,
+        stop: Stop,
+        telegram: Telegram,
+        bot: String,
+        owner: i64,
+        nonce: String,
+        hub: PathBuf,
+    ) -> Result<Attached, String> {
+        let thread = match hub::remembered_topic(&hub, folder) {
+            Some(thread) if telegram.rename_topic(owner, thread, label).is_ok() => thread,
+            _ => {
+                let thread =
+                    telegram.create_topic(owner, label).map_err(|f| format!("Could not make a topic for this chat: {}", f.text))?;
+                hub::remember_topic(&hub, folder, thread);
+                thread
+            }
+        };
+        // Nobody reads and nobody else is attached: what waits was sent while
+        // nothing listened, so it is skipped. Otherwise the reader goes on.
+        let alone = hub::reader(&hub).is_none() && hub::members(&hub).is_empty();
+        let first = alone.then(|| skip_when_free(&telegram));
+        let _ = telegram.set_commands();
+        let member = Member { id: nonce.clone(), thread, label: label.to_string() };
+        hub::join(&hub, &member);
+
+        let (to_chat, inbox) = channel();
+        let (to_sender, outbox) = channel();
+        let link = Arc::new(Link {
+            bot,
+            label: label.to_string(),
+            owner,
+            inbox: Mutex::new(inbox),
+            queue: Mutex::new(VecDeque::new()),
+            outbox: Mutex::new(to_sender),
+            busy: AtomicBool::new(false),
+            quit: Arc::new(AtomicBool::new(false)),
+            taken: AtomicBool::new(false),
+            from_phone: AtomicBool::new(false),
+            status: Mutex::new(String::new()),
+            questions: AtomicU64::new(0),
+            progress: Mutex::new(Progress::default()),
+            nonce,
+            stop,
+            topic: Some((hub, member)),
+            telegram: telegram.clone(),
+        });
+        let sender = telegram.clone();
+        std::thread::spawn(move || send_loop(sender, owner, Some(thread), outbox));
+        // The first chat reads at once, from after what it skipped; later ones
+        // leave reading to the reader, and take over if it goes.
+        let mut skipped = 0;
+        if let (Some((offset, count)), Some((hub, _))) = (first, &link.topic) {
+            skipped = count;
+            hub::read_as(hub, &link.nonce, offset);
+            let reader = link.clone();
+            let hub = hub.clone();
+            std::thread::spawn(move || read_for_all(reader, hub, offset));
+        }
+        let member_link = link.clone();
+        std::thread::spawn(move || member_loop(member_link, to_chat));
+        Ok(Attached { link, skipped, topics: true })
     }
 
     /// Still following: not detached and not taken by another session.
@@ -215,6 +303,13 @@ impl Link {
         self.out(Out::Flush(done));
         let _ = wait.recv_timeout(Duration::from_secs(5));
         self.quit.store(true, Ordering::SeqCst);
+        if let Some((hub, member)) = &self.topic {
+            // The topic stays, with its history, marked ended.
+            let _ = self.telegram.rename_topic(self.owner, member.thread, &format!("{} (ended)", member.label));
+            hub::leave(hub, &member.id);
+            hub::stop_reading(hub, &member.id);
+            return;
+        }
         if let Some(lock) = lock_file() {
             if std::fs::read_to_string(&lock).ok().as_deref() == Some(self.nonce.as_str()) {
                 let _ = std::fs::remove_file(lock);
@@ -357,12 +452,12 @@ fn skip_when_free(telegram: &Telegram) -> (i64, usize) {
 }
 
 /// The sender thread: every call that sends, in order.
-fn send_loop(telegram: Telegram, chat: i64, outbox: Receiver<Out>) {
+fn send_loop(telegram: Telegram, chat: i64, thread: Option<i64>, outbox: Receiver<Out>) {
     let mut tagged: HashMap<String, i64> = HashMap::new();
     for out in outbox {
         let (what, result) = match out {
             Out::Send { html, buttons, tag } => {
-                let result = telegram.send(chat, &html, &buttons);
+                let result = telegram.send_in(chat, thread, &html, &buttons);
                 if let (Some(tag), Ok(id)) = (tag, &result) {
                     tagged.insert(tag, *id);
                 }
@@ -422,6 +517,82 @@ fn poll_loop(link: Arc<Link>, telegram: Telegram, mut offset: i64, to_chat: Send
                 return;
             }
             handle(&link, &update, &to_chat);
+        }
+    }
+}
+
+/// With topics: this chat's own thread. It takes the messages the reader
+/// left in its inbox, says now and then that it is still attached, and
+/// becomes the reader when nobody reads (the reader left or was killed).
+fn member_loop(link: Arc<Link>, to_chat: Sender<Incoming>) {
+    let Some((hub, member)) = link.topic.clone() else { return };
+    let mut joined = Instant::now();
+    while link.live() {
+        for update in hub::take(&hub, &member.id) {
+            handle(&link, &update, &to_chat);
+        }
+        if joined.elapsed() > Duration::from_secs(10) {
+            hub::join(&hub, &member);
+            joined = Instant::now();
+        }
+        if hub::reader(&hub).is_none() {
+            let offset = hub::saved_offset(&hub).unwrap_or(0);
+            hub::read_as(&hub, &member.id, offset);
+            let reader = link.clone();
+            let hub = hub.clone();
+            std::thread::spawn(move || read_for_all(reader, hub, offset));
+        }
+        std::thread::sleep(Duration::from_millis(400));
+    }
+}
+
+/// With topics, in the one chat that reads: asks Telegram for new messages
+/// and puts each in the inbox of the chat whose topic it was written in.
+/// Stops when another chat became the reader, or this one left.
+fn read_for_all(link: Arc<Link>, hub: PathBuf, mut offset: i64) {
+    let Some((_, me)) = link.topic.clone() else { return };
+    let telegram = link.telegram.clone();
+    while link.live() && hub::reader(&hub).is_some_and(|(id, _)| id == me.id) {
+        let updates = match telegram.updates(offset, POLL_SECONDS) {
+            Ok(updates) => updates,
+            Err(failed) => {
+                log_line(&format!("poll failed {}: {}", failed.code, failed.text));
+                std::thread::sleep(Duration::from_secs(if failed.code == 409 { 2 } else { 5 }));
+                hub::read_as(&hub, &me.id, offset);
+                continue;
+            }
+        };
+        // Stopped reading while this poll waited: the batch is left for the
+        // reader now, which goes on from the offset saved before it.
+        if !link.live() || hub::reader(&hub).is_none_or(|(id, _)| id != me.id) {
+            return;
+        }
+        let members = hub::members(&hub);
+        for update in &updates {
+            offset = offset.max(update["update_id"].as_i64().unwrap_or(0) + 1);
+            if let Incoming::Stranger { user_id, chat_id } = incoming(update, link.owner) {
+                log_line(&format!("ignored a message from user {user_id} in chat {chat_id}"));
+                continue;
+            }
+            match hub::route(update, &members) {
+                Route::To(id) => hub::deliver(&hub, &id, update),
+                Route::Main => {
+                    let _ = telegram.send(link.owner, &escape(&hub::topics_note(&members, &link.bot)), &[]);
+                }
+                Route::Gone => match update.get("callback_query") {
+                    Some(query) => {
+                        let _ = telegram.answer_button(query["id"].as_str().unwrap_or(""), "That question is no longer waiting.");
+                    }
+                    None => {
+                        let note = "This rak chat has ended. Type /remote in a chat at the computer to follow it again.";
+                        let _ = telegram.send_in(link.owner, hub::thread_of(update), &escape(note), &[]);
+                    }
+                },
+            }
+        }
+        // Saved after each batch: a reader that takes over goes on from here.
+        if hub::reader(&hub).is_some_and(|(id, _)| id == me.id) {
+            hub::read_as(&hub, &me.id, offset);
         }
     }
 }
@@ -511,7 +682,7 @@ pub fn attach(s: &mut Session) {
         Some(branch) => format!("{folder} ({branch})"),
         None => folder,
     };
-    let (link, skipped) = match Link::attach(&label, s.stop.clone()) {
+    let Attached { link, skipped, topics } = match Link::attach(&label, &s.cwd.to_string_lossy(), s.stop.clone()) {
         Ok(attached) => attached,
         Err(why) => return println!("{}", paint(color, Style::Yellow, &why)),
     };
@@ -539,6 +710,14 @@ Type a request, or /help."
             &format!("(experimental) Your phone now follows this chat through @{}.{skipped_note} Questions go to both; the first answer counts. /remote off stops it.", link.bot)
         )
     );
+    let hint = if topics {
+        format!("Its own topic in the bot's chat: \"{label}\". Other chats can follow your phone too.")
+    } else {
+        "One chat at a time. For several at once, each in its own topic, turn on\nThreaded Mode: @BotFather → Open → your bot → Bot Settings.".to_string()
+    };
+    for line in hint.lines() {
+        println!("{}", paint(color, Style::Dim, line));
+    }
     s.log.write(serde_json::json!({ "event": "remote", "attached": true }));
     *s.remote.borrow_mut() = Some(link);
 }

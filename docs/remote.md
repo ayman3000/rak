@@ -5,7 +5,7 @@
 
 Start something in rak at your computer, walk away, and carry on from your phone through your own Telegram bot. It's the same chat, in the same folder, with the same rules: you see what rak is doing, answer its questions with a button, send the next request, or stop it. Back to the [README](../README.md).
 
-**Contents:** [Set it up once](#set-it-up-once) · [Use it](#use-it) · [On the phone](#on-the-phone) · [What the phone can and can't do](#what-the-phone-can-and-cant-do) · [How it works](#how-it-works) · [Limits](#limits)
+**Contents:** [Set it up once](#set-it-up-once) · [Use it](#use-it) · [Several chats at once](#several-chats-at-once) · [On the phone](#on-the-phone) · [What the phone can and can't do](#what-the-phone-can-and-cant-do) · [How it works](#how-it-works) · [Limits](#limits)
 
 Remote use is off unless you ask for it. A chat without `/remote` starts no thread, reads no Telegram file and makes no Telegram call.
 
@@ -61,7 +61,27 @@ Your phone now follows this chat. `/remote off` stops it, and so does ending the
 rak --remote          # or: rak telegram
 ```
 
-Only one session follows the phone at a time: `/remote` in another chat moves the phone there, and the first one says so and goes on at the terminal only. A chat's history is saved as always, so `rak -c` continues one at the computer.
+A chat's history is saved as always, so `rak -c` continues one at the computer.
+
+## Several chats at once
+
+Turn on your bot's **Threaded Mode** and each chat that follows your phone gets its own **topic** in the bot's chat, named after its folder and branch. Several chats follow at once: write in a topic, and it goes to that folder's chat.
+
+**Turn it on (once):** in Telegram, open @BotFather, tap **Open** (bottom left), choose your bot, then **Bot Settings → Threaded Mode**. The note about a fee there is for bots that sell things for Telegram Stars; rak sells nothing.
+
+```
+rak_agent_bot
+  api (main)
+  web (feature-login)
+  docs (main)
+```
+
+- **`/remote` in a folder** opens its topic: the one it had before, when it's still there, or a new one.
+- **Write inside a topic** to talk to that chat; approvals and answers come back in the same topic.
+- **The main chat:** with one chat following, a message there goes to it. With several, the bot answers with the list of topics, each a link that opens it.
+- **When a chat ends** (or `/remote off`), its topic is renamed "… (ended)" and keeps its history. A message there is answered "This rak chat has ended". `/remote` in that folder again opens it again.
+
+With Threaded Mode off, one chat follows at a time: `/remote` in another chat moves the phone there, and the first one says so and goes on at the terminal only. rak says which mode you're in when a chat starts following.
 
 ## On the phone
 
@@ -93,13 +113,14 @@ The phone is never a way around anything the terminal asks.
 
 - **Nothing listens on the network.** rak asks Telegram for new messages (long polling, every 10 seconds); there is no webhook and no open port.
 - **Two threads while attached:** one reads from Telegram and answers `/stop`, `/status` and `/help` at once, even while a request runs; the other sends, so the chat never waits on the network. Progress edits are made at most every 2 seconds.
-- **One reader per bot.** Telegram hands a bot's messages to one reader. Attaching writes `~/.config/rak/telegram.lock`; the session that had the phone sees it change and stops reading.
+- **One reader per bot.** Telegram hands a bot's messages to one reader. With topics, the first chat that follows reads for all of them and puts each message in the folder of the chat it's for (`~/.config/rak/telegram/`, readable by you only); each chat sends its own replies. When the reader ends, the next chat takes over at once, and within 45 seconds if it was killed; the reader saves where it got to, so nothing is lost or run twice. Without topics, attaching writes `~/.config/rak/telegram.lock`, and the session that had the phone sees it change and stops reading.
 - **A delivery log**, `~/.config/rak/telegram.log`: one line per message sent or failed and per stranger ignored, never the text.
 - No new dependencies: the Bot API is a few JSON calls over HTTPS.
 
 ## Limits
 
-- One session follows the phone at a time; several at once, each in its own topic, is planned.
+- Several chats at once need the bot's Threaded Mode; without it, one at a time.
+- A chat that was killed keeps its topic's name, without "(ended)".
 - Text only for now: photos from the phone and files back to it are planned.
 - If you answer a question at the computer, the phone's copy changes to say so; if you answer on the phone, the terminal prints the answer and carries on.
 - Linux and macOS, like the rest of rak.

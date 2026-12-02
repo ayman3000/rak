@@ -73,8 +73,29 @@ impl Telegram {
 
     /// The bot itself: (id, username).
     pub fn me(&self) -> Result<(i64, String), Failed> {
+        let (id, name, _) = self.me_with_topics()?;
+        Ok((id, name))
+    }
+
+    /// The bot itself, and whether its Threaded Mode is on (topics in a
+    /// private chat, set in @BotFather's Mini App): (id, username, topics).
+    pub fn me_with_topics(&self) -> Result<(i64, String, bool), Failed> {
         let me = self.call("getMe", json!({}))?;
-        Ok((me["id"].as_i64().unwrap_or(0), me["username"].as_str().unwrap_or("").to_string()))
+        Ok((me["id"].as_i64().unwrap_or(0), me["username"].as_str().unwrap_or("").to_string(), me["has_topics_enabled"] == true))
+    }
+
+    /// A new topic in the private chat with `chat`; its thread id.
+    pub fn create_topic(&self, chat: i64, name: &str) -> Result<i64, Failed> {
+        let topic = self.call("createForumTopic", json!({ "chat_id": chat, "name": topic_name(name) }))?;
+        Ok(topic["message_thread_id"].as_i64().unwrap_or(0))
+    }
+
+    /// Renames a topic (fails when the person deleted it).
+    pub fn rename_topic(&self, chat: i64, thread: i64, name: &str) -> Result<(), Failed> {
+        match self.call("editForumTopic", json!({ "chat_id": chat, "message_thread_id": thread, "name": topic_name(name) })) {
+            Err(failed) if failed.text.contains("not modified") => Ok(()),
+            other => other.map(|_| ()),
+        }
     }
 
     /// Updates from `offset` on, waiting up to `wait` seconds for one.
@@ -103,7 +124,15 @@ impl Telegram {
     /// it; if Telegram can't read the HTML, the same as plain text. The new
     /// message's id.
     pub fn send(&self, chat: i64, html: &str, buttons: &[(String, String)]) -> Result<i64, Failed> {
+        self.send_in(chat, None, html, buttons)
+    }
+
+    /// As [`Telegram::send`], inside topic `thread` when there is one.
+    pub fn send_in(&self, chat: i64, thread: Option<i64>, html: &str, buttons: &[(String, String)]) -> Result<i64, Failed> {
         let mut body = json!({ "chat_id": chat, "text": html, "parse_mode": "HTML", "link_preview_options": { "is_disabled": true } });
+        if let Some(thread) = thread {
+            body["message_thread_id"] = json!(thread);
+        }
         if !buttons.is_empty() {
             body["reply_markup"] = keyboard(buttons);
         }
@@ -144,6 +173,19 @@ impl Telegram {
         let commands: Vec<Value> = super::COMMANDS.iter().map(|(name, about)| json!({ "command": name, "description": about })).collect();
         self.call("setMyCommands", json!({ "commands": commands })).map(|_| ())
     }
+}
+
+/// Pure — unit-tested. A topic name Telegram takes: 1 to 128 characters.
+pub fn topic_name(name: &str) -> String {
+    let name = name.trim();
+    if name.is_empty() {
+        return "rak".to_string();
+    }
+    let mut cut: String = name.chars().take(128).collect();
+    if cut.chars().count() < name.chars().count() {
+        cut = cut.chars().take(127).collect::<String>() + "…";
+    }
+    cut
 }
 
 /// Pure. Buttons in one row each, so long labels stay readable.
@@ -191,6 +233,15 @@ mod tests {
             paths
         });
         (base, handle)
+    }
+
+    #[test]
+    fn a_topic_name_is_one_to_128_characters() {
+        assert_eq!(topic_name("  api (main) "), "api (main)");
+        assert_eq!(topic_name(""), "rak");
+        let long = topic_name(&"x".repeat(300));
+        assert_eq!(long.chars().count(), 128);
+        assert!(long.ends_with('…'));
     }
 
     #[test]

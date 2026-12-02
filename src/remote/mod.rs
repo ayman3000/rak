@@ -13,6 +13,7 @@
 //!   typed text never approves anything.
 
 pub mod format;
+pub mod hub;
 pub mod telegram;
 
 use serde_json::{json, Value};
