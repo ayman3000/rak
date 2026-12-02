@@ -26,7 +26,7 @@
 
 **rak is a coding agent for the terminal.** You give it a task; it reads your project, edits files, runs commands, and tells you what it did. It is one binary of a few megabytes with nothing else to install, it works with sixteen providers or any OpenAI-compatible server, and it asks before it changes anything.
 
-📘 **New to rak?** Read [The rak Manual](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) (PDF, 75 pages, covers alpha.50): every feature step by step, from the first install to teams of agents.
+📘 **New to rak?** Read [The rak Manual](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) (PDF, 79 pages, covers alpha.50): every feature step by step, from the first install to teams of agents.
 
 rak is the cross-platform sibling of [sak](https://github.com/ayman3000/sak). sak is built on SwiftAgentKit and stays the Mac tool; rak carries the same prompt, the same tool designs and the same loop to Linux and macOS.
 
@@ -289,7 +289,7 @@ The tasks are easy: a perfect score says the pipeline works, not how rak ranks. 
 
 | Guide | What's in it |
 |---|---|
-| [The rak Manual (PDF)](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) | The whole of rak step by step in 75 pages, for alpha.50: install, the chat, providers, project notes, your own tools, skills, MCP servers, helpers and talk mode |
+| [The rak Manual (PDF)](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) | The whole of rak step by step in 79 pages, for alpha.50: install, the chat, providers, project notes, your own tools, skills, MCP servers, helpers and talk mode |
 | [Using rak](docs/usage.md) | Setup, the chat and its commands, every command-line option, exit codes |
 | [Providers and models](docs/providers.md) | The sixteen providers, signing in with ChatGPT, choosing a model, keys, fallback, prompt caching |
 | [Tools and large projects](docs/tools.md) | Every tool, tools of your own, the write check, working on big codebases |
