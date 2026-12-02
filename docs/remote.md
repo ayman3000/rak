@@ -1,7 +1,7 @@
 # Your phone follows a chat (experimental)
 
 > [!WARNING]
-> **Experimental.** Tested against a stand-in for Telegram, not yet in daily use with a real bot and phone. It may change, and it may have rough edges: report what you find in an [issue](https://github.com/ayman3000/rak/issues).
+> **Experimental.** Tried with a real bot and phone, but still new: it may change and may have rough edges. Report what you find in an [issue](https://github.com/ayman3000/rak/issues).
 
 Start something in rak at your computer, walk away, and carry on from your phone through your own Telegram bot. It's the same chat, in the same folder, with the same rules: you see what rak is doing, answer its questions with a button, send the next request, or stop it. Back to the [README](../README.md).
 
@@ -11,20 +11,41 @@ Remote use is off unless you ask for it. A chat without `/remote` starts no thre
 
 ## Set it up once
 
-1. **Make a bot.** In Telegram, message [@BotFather](https://t.me/BotFather), send `/newbot`, and follow it. It gives you the bot's token.
-2. **Give rak the token** (pasted, not shown; saved in `~/.config/rak/.env` as `RAK_TELEGRAM_TOKEN`):
+Five steps, about two minutes. Do them in this order.
+
+1. **Make a bot.** In Telegram, open [@BotFather](https://t.me/BotFather) and send `/newbot`. It asks for:
+   - a **name**, any text, such as `rak`;
+   - a **username**, unique in all of Telegram and ending in `bot`, such as `rak_agent_bot` or `my_rak_bot`. If it's taken, add a few letters or digits.
+
+   BotFather then gives you the bot's **token**, a long line like `123456789:AA…`. Copy it, and don't share it.
+
+2. **Give rak the token.** Paste it when asked; it isn't shown, and it's saved in `~/.config/rak/.env` as `RAK_TELEGRAM_TOKEN`:
 
    ```bash
    rak keys set telegram
    ```
 
-3. **Pair your phone:**
+3. **Pair your phone.** Run this at the computer first:
 
    ```bash
    rak telegram setup
    ```
 
-   rak asks you to send `/start` to your bot, shows who sent it, and pairs that account only after you answer yes at the terminal. It keeps your numeric Telegram id (not your username, which can change hands) in `~/.config/rak/telegram.json`, readable by you only. `rak telegram forget` unpairs.
+   When it says *"Waiting up to 3 minutes…"*, open your bot in Telegram on the phone and send `/start`.
+
+   > **Run setup first, then send `/start`.** Anything sent to the bot before setup runs is skipped, and setup says so: "4 messages sent to the bot before this were skipped. Send /start now."
+
+4. **Say it's you.** rak shows who sent `/start` and asks *"Is that you?"*. Type `y` and press Enter. The bot replies **"✅ Paired with rak on your computer."** Only that account can use rak through the bot. rak keeps your numeric Telegram id (not your username, which can change hands) in `~/.config/rak/telegram.json`, readable by you only.
+
+5. **Start a chat your phone follows:**
+
+   ```bash
+   rak --remote
+   ```
+
+   Or type `/remote` in a chat that's already open. The bot says **"Following rak"**. Now send a request from the phone, such as `what does this project do?`. It runs at the computer, and the answer shows in both places.
+
+`/remote off` stops following; `rak telegram forget` unpairs the phone.
 
 ## Use it
 

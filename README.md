@@ -26,7 +26,7 @@
 
 **rak is a coding agent for the terminal.** You give it a task; it reads your project, edits files, runs commands, and tells you what it did. It is one binary of a few megabytes with nothing else to install, it works with sixteen providers or any OpenAI-compatible server, and it asks before it changes anything.
 
-📘 **New to rak?** Read [The rak Manual](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) (PDF, 81 pages, covers alpha.53): every feature step by step, from the first install to teams of agents.
+📘 **New to rak?** Read [The rak Manual](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) (PDF, 81 pages, covers alpha.54): every feature step by step, from the first install to teams of agents.
 
 rak is the cross-platform sibling of [sak](https://github.com/ayman3000/sak). sak is built on SwiftAgentKit and stays the Mac tool; rak carries the same prompt, the same tool designs and the same loop to Linux and macOS.
 
@@ -39,17 +39,23 @@ curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh | sh
 
 ## What's new
 
-**v0.1.0-alpha.53** (2026-12-02): every command explains itself
+**v0.1.0-alpha.54** (2026-12-02): connect your phone in five steps
 
-- **The `/` menu explains each command.** Every row has a short hint that fits an 80-column terminal, and under the list the command you're on shows its fuller help with an example: on `/mcp`, "`/mcp add canva` (a name, its JSON or its page's address) · `/mcp login NAME` signs in in your browser". A skill's whole description shows there too.
-- **The keys are always on screen:** "↑↓ choose · Tab completes · Enter runs · Esc closes".
-- **`/help`** prints the same fuller help under each command.
-- **The manual is up to date** with alpha.53: [The rak Manual](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) now covers the edit preview, your phone following a chat, and the menu (81 pages).
-- **Costs nothing:** the help is plain text looked up when the menu draws; binary +16 bytes, start-up unchanged.
+Your phone can follow a rak chat through your own Telegram bot (experimental), now tried with a real phone. Do these in order:
+
+1. **Make a bot:** in Telegram, send `/newbot` to [@BotFather](https://t.me/BotFather). Pick a name (`rak`) and a username ending in `bot` (`rak_agent_bot`). Copy the token it gives you.
+2. **Give rak the token:** `rak keys set telegram`, then paste it.
+3. **Pair:** run `rak telegram setup` first; when it says "Waiting…", send `/start` to your bot from the phone.
+4. **Say it's you:** type `y` at the computer. The bot replies "✅ Paired".
+5. **Use it:** `rak --remote` (or `/remote` in an open chat), then send a request from the phone.
+
+- **No more silent first try:** a `/start` sent before setup ran used to be skipped without a word; setup now says "4 messages sent to the bot before this were skipped. Send /start now."
+- **The guide and the manual** walk through the same steps: [Your phone follows a chat](docs/remote.md), and the [manual](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) (covers alpha.54).
 
 <details>
 <summary><b>Earlier releases</b></summary>
 
+- **alpha.53:** every command explains itself: the `/` menu shows a short hint per command, the selected one's fuller help with an example under the list, and the keys always; `/help` prints the same help.
 - **alpha.52:** your phone follows a chat (experimental): `/remote` or `rak --remote` shares a chat with your own Telegram bot; questions go to both sides with buttons, the first answer counts. See [Your phone follows a chat](docs/remote.md).
 - **alpha.51:** see before you say yes: an edit's approval shows the lines it removes and adds; in talk mode a builder that started before its reviewer still sends its work for review and waits for the PASS.
 - **alpha.50:** easier to use: MCP servers by name (`rak mcp add canva`), skills by name (`rak skills add pdf`), talk roles with a job (`--role builder`, `--role reviewer`), errors that say what to do next. See [Adding one](docs/mcp.md#adding-one).
@@ -292,7 +298,7 @@ The tasks are easy: a perfect score says the pipeline works, not how rak ranks. 
 
 | Guide | What's in it |
 |---|---|
-| [The rak Manual (PDF)](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) | The whole of rak step by step in 81 pages, for alpha.53: install, the chat, providers, project notes, your own tools, skills, MCP servers, helpers, talk mode and your phone |
+| [The rak Manual (PDF)](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) | The whole of rak step by step in 81 pages, for alpha.54: install, the chat, providers, project notes, your own tools, skills, MCP servers, helpers, talk mode and your phone |
 | [Using rak](docs/usage.md) | Setup, the chat and its commands, every command-line option, exit codes |
 | [Providers and models](docs/providers.md) | The sixteen providers, signing in with ChatGPT, choosing a model, keys, fallback, prompt caching |
 | [Tools and large projects](docs/tools.md) | Every tool, tools of your own, the write check, working on big codebases |

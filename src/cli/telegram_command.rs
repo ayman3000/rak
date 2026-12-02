@@ -52,7 +52,10 @@ fn setup(color: bool) {
     let Some(file) = pairing_file() else { fail(color, "No config folder to keep the pairing in.") };
     let telegram = super::remote::telegram(&token);
     let (bot_id, bot) = telegram.me().unwrap_or_else(|failed| fail(color, &failed.text));
-    let (mut offset, _) = telegram.skip_waiting().unwrap_or_else(|failed| fail(color, &failed.text));
+    let (mut offset, skipped) = telegram.skip_waiting().unwrap_or_else(|failed| fail(color, &failed.text));
+    if skipped > 0 {
+        println!("{}", dim(&skipped_note(skipped)));
+    }
     println!("Open Telegram on your phone, find @{bot}, and send it /start. Waiting up to 3 minutes…");
     let started = Instant::now();
     let (user_id, name) = loop {
@@ -104,5 +107,25 @@ fn forget(color: bool) {
             Err(e) => fail(color, &format!("Could not remove {}: {e}", file.display())),
         },
         _ => println!("No phone is paired."),
+    }
+}
+
+/// Pure — unit-tested. Said when messages sent to the bot before setup ran
+/// were dropped, so a /start sent too early isn't a mystery.
+fn skipped_note(count: usize) -> String {
+    match count {
+        1 => "1 message sent to the bot before this was skipped. Send /start now.".to_string(),
+        n => format!("{n} messages sent to the bot before this were skipped. Send /start now."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn messages_sent_before_setup_are_counted_and_the_user_told_to_send_start_again() {
+        assert_eq!(skipped_note(1), "1 message sent to the bot before this was skipped. Send /start now.");
+        assert!(skipped_note(4).starts_with("4 messages sent"));
     }
 }
