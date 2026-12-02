@@ -3,7 +3,7 @@
 //! completes, Enter runs, Esc closes. This file is the pure part; the editor
 //! draws it.
 
-use super::style::{fitted, rendered, span, width, Line, Style};
+use super::style::{cut, fitted, rendered, span, text_width, width, Line, Style};
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Command {
@@ -87,45 +87,95 @@ pub fn resolve(line: &str, commands: &[Command], known: &[&str]) -> String {
 }
 
 /// The most rows the menu takes on a tall terminal: every command at once,
-/// with room for a few more before it has to move.
-pub const MAX_ROWS: usize = 20;
+/// the selected one's help under them and the keys, with room for a few more.
+pub const MAX_ROWS: usize = 24;
+
+/// What the last row says, after "… N more" when some aren't shown.
+const KEYS: &str = "↑↓ choose · Tab completes · Enter runs · Esc closes";
 
 /// The menu's rows for a terminal `cols` wide, the `selected` match marked.
-/// At most `max_rows`; when there are more matches, the rows shown move to
-/// keep the selected one in view and the last row says how many aren't shown.
+/// At most `max_rows`: the commands, then up to two lines more about the
+/// selected one (its fuller help, or its whole hint when the row cut it),
+/// then the keys. When not every match fits, the rows shown move to keep the
+/// selected one in view and the last row says how many aren't shown.
 pub fn rows(matches: &[Command], selected: usize, cols: usize, max_rows: usize, color: bool) -> Vec<String> {
     if matches.is_empty() || cols <= 20 {
         return Vec::new();
     }
-    let overflow = matches.len() > max_rows;
-    let size = if overflow { max_rows.saturating_sub(1).max(1) } else { matches.len() };
+    let label = |c: &Command| c.name.chars().count() + if c.arguments.is_empty() { 0 } else { c.arguments.chars().count() + 1 };
+    let line_for = |command: &Command, marked: bool, name_width: usize| -> Line {
+        let mut line: Line = vec![
+            span(if marked { "❯ " } else { "  " }, &[Style::C45, Style::Bold]),
+            span(command.name.as_str(), if marked { &[Style::C45, Style::Bold] } else { &[Style::C45] }),
+        ];
+        if !command.arguments.is_empty() {
+            line.push(span(format!(" {}", command.arguments), &[Style::Dim]));
+        }
+        line.push(span(" ".repeat((2 + name_width).saturating_sub(width(&line) - 2)), &[]));
+        line.push(span(command.about.as_str(), if marked { &[] } else { &[Style::Dim] }));
+        line
+    };
+
+    // The selected command's help, worked out first: its lines take room.
+    let chosen = &matches[selected.min(matches.len() - 1)];
+    let cut_off = width(&line_for(chosen, true, label(chosen))) > cols - 1;
+    let more = super::commands::more(&chosen.name);
+    let detail = match (cut_off, more) {
+        (true, Some(more)) => format!("{} · {more}", chosen.about),
+        (true, None) => chosen.about.clone(),
+        (false, Some(more)) => more.to_string(),
+        (false, None) => String::new(),
+    };
+    let detail_rows = wrapped(&detail, cols - 1 - 4, 2.min(max_rows.saturating_sub(2)));
+
+    let room = max_rows.saturating_sub(1 + detail_rows.len()).max(1);
+    let size = matches.len().min(room);
     let start = (selected + 1).saturating_sub(size).min(matches.len() - size);
     let shown = &matches[start..start + size];
-    let label = |c: &Command| c.name.chars().count() + if c.arguments.is_empty() { 0 } else { c.arguments.chars().count() + 1 };
     let name_width = shown.iter().map(label).max().unwrap_or(0);
+    let fit = |line: Line| if width(&line) > cols - 1 { fitted(&line, cols - 1) } else { line };
     let mut out: Vec<String> = shown
         .iter()
         .enumerate()
-        .map(|(i, command)| {
-            let marked = start + i == selected;
-            let mut line: Line = vec![
-                span(if marked { "❯ " } else { "  " }, &[Style::C45, Style::Bold]),
-                span(command.name.as_str(), if marked { &[Style::C45, Style::Bold] } else { &[Style::C45] }),
-            ];
-            if !command.arguments.is_empty() {
-                line.push(span(format!(" {}", command.arguments), &[Style::Dim]));
-            }
-            line.push(span(" ".repeat((2 + name_width).saturating_sub(width(&line) - 2)), &[]));
-            line.push(span(command.about.as_str(), if marked { &[] } else { &[Style::Dim] }));
-            // One column short of the edge, so a full row never wraps.
-            if width(&line) > cols - 1 {
-                line = fitted(&line, cols - 1);
-            }
-            rendered(&line, color)
-        })
+        // One column short of the edge, so a full row never wraps.
+        .map(|(i, command)| rendered(&fit(line_for(command, start + i == selected, name_width)), color))
         .collect();
-    if overflow {
-        out.push(rendered(&[span(format!("  … {} more — ↑↓ or keep typing", matches.len() - size), &[Style::Dim])], color));
+    for (i, text) in detail_rows.into_iter().enumerate() {
+        let lead = if i == 0 { "  ↳ " } else { "    " };
+        out.push(rendered(&fit(vec![span(lead, &[Style::C45]), span(text, &[])]), color));
+    }
+    let keys = match matches.len() - size {
+        0 => format!("  {KEYS}"),
+        hidden => format!("  … {hidden} more · {KEYS}"),
+    };
+    out.push(rendered(&fit(vec![span(keys, &[Style::Dim])]), color));
+    out
+}
+
+/// Pure — unit-tested. `text` in at most `lines` lines of `columns`, broken
+/// between words; what doesn't fit ends the last line with "…".
+pub fn wrapped(text: &str, columns: usize, lines: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut words = text.split_whitespace().peekable();
+    while out.len() < lines && words.peek().is_some() {
+        let mut line = String::new();
+        while let Some(word) = words.peek() {
+            let needed = text_width(word) + if line.is_empty() { 0 } else { 1 };
+            if !line.is_empty() && text_width(&line) + needed > columns {
+                break;
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+            words.next();
+        }
+        out.push(line);
+    }
+    if words.peek().is_some() {
+        if let Some(last) = out.last_mut() {
+            *last = format!("{}…", cut(last, columns.saturating_sub(1)).trim_end_matches('…'));
+        }
     }
     out
 }
@@ -240,26 +290,63 @@ mod tests {
     #[test]
     fn rows_mark_the_selection_and_never_reach_the_edge() {
         let m = matches("/", &all());
-        for cols in [30, 60, 100] {
+        for cols in [30, 60, 80, 100] {
             let r = rows(&m, 1, cols, MAX_ROWS, false);
-            assert_eq!(r.len(), m.len(), "every command fits without moving");
             assert!(r[1].starts_with("❯ /models"));
             assert!(r[0].starts_with("  /model"));
             assert!(r.iter().all(|row| text_width(row) < cols), "a row reached the edge at {cols}");
+            assert!(r.last().unwrap().contains("↑↓ choose"), "the keys are always shown");
         }
+        // At 80 columns every hint is whole, and every command fits.
+        let r = rows(&m, 7, 80, MAX_ROWS, false);
+        assert!(r.iter().all(|row| !row.contains('…') || row.contains("↳") || row.starts_with("    ")));
+        assert!(r.iter().filter(|row| row.starts_with("  /") || row.starts_with("❯ /")).count() == m.len());
         assert!(rows(&m, 0, 10, 16, false).is_empty());
         assert!(rows(&[], 0, 80, 16, false).is_empty());
     }
 
     #[test]
+    fn the_selected_command_shows_its_fuller_help_under_the_menu() {
+        let m = matches("/mc", &all());
+        let r = rows(&m, 0, 100, MAX_ROWS, false);
+        assert_eq!(r.len(), 4, "the command, its help in two lines, the keys");
+        assert!(r[1].starts_with("  ↳ /mcp add canva"));
+        assert!(r[2].starts_with("    "));
+        // Narrow: the hint is cut in the row, so it comes first in the help.
+        let r = rows(&m, 0, 30, MAX_ROWS, false);
+        assert!(r[0].ends_with('…'));
+        assert!(r[1].starts_with("  ↳ the MCP servers and their") && r[2].contains("/mcp add"), "{r:?}");
+        assert!(r.iter().all(|row| text_width(row) < 30));
+        // Nothing more to say: no help line.
+        let m = matches("/models", &all());
+        assert_eq!(rows(&m, 0, 80, MAX_ROWS, false).len(), 2);
+        // A skill's long description, cut in its row, is shown whole below.
+        let skill = Command { name: "/write-docs".into(), arguments: "[request]".into(), about: format!("skill: {}", "word ".repeat(30)) };
+        let r = rows(&[skill], 0, 80, MAX_ROWS, false);
+        assert!(r[1].starts_with("  ↳ skill: word"));
+        assert!(r[2].starts_with("    word"));
+    }
+
+    #[test]
+    fn help_wraps_between_words_and_marks_what_is_left_out() {
+        assert_eq!(wrapped("one two three", 7, 2), ["one two", "three"]);
+        assert_eq!(wrapped("one two three four", 7, 2), ["one two", "three…"]);
+        assert_eq!(wrapped("", 10, 2), Vec::<String>::new());
+        assert_eq!(wrapped("anything", 10, 0), Vec::<String>::new());
+    }
+
+    #[test]
     fn a_long_list_scrolls_to_keep_the_selection_in_view() {
         let m = matches("/", &all());
-        let r = rows(&m, 0, 80, 4, false);
+        // /models has no more to say: three commands, then the keys.
+        let r = rows(&m, 1, 80, 4, false);
         assert_eq!(r.len(), 4);
         assert!(r[3].contains(&format!("{} more", m.len() - 3)));
         let last = m.len() - 1;
-        let r = rows(&m, last, 80, 4, false);
-        assert!(r[2].starts_with(&format!("❯ {}", m[last].name)));
+        let r = rows(&m, last, 80, 6, false);
+        assert_eq!(r.len(), 6);
+        assert!(r[3].starts_with(&format!("❯ {}", m[last].name)), "{r:?}");
+        assert!(r[4].starts_with("  ↳ Also /quit"));
     }
 
     #[test]

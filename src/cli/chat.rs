@@ -753,8 +753,14 @@ pub fn run_command(s: &mut Session, line: &str) -> bool {
             }
         }
         "help" | "?" => {
+            let columns = super::term::size().0.saturating_sub(20).max(30);
             for (usage, about) in commands::HELP {
                 println!("  {} {about}", paint(color, Style::Cyan, &pad(usage, 16)));
+                if let Some(more) = commands::more(usage.split(' ').next().unwrap_or(usage)) {
+                    for line in menu::wrapped(more, columns, 9) {
+                        println!("  {} {}", pad("", 16), dim(&line));
+                    }
+                }
             }
             let skills = skill_commands(s);
             if !skills.is_empty() {
@@ -762,7 +768,7 @@ pub fn run_command(s: &mut Session, line: &str) -> bool {
                 println!("\n  {} run a skill by its name:", paint(color, Style::Cyan, &pad("/SKILL [request]", 16)));
                 println!("  {}", dim(&cut(&names.join("  "), 200)));
             }
-            println!("{}", dim("\n  Ctrl-C stops a running request · ↑/↓ history · Tab completes a command\n  Multi-line: end a line with \\ to continue it, or paste · Ctrl+V (or Alt+V) pastes an image"));
+            println!("{}", dim("\n  Ctrl-C stops a running request · ↑/↓ history · / opens the command menu\n  Multi-line: end a line with \\ to continue it, or paste · Ctrl+V (or Alt+V) pastes an image"));
         }
         "model" | "m" if !args.is_empty() => switch_model(s, args),
         "provider" if !args.is_empty() => switch_provider(s, args),

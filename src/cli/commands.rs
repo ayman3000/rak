@@ -2,28 +2,59 @@
 //! main.rs runs them.
 
 /// (usage, what it does) — the /help list and the "/" menu, in this order.
+/// Each fits a menu row at 80 columns; the rest is in [`MORE`].
 pub const HELP: &[(&str, &str)] = &[
-    ("/model [name]", "show or switch the model (no name: pick from a list)"),
+    ("/model [name]", "show or switch the model"),
     ("/models", "list the models the provider offers"),
-    ("/provider [name]", "show or switch the provider (no name: list them)"),
-    ("/key [provider]", "give or replace an API key (pasted, not shown); no name: pick from a list"),
-    ("/effort [level]", "show or switch the reasoning effort (no level: pick from a list)"),
-    ("/add-dir [path]", "let the agent read and write in another folder, for this chat"),
-    ("/tools", "list the tools the agent can use; /tools remove NAME deletes one of your own"),
-    ("/mcp", "the MCP servers and their tools; /mcp add adds one (a name such as canva, its JSON or its page's address); /mcp login NAME signs in to one in your browser"),
-    ("/resume", "this folder's saved chats; /resume N picks one up"),
-    ("/skills", "pick a skill and type your request (each is a command too: /NAME); /skills list, add URL, remove NAME, off NAME, on NAME"),
-    ("/init", "set up this project's notes in rak/ (or bring them up to date)"),
-    ("/notes", "the project's rules and its notes in rak/ (project, roadmap, journal)"),
-    ("/yes", "toggle auto-approve for edits and shell commands (also turns asking back on after an A)"),
+    ("/provider [name]", "show or switch the provider"),
+    ("/key [provider]", "give or replace an API key"),
+    ("/effort [level]", "show or switch the reasoning effort"),
+    ("/add-dir [path]", "let the agent work in another folder too"),
+    ("/tools", "the tools the agent can use"),
+    ("/mcp", "the MCP servers and their tools"),
+    ("/resume", "this folder's saved chats"),
+    ("/skills", "pick a skill, then type your request"),
+    ("/init", "set up this project's notes in rak/"),
+    ("/notes", "the project's rules and notes"),
+    ("/yes", "turn auto-approve on or off"),
     ("/usage", "tokens and tool calls so far"),
-    ("/jobs", "servers started in the background; /jobs stop N (or all) stops them"),
-    ("/talk", "who is in this folder's room (a chat started with --talk)"),
-    ("/remote", "(experimental) your phone follows this chat through your Telegram bot; /remote off stops it"),
+    ("/jobs", "servers started in the background"),
+    ("/talk", "who is in this folder's room"),
+    ("/remote", "(experimental) your phone follows this chat"),
     ("/clear", "start a fresh conversation"),
     ("/help", "this list"),
     ("/exit", "quit (or Ctrl-D)"),
 ];
+
+/// The rest of a command's help: how to use it, with an example. Shown under
+/// the "/" menu for the selected command, and in /help. Plain constants, so
+/// nothing is built while rak starts.
+const MORE: &[(&str, &str)] = &[
+    ("/model", "No name: pick from a list. /model NAME switches at once. Also /m."),
+    ("/provider", "No name: list them. /provider ollama switches."),
+    ("/key", "Pasted, not shown. No name: pick from a list. /key openai"),
+    ("/effort", "No level: pick from a list. /effort high"),
+    ("/add-dir", "It may read and write there, for this chat only. /add-dir ../shared"),
+    ("/tools", "/tools remove NAME deletes one of your own."),
+    ("/mcp", "/mcp add canva (a name, its JSON or its page's address) · /mcp login NAME signs in in your browser"),
+    ("/resume", "/resume N picks one up. Also /load."),
+    ("/skills", "Each skill is a command too: /NAME. /skills list · add URL · remove NAME · off NAME · on NAME"),
+    ("/init", "Run it again to bring the notes up to date."),
+    ("/notes", "From rak/: project, roadmap, journal."),
+    ("/yes", "On: edits and commands run without asking. Also turns asking back on after an A. Also /auto."),
+    ("/usage", "Also /cost."),
+    ("/jobs", "/jobs stop N (or all) stops them."),
+    ("/talk", "For a chat started with rak --talk."),
+    ("/remote", "Through your Telegram bot (rak telegram setup first). /remote off stops it."),
+    ("/clear", "Also /reset and /new."),
+    ("/help", "Also /?."),
+    ("/exit", "Also /quit and /q."),
+];
+
+/// The rest of `name`'s help, if it has more than its one line.
+pub fn more(name: &str) -> Option<&'static str> {
+    MORE.iter().find(|(n, _)| *n == name).map(|(_, more)| *more)
+}
 
 /// Every name the chat accepts, aliases included — what the "/" menu must
 /// leave alone when Enter is pressed.
@@ -70,5 +101,18 @@ mod tests {
             let name = usage.split(' ').next().unwrap();
             assert!(KNOWN.contains(&name), "{name} is in /help but the chat would not take it");
         }
+    }
+
+    #[test]
+    fn every_hint_fits_a_menu_row_at_80_columns_and_more_is_for_listed_commands() {
+        for (usage, about) in HELP {
+            // "❯ " + the widest usage (16) + 2 spaces + the hint, one short of 80.
+            assert!(2 + 16 + 2 + about.chars().count() < 80, "{usage}: the hint is too long for 80 columns");
+        }
+        for (name, _) in MORE {
+            assert!(HELP.iter().any(|(usage, _)| usage.split(' ').next() == Some(name)), "{name} is not in HELP");
+        }
+        assert!(more("/mcp").unwrap().contains("/mcp add"));
+        assert_eq!(more("/models"), None);
     }
 }

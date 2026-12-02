@@ -300,7 +300,7 @@ dependencies = [
 
 [[package]]
 name = "rak"
-version = "0.1.0-alpha.52"
+version = "0.1.0-alpha.53"
 dependencies = [
  "libc",
  "ring",
