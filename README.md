@@ -39,18 +39,17 @@ curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh | sh
 
 ## What's new
 
-**v0.1.0-alpha.50** (2026-12-01): easier to use
+**v0.1.0-alpha.51** (2026-12-02): see before you say yes
 
-- **MCP servers by name.** `rak mcp add canva` needs no address: rak knows `canva`, `chrome-devtools`, `linear`, `notion`, `paypal`, `playwright` and `sentry`, shows what it will add and asks, and the web ones open your browser to sign in. `/mcp add canva` works in a chat. See [Adding one](docs/mcp.md#adding-one).
-- **Skills by name.** `rak skills add pdf` fetches that skill from [Anthropic's skills](https://github.com/anthropics/skills), with the files it ships; `docx`, `xlsx`, `frontend-design` and the rest work the same.
-- **Talk roles with a job.** `--role builder` builds, sends its work and fixes what comes back until PASS; `--role reviewer` waits, runs the tests and answers PASS or NEEDS CHANGES without editing. A reviewer's chat starts with its request already typed, so the second terminal needs only Enter. Each agent is now told its own role. See [Start a room](docs/talk.md#start-a-room).
-- **Errors that say what to do next.** A model name the provider doesn't know points to `/models` (or `-m NAME`); a folder that isn't trusted says to run `rak` there and answer yes, and after a no it says rak asks again next time.
-- **Fixed:** `rak mcp add NAME --url URL -y` no longer fails with "give a program or --url, not both".
-- Costs 64 bytes of binary; start-up unchanged (about 2.8 ms on a Mac mini M1, 24 GB).
+- **Edits show what they change.** Before you approve `edit_file`, `apply_patch` or `write_file`, the prompt shows the lines it removes (red, `-`) and adds (green, `+`), with two unchanged lines around them; a long change is cut at 40 lines. Text from the model can't send control codes to your terminal.
+- **Talk: the review always happens.** A builder started a moment before its reviewer was told "nobody else is in the room yet", believed it, and skipped the review. Now it is told others may still join, it is sent back once if it worked but sent nothing, every send names who is in the room, and it can't leave before the reviewer in the room answers PASS. Tried with Claude Sonnet as builder and Claude Haiku as reviewer.
+- 📘 **[The rak Manual](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf)** (PDF, 79 pages) teaches rak step by step.
+- Costs about 16 KB of binary; start-up unchanged (about 2.5 ms on a Mac mini M1, 24 GB).
 
 <details>
 <summary><b>Earlier releases</b></summary>
 
+- **alpha.50:** easier to use: MCP servers by name (`rak mcp add canva`), skills by name (`rak skills add pdf`), talk roles with a job (`--role builder`, `--role reviewer`), errors that say what to do next. See [Adding one](docs/mcp.md#adding-one).
 - **alpha.49:** sign in to MCP servers in your browser: `rak mcp login NAME` (and adding a server that asks for it) opens the browser, tokens are kept readable by you only and renewed by themselves, `rak mcp logout NAME` forgets one. Tried with Canva: 44 tools connected. See [Signing in](docs/mcp.md#signing-in).
 - **alpha.48:** sub-agents that do the work: helpers with `writes` edit and run commands in their own paths only; a summary line per helper; `--check-only` for a reviewer that can't edit; the agent knows when to split work. See [Writing helpers](docs/tools.md#writing-helpers).
 - **alpha.47:** agents that talk to each other: `rak --talk --name A` and `--name B` in two terminals, with `send_message` and `wait_message`; `rak talk log`, `who` and `say` to watch and join in; a message is never permission. See [Agents that talk to each other](docs/talk.md).
@@ -140,7 +139,7 @@ Ask in plain words ("I need a tool that converts CSV to JSON") or type `/make-to
 <tr><td><b>Small and light</b></td><td>One binary of <b>under 5 MB</b>. A chat is ready for typing in about 8 ms on a Mac mini M1 with 24 GB (measured on alpha.39). A short request uses about <b>18 MB</b> of memory on the same Mac (measured on alpha.33); Hermes Agent used 357 MB in the <a href="docs/benchmarks.md#head-to-head-with-hermes">head-to-head</a>.</td></tr>
 <tr><td><b>Cheap per call</b></td><td>A short prompt and a lean tool set, so every model call sends less. On the same six tasks rak sent <b>314K</b> input tokens where Hermes Agent sent 1,660K.</td></tr>
 <tr><td><b>Any model</b></td><td>Sixteen providers by name, your ChatGPT plan by signing in, any OpenAI-compatible server by address, Claude through Anthropic's own API with prompt caching, and automatic fallback to another provider when one fails.</td></tr>
-<tr><td><b>Asks first</b></td><td>Every edit and command waits for your yes and shows exactly what will run. A no stops the request.</td></tr>
+<tr><td><b>Asks first</b></td><td>Every edit and command waits for your yes (by default) and shows the whole command, or the lines an edit removes and adds. A no stops the request.</td></tr>
 <tr><td><b>Grows with you</b></td><td>Ask for a tool and rak <a href="#make-your-own-tools">writes it for you</a>: one script you approve, usable from your next message, with nothing to install or rebuild.</td></tr>
 <tr><td><b>Remembers the project</b></td><td>Notes, roadmap and journal in a plain <code>rak/</code> folder you can read and commit, loaded at the start of every session.</td></tr>
 <tr><td><b>Built for big codebases</b></td><td>A code map, line-range reads, a task list, parallel sub-agents (read-only researchers, or workers that each edit only their own folder) and context compaction keep it working when the project is too big to read whole.</td></tr>
@@ -244,7 +243,7 @@ Everything rak does, grouped by what it is for. The details are in the [docs](#d
 
 ### Stays in your control
 
-- **Asks before every edit and command,** showing the whole command. In a script without `-y` it stops instead of guessing.
+- **Asks before every edit and command,** showing the whole command or the lines an edit changes. In a script without `-y` it stops instead of guessing.
 - **Folder trust.** A cloned repository's own MCP servers, `.env`, skills and routines wait until you trust the folder.
 - **Keys stay with their provider.** Each provider gets only its own key, and key-file values never reach the commands the agent runs.
 - **`--read-only`, `--tools`, `/add-dir`, `--any-path`** decide exactly what the agent may touch.

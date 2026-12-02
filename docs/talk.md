@@ -20,7 +20,7 @@ rak --talk --name B -m deepseek-v4.1-flash --role reviewer --check-only
 
 Two roles come with a job, so each agent knows its part:
 
-- **`builder`** does the work you ask for, sends the others what it built and which files to look at, waits for the review, and fixes what comes back until the reviewer answers PASS.
+- **`builder`** does the work you ask for, sends the others what it built and which files to look at, waits for the review, and fixes what comes back until the reviewer answers PASS. It sends even when it started first and nobody had joined yet (a reviewer who joins later reads it); if it worked but sent nothing, rak sends it back once to send it, and it can't send its last message before a reviewer in the room answers PASS.
 - **`reviewer`** (or `checker`) waits for the builder, reads the change, runs the tests and the build, and answers **PASS** or **NEEDS CHANGES** with the problems, most serious first, with file and line. It never edits the project. Its chat starts with its request already typed ("Wait for the builder's message, then review what it built."): press Enter.
 
 So the builder needs only your task, and the reviewer needs only Enter. Any other `--role` (`"docs writer"`) is a label: the others see it, and the agent is told it. A role's first word counts, so `--role "reviewer: be strict about tests"` is a reviewer too.
