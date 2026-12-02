@@ -39,18 +39,15 @@ curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh | sh
 
 ## What's new
 
-**v0.1.0-alpha.56** (2026-12-02): several chats on your phone, each in its own topic
+**v0.1.0-alpha.57** (2026-12-03): topics work when Telegram says they're off
 
-- **Every folder in its own topic.** Turn on your bot's Threaded Mode, and `/remote` in a folder opens a topic for it in the bot's chat ("api (main)", "web (feature-login)"…). Several chats follow your phone at once: write in a topic and it goes to that folder's chat; approvals and answers come back there.
-- **Turn it on once:** @BotFather → **Open** → your bot → **Bot Settings → Threaded Mode**.
-- **Topics stay.** A chat that ends renames its topic "… (ended)" and keeps the history; `/remote` in that folder again opens the same topic.
-- **The main chat still works** with one chat following; with several, the bot answers with links to the open topics.
-- **Nothing lost or run twice:** one chat reads Telegram for all, and when it ends (or is killed) the next one takes over from where it stopped.
-- Threaded Mode off: one chat at a time, as before, and rak says how to turn it on. See [Several chats at once](docs/remote.md#several-chats-at-once).
+- **Topics on a real bot.** With Threaded Mode on, Telegram can still tell a bot it's off, so `/remote` stayed at one chat at a time. rak now tries to make the topic anyway and uses it when Telegram agrees.
+- **It says why.** When Telegram does refuse a topic, rak shows Telegram's answer under the "One chat at a time" note, so you know what to change.
 
 <details>
 <summary><b>Earlier releases</b></summary>
 
+- **alpha.56:** several chats on your phone, each in its own topic: turn on the bot's Threaded Mode and `/remote` in each folder opens a topic for it; topics are kept and reused, and one chat reads Telegram for all. See [Several chats at once](docs/remote.md#several-chats-at-once).
 - **alpha.55:** rak gets to know you: once, with your yes, five short questions (name, work, experience, how you like answers, language) kept in `~/.config/rak/user.md`; `/me` shows, edits or deletes it. `rak update` also asks GitHub which release is Latest.
 - **alpha.54:** connect your phone in five steps: the Telegram setup written as ordered steps in the README, the guide and the manual; `rak telegram setup` says when messages sent before it were skipped. See [Your phone follows a chat](docs/remote.md).
 - **alpha.53:** every command explains itself: the `/` menu shows a short hint per command, the selected one's fuller help with an example under the list, and the keys always; `/help` prints the same help.

@@ -143,6 +143,8 @@ pub struct Attached {
     pub link: Arc<Link>,
     pub skipped: usize,
     pub topics: bool,
+    /// Without a topic: why Telegram didn't make one.
+    pub no_topic: String,
 }
 
 impl Link {
@@ -163,9 +165,14 @@ impl Link {
             ));
         }
         let nonce = format!("{}-{}", std::process::id(), rak::sessions::now_seconds());
-        if topics {
-            if let Some(hub) = config_dir().map(|d| hub::folder(&d)) {
-                return Link::attach_topic(label, folder, stop, telegram, bot, pairing.user_id, nonce, hub);
+        // getMe's has_topics_enabled has been seen false with Threaded Mode
+        // on, so a topic is tried either way; only a failure means it's off.
+        let mut no_topic = String::new();
+        if let Some(hub) = config_dir().map(|d| hub::folder(&d)) {
+            match Link::attach_topic(label, folder, stop.clone(), telegram.clone(), bot.clone(), pairing.user_id, nonce.clone(), hub) {
+                Ok(attached) => return Ok(attached),
+                Err(why) if topics => return Err(why),
+                Err(why) => no_topic = why,
             }
         }
         // Take the phone: the session that had it sees the lock change and stops.
@@ -202,7 +209,7 @@ impl Link {
         std::thread::spawn(move || send_loop(sender, owner, None, outbox));
         let poller = link.clone();
         std::thread::spawn(move || poll_loop(poller, telegram, offset, to_chat));
-        Ok(Attached { link, skipped, topics: false })
+        Ok(Attached { link, skipped, topics: false, no_topic })
     }
 
     /// Attaches in a topic of its own: the folder's earlier topic when it
@@ -271,7 +278,7 @@ impl Link {
         }
         let member_link = link.clone();
         std::thread::spawn(move || member_loop(member_link, to_chat));
-        Ok(Attached { link, skipped, topics: true })
+        Ok(Attached { link, skipped, topics: true, no_topic: String::new() })
     }
 
     /// Still following: not detached and not taken by another session.
@@ -682,7 +689,7 @@ pub fn attach(s: &mut Session) {
         Some(branch) => format!("{folder} ({branch})"),
         None => folder,
     };
-    let Attached { link, skipped, topics } = match Link::attach(&label, &s.cwd.to_string_lossy(), s.stop.clone()) {
+    let Attached { link, skipped, topics, no_topic } = match Link::attach(&label, &s.cwd.to_string_lossy(), s.stop.clone()) {
         Ok(attached) => attached,
         Err(why) => return println!("{}", paint(color, Style::Yellow, &why)),
     };
@@ -713,7 +720,11 @@ Type a request, or /help."
     let hint = if topics {
         format!("Its own topic in the bot's chat: \"{label}\". Other chats can follow your phone too.")
     } else {
-        "One chat at a time. For several at once, each in its own topic, turn on\nThreaded Mode: @BotFather → Open → your bot → Bot Settings.".to_string()
+        let why = match no_topic.strip_prefix("Could not make a topic for this chat: ") {
+            Some(reason) => format!("\nTelegram's answer: {}", rak::text::one_line(reason.trim_start_matches("Telegram: "), 60)),
+            None => String::new(),
+        };
+        format!("One chat at a time. For several at once, each in its own topic, turn on\nThreaded Mode: @BotFather → Open → your bot → Bot Settings.{why}")
     };
     for line in hint.lines() {
         println!("{}", paint(color, Style::Dim, line));

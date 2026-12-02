@@ -81,7 +81,7 @@ rak_agent_bot
 - **The main chat:** with one chat following, a message there goes to it. With several, the bot answers with the list of topics, each a link that opens it.
 - **When a chat ends** (or `/remote off`), its topic is renamed "… (ended)" and keeps its history. A message there is answered "This rak chat has ended". `/remote` in that folder again opens it again.
 
-With Threaded Mode off, one chat follows at a time: `/remote` in another chat moves the phone there, and the first one says so and goes on at the terminal only. rak says which mode you're in when a chat starts following.
+With Threaded Mode off, one chat follows at a time: `/remote` in another chat moves the phone there, and the first one says so and goes on at the terminal only. rak says which mode you're in when a chat starts following. If you turned Threaded Mode on and rak still says one chat at a time, the line under it gives Telegram's answer.
 
 ## On the phone
 
