@@ -106,6 +106,7 @@ Started without a task, rak opens a chat:
 | `/yes` | Turn auto-approve on or off. |
 | `/usage` | Tokens, tool calls, the context used and the window, fallbacks. |
 | `/jobs` | The servers the agent started in the background (run_shell's background mode; `npm run dev`, `vite`, `flask run` and the like go there by themselves): running or ended, how long, pid, command and log. `/jobs stop N` stops one with everything it started, `/jobs stop all` every running one. When a chat ends with some still running, rak asks whether to stop them; left running, they keep going after rak quits (and in a one-off run they are always left running, so a service stays up for whatever checks it). |
+| `/undo` | Take back the files the last request changed: each goes back to how it was before that request, and a file it made is removed. Again for the request before (up to 20). A file changed since by you or another program is left alone and named. What commands (run_shell) changed stays; in a git repo, `git status` shows it. The model is told what was put back with your next request. |
 | `/talk` | In a chat started with `--talk`: who is in this folder's room ([talk mode](talk.md)). |
 | `/clear` | Start a fresh conversation. The last one stays saved. |
 | `/help`, `/exit` | The list of commands; quit (or Ctrl-D). |

@@ -31,4 +31,5 @@ pub mod stall;
 pub mod talk;
 pub mod text;
 pub mod tools;
+pub mod undo;
 pub mod vision;

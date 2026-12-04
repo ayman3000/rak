@@ -735,6 +735,57 @@ fn set_effort(s: &mut Session, effort: Option<String>) {
 }
 
 /// Runs a slash command. False means leave the chat.
+/// /undo: puts back the files the last request changed.
+fn undo(s: &mut Session) {
+    let color = s.ui.borrow().out_color;
+    let dim = |text: &str| paint(color, Style::Dim, text);
+    let report = s.ctx.undo.lock().unwrap().undo();
+    let Some(r) = report else {
+        println!("{}", dim("Nothing to undo: no request has changed a file in this chat."));
+        return;
+    };
+    let cwd = s.cwd.clone();
+    let shown = |p: &std::path::PathBuf| p.strip_prefix(&cwd).unwrap_or(p).display().to_string();
+    let list = |paths: &[std::path::PathBuf]| paths.iter().map(shown).collect::<Vec<_>>().join(", ");
+    println!("Undid \"{}\":", r.label);
+    if !r.restored.is_empty() {
+        println!("  put back: {}", list(&r.restored));
+    }
+    if !r.removed.is_empty() {
+        println!("  removed (the request made them): {}", list(&r.removed));
+    }
+    if !r.skipped.is_empty() {
+        println!("{}", paint(color, Style::Yellow, &format!("  left alone, changed since: {}", list(&r.skipped))));
+    }
+    for (path, why) in &r.failed {
+        println!("{}", paint(color, Style::Yellow, &format!("  not undone: {} ({why})", shown(path))));
+    }
+    if r.restored.is_empty() && r.removed.is_empty() && r.skipped.is_empty() && r.failed.is_empty() {
+        println!("  {}", dim("no files were changed by rak's file tools"));
+    }
+    if r.commands > 0 {
+        let git = if cwd.join(".git").exists() { " git status shows what changed." } else { "" };
+        let s_ = if r.commands == 1 { "" } else { "s" };
+        println!("{}", dim(&format!("  It also ran {} command{s_}: what they changed stays.{git}", r.commands)));
+    }
+    let mut note = format!("(The person ran /undo on the request \"{}\".", r.label);
+    if !r.restored.is_empty() {
+        note += &format!(" These files are back as they were before it: {}.", list(&r.restored));
+    }
+    if !r.removed.is_empty() {
+        note += &format!(" These files it made were removed: {}.", list(&r.removed));
+    }
+    if !r.skipped.is_empty() {
+        note += &format!(" Left as they are now: {}.", list(&r.skipped));
+    }
+    note += " Read files again before changing them.)";
+    // Two /undo in a row: the model hears of both.
+    s.undo_note = Some(match s.undo_note.take() {
+        Some(earlier) => format!("{earlier}\n{note}"),
+        None => note,
+    });
+}
+
 pub fn run_command(s: &mut Session, line: &str) -> bool {
     let color = s.ui.borrow().out_color;
     let dim = |text: &str| paint(color, Style::Dim, text);
@@ -755,6 +806,7 @@ pub fn run_command(s: &mut Session, line: &str) -> bool {
             }
         }
         "me" => super::me::command(s, args),
+        "undo" => undo(s),
         "help" | "?" => {
             let columns = super::term::size().0.saturating_sub(20).max(30);
             for (usage, about) in commands::HELP {

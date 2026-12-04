@@ -143,6 +143,7 @@ impl Tool for WriteFile {
                 return ToolResult::err(format!("Write failed: {e}"));
             }
         }
+        self.0.about_to_write(&path);
         let written = if append && path.exists() {
             use std::io::Write;
             std::fs::OpenOptions::new().append(true).open(&path).and_then(|mut f| f.write_all(content.as_bytes()))
@@ -152,7 +153,7 @@ impl Tool for WriteFile {
         if let Err(e) = written {
             return ToolResult::err(format!("Write failed: {e}"));
         }
-        self.0.note_seen(&path);
+        self.0.wrote(&path);
         let verb = if append { "Appended" } else { "Wrote" };
         ToolResult::ok(format!("{verb} {} bytes to {raw}.", content.len()))
     }
@@ -234,10 +235,11 @@ impl Tool for EditFile {
         if let Some(rejection) = verify::check(&path, &edited) {
             return ToolResult::err(rejection.message(raw));
         }
+        self.0.about_to_write(&path);
         if let Err(e) = std::fs::write(&path, edited) {
             return ToolResult::err(format!("Write failed: {e}"));
         }
-        self.0.note_seen(&path);
+        self.0.wrote(&path);
         ToolResult::ok(format!("Replaced {count} occurrence{} in {raw}.", if count == 1 { "" } else { "s" }))
     }
 }

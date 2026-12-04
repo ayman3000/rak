@@ -120,6 +120,8 @@ pub struct Ctx {
     /// A writing helper's lane: when set, edits reach only these paths
     /// (reads still reach the whole project).
     pub write_limit: Option<Vec<PathBuf>>,
+    /// The files each request wrote, as they were before: for /undo.
+    pub undo: Arc<Mutex<crate::undo::Journal>>,
 }
 
 impl Ctx {
@@ -132,6 +134,7 @@ impl Ctx {
             stop: Default::default(),
             jobs: Default::default(),
             write_limit: None,
+            undo: Default::default(),
         })
     }
 
@@ -147,6 +150,8 @@ impl Ctx {
             jobs: Default::default(),
             // Real paths, so the sandbox's rules (which see real paths) match them.
             write_limit: Some(paths.iter().map(|p| real_path(&self.resolve(p))).collect()),
+            // A helper's writes are the request's, undone with it.
+            undo: self.undo.clone(),
         })
     }
 
@@ -238,6 +243,17 @@ impl Ctx {
             extra.push(real.clone());
         }
         Ok(real)
+    }
+
+    /// Before a tool changes `path`: kept for /undo.
+    pub fn about_to_write(&self, path: &Path) {
+        self.undo.lock().unwrap().before_write(path);
+    }
+
+    /// After a tool changed `path`.
+    pub fn wrote(&self, path: &Path) {
+        self.note_seen(path);
+        self.undo.lock().unwrap().after_write(path);
     }
 
     pub fn note_seen(&self, path: &Path) {

@@ -62,6 +62,8 @@ pub struct Session {
     pub next_line: Option<String>,
     /// After a chat is continued: what is still allowed, or that it lapsed. None: nothing was.
     pub continued_note: Option<String>,
+    /// What /undo put back, told to the model with the next request.
+    pub undo_note: Option<String>,
     /// What the person allowed without asking (A, a, s): saved with the chat.
     pub granted: Rc<RefCell<approval::Granted>>,
     /// Tools of the user's own saved during a request: they join when it ends.
@@ -871,6 +873,7 @@ pub fn run(mut o: Options) -> i32 {
         mcp_problems,
         server_of,
         continued_note: None,
+        undo_note: None,
         // A reviewer's first request is ready in its chat: Enter sends it.
         next_line: talk.as_ref().and_then(|m| rak::talk::job(&m.me.role)).and_then(|j| j.first).map(str::to_string),
         granted,
@@ -1456,10 +1459,16 @@ pub fn run_one(s: &mut Session, task: &str) -> Outcome {
     s.requests += 1;
     s.stop.clear();
     s.todo.begin_request();
+    s.ctx.undo.lock().unwrap().begin(task);
     prepare_fallback(s);
     let switches_before = s.agent.switches.len();
     signals::set_running(true);
-    let RunResult { outcome, answer, turns } = match attach_images(s, task) {
+    // The model wrote those files; it is told what /undo put back.
+    let told = match s.undo_note.take() {
+        Some(note) => format!("{note}\n\n{task}"),
+        None => task.to_string(),
+    };
+    let RunResult { outcome, answer, turns } = match attach_images(s, &told) {
         Ok((text, images)) if images.is_empty() => s.agent.run(&text),
         Ok((text, images)) => s.agent.run_with_images(&text, images),
         Err(why) => RunResult { outcome: Outcome::Failed(why), answer: String::new(), turns: 0 },

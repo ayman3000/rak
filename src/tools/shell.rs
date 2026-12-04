@@ -127,6 +127,10 @@ impl Tool for RunShell {
         if !cwd.is_dir() {
             return ToolResult::err(format!("working_directory is not a folder: {}", cwd.display()));
         }
+        if !self.guarded {
+            // What a command changes can't be taken back by /undo; it says so.
+            self.ctx.undo.lock().unwrap().command_ran();
+        }
         if self.guarded {
             let open = self.ctx.write_limit.clone().unwrap_or_default();
             let mut cmd = guarded_command(command, &cwd, &self.locked(), &open);

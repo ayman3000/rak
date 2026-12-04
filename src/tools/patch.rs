@@ -426,10 +426,11 @@ impl Tool for ApplyPatch {
         if let Some(rejection) = verify::check(&path, &patched) {
             return ToolResult::err(rejection.message(raw));
         }
+        self.0.about_to_write(&path);
         if let Err(e) = std::fs::write(&path, patched) {
             return ToolResult::err(format!("Write failed: {e}"));
         }
-        self.0.note_seen(&path);
+        self.0.wrote(&path);
         let (n, added, removed) = counts(&hunks);
         ToolResult::ok(format!("Applied {n} hunk{} (+{added}/-{removed}) to {raw}.", if n == 1 { "" } else { "s" }))
     }
