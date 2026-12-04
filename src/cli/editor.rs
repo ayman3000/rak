@@ -35,6 +35,8 @@ pub enum Key {
     PasteEnd,
     /// Ctrl+V or Alt+V: an image from the clipboard.
     PasteImage,
+    /// Ctrl-R: search the history.
+    Search,
     /// Something this editor has no use for.
     Other,
     /// The keyboard is gone.
@@ -59,6 +61,7 @@ pub fn read_key(next: &mut dyn FnMut(Option<i32>) -> Option<u8>) -> Key {
         11 => Key::KillToEnd,
         14 => Key::Down,
         16 => Key::Up,
+        18 => Key::Search,
         21 => Key::KillToStart,
         22 => Key::PasteImage,
         23 => Key::KillWord,
@@ -281,6 +284,25 @@ pub fn frame(
     (out, row)
 }
 
+/// Pure — unit-tested. For Ctrl-R: the newest history entry before `before`
+/// that contains `query` (any case) and isn't `skip` (the one shown now,
+/// when Ctrl-R is pressed again for an older one).
+pub fn find_in_history(history: &[String], query: &str, before: usize, skip: Option<&str>) -> Option<usize> {
+    let query = query.to_lowercase();
+    (0..before.min(history.len())).rev().find(|&i| history[i].to_lowercase().contains(&query) && Some(history[i].as_str()) != skip)
+}
+
+/// Ctrl-R's state while searching.
+struct Search {
+    query: String,
+    /// The entry shown: the last one that matched.
+    found: Option<usize>,
+    /// Nothing matches what is typed now (the last match stays shown).
+    missing: bool,
+    /// The line as it was, for Esc.
+    draft: String,
+}
+
 /// The history file's form: one entry per line, line breaks written as \n.
 pub fn encode_entry(entry: &str) -> String {
     entry.replace('\\', "\\\\").replace('\n', "\\n")
@@ -389,6 +411,7 @@ impl Editor {
         let mut pasting = false;
         // Images pasted into this line with Ctrl+V, shown as [image N].
         let mut pasted: Vec<String> = Vec::new();
+        let mut searching: Option<Search> = None;
 
         let result = loop {
             let text = buffer.text();
@@ -399,8 +422,20 @@ impl Editor {
             if dismissed.as_deref() != Some(text.as_str()) {
                 dismissed = None;
             }
-            let matches =
-                if with_menu && dismissed.is_none() && browsing.is_none() { menu::matches(&text, &self.commands) } else { Vec::new() };
+            let matches = if with_menu && dismissed.is_none() && browsing.is_none() && searching.is_none() {
+                menu::matches(&text, &self.commands)
+            } else {
+                Vec::new()
+            };
+            // While searching, the prompt says what is searched for.
+            let (prompt, prompt_width) = match &searching {
+                Some(search) => {
+                    let missing = if search.missing { ", none found" } else { "" };
+                    let plain = format!("(history: {}{missing}) ❯ ", search.query);
+                    (paint(self.color, Style::Dim, &plain), plain.chars().map(char_width).sum())
+                }
+                None => (prompt.clone(), prompt_width),
+            };
             selected = selected.min(matches.len().saturating_sub(1));
 
             // While more input is already waiting (a paste), don't draw every step.
@@ -444,8 +479,61 @@ impl Editor {
                 }
                 continue;
             }
+            if let Some(search) = searching.as_mut() {
+                let history = &self.history;
+                let from_newest = |q: &str| find_in_history(history, q, history.len(), None);
+                let mut done = false;
+                match key {
+                    Key::Char(c) => {
+                        search.query.push(c);
+                        let hit = from_newest(&search.query);
+                        search.missing = hit.is_none();
+                        search.found = hit.or(search.found);
+                    }
+                    Key::Backspace => {
+                        search.query.pop();
+                        let hit = if search.query.is_empty() { None } else { from_newest(&search.query) };
+                        search.missing = hit.is_none() && !search.query.is_empty();
+                        search.found = if search.query.is_empty() { None } else { hit.or(search.found) };
+                    }
+                    Key::Search if !search.missing => {
+                        if let Some(at) = search.found {
+                            if let Some(older) = find_in_history(history, &search.query, at, Some(&history[at])) {
+                                search.found = Some(older);
+                            }
+                        }
+                    }
+                    Key::Search => {}
+                    Key::Esc | Key::CtrlC => {
+                        buffer.set(&search.draft);
+                        dismissed = Some(search.draft.clone());
+                        searching = None;
+                        continue;
+                    }
+                    Key::Eof => break None,
+                    // Enter runs the line found; any other key keeps it to edit.
+                    _ => done = true,
+                }
+                if !done {
+                    let shown = search.found.map_or(search.draft.as_str(), |i| history[i].as_str());
+                    buffer.set(shown);
+                    continue;
+                }
+                if let Some(i) = search.found {
+                    browsing = Some(i);
+                    draft = search.draft.clone();
+                }
+                dismissed = Some(buffer.text());
+                searching = None;
+                if key == Key::Enter {
+                    break Some(expand_pasted(&buffer.text(), &pasted));
+                }
+            }
             let typing = !matches!(key, Key::Up | Key::Down | Key::Enter | Key::Other);
             match key {
+                Key::Search => {
+                    searching = Some(Search { query: String::new(), found: None, missing: false, draft: text.clone() });
+                }
                 Key::Up if !matches.is_empty() => selected = menu::moved(selected, -1, matches.len()),
                 Key::Down if !matches.is_empty() => selected = menu::moved(selected, 1, matches.len()),
                 Key::Esc if !matches.is_empty() => dismissed = Some(text.clone()),
@@ -724,6 +812,19 @@ mod tests {
         assert!(frame("> ", 2, &b, false, &[], 80, 0).0.contains("> a⏎b\r\x1b[5C"));
         b.set("日本");
         assert!(frame("> ", 2, &b, false, &[], 80, 0).0.ends_with("\r\x1b[6C"));
+    }
+
+    #[test]
+    fn ctrl_r_finds_the_newest_entry_with_the_text_then_older_ones() {
+        let history: Vec<String> =
+            ["git status", "cargo test", "fix the Login page", "cargo build", "cargo build"].map(String::from).to_vec();
+        assert_eq!(keys(&[18]), [Key::Search]);
+        assert_eq!(find_in_history(&history, "cargo", history.len(), None), Some(4));
+        // Ctrl-R again: older, and not the same line twice in a row.
+        assert_eq!(find_in_history(&history, "cargo", 4, Some("cargo build")), Some(1));
+        assert_eq!(find_in_history(&history, "login", history.len(), None), Some(2), "any case");
+        assert_eq!(find_in_history(&history, "cargo", 1, Some("cargo test")), None);
+        assert_eq!(find_in_history(&history, "nothing", history.len(), None), None);
     }
 
     #[test]

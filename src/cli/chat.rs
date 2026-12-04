@@ -823,7 +823,7 @@ pub fn run_command(s: &mut Session, line: &str) -> bool {
                 println!("\n  {} run a skill by its name:", paint(color, Style::Cyan, &pad("/SKILL [request]", 16)));
                 println!("  {}", dim(&cut(&names.join("  "), 200)));
             }
-            println!("{}", dim("\n  Esc (or Ctrl-C) stops a running request · ↑/↓ history · / opens the command menu\n  Multi-line: end a line with \\ to continue it, or paste · Ctrl+V (or Alt+V) pastes an image"));
+            println!("{}", dim("\n  Esc (or Ctrl-C) stops a running request · ↑/↓ history · Ctrl-R searches it · / opens the command menu\n  Multi-line: end a line with \\ to continue it, or paste · Ctrl+V (or Alt+V) pastes an image"));
         }
         "model" | "m" if !args.is_empty() => switch_model(s, args),
         "provider" if !args.is_empty() => switch_provider(s, args),

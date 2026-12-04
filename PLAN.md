@@ -717,7 +717,7 @@ that ships files (anthropics/skills pdf) came with its 11 files.
       as they were before; a file changed since is left alone; commands' changes
       stay, and in a git repo /undo points at git status.
 - [x] Several edits in one approved step (`apply_patch`).
-- [ ] From README "What is missing": Ctrl-R history search, the "still
+- [ ] From README "What is missing": ~~Ctrl-R history search~~ (done), the "still
       running" note during a long tool call, Gemini's own API. (Fetching a
       page is done: `fetch_url`.)
 - [x] Markdown tables drawn as tables in the terminal: aligned, fit to the

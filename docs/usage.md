@@ -86,7 +86,7 @@ Started without a task, rak opens a chat:
 - **Long lines break at words**, not in the middle of one, and a wrapped bullet continues under its own text. Code is left exactly as written.
 - **`Thinking… 12s` while the model works.** When a request has been out for a second and nothing is arriving yet, one dim line counts the seconds; it goes the moment the answer or a tool line appears. A wait of five seconds or more leaves `Thought for 14s` behind. Only on a terminal: never in a pipe, a file or `--json`.
 - **Esc stops a request** (the answer being written, or a running command) and keeps the chat; Ctrl-C does the same, and a second Ctrl-C quits. Keys typed while a request runs wait for the next prompt.
-- **History** is kept between runs (↑ and ↓). Pasted text keeps its line breaks; a line ending in `\` continues on the next.
+- **History** is kept between runs (↑ and ↓). **Ctrl-R searches it**: type part of an earlier line and the newest one with it shows; Ctrl-R again goes further back, Enter runs it, an arrow or another key keeps it to edit, Esc puts back what you had. Pasted text keeps its line breaks; a line ending in `\` continues on the next.
 - **After each request** a line shows turns, tool calls (a helper's counted apart: `3 tool calls (+14 in helpers)`), tokens in and out, how many came from the cache, and the time.
 
 | Command | What it does |

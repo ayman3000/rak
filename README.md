@@ -231,7 +231,7 @@ Everything rak does, grouped by what it is for. The details are in the [docs](#d
 - **`Thinking… 12s`** while the model works and nothing is arriving yet, so a silent model never looks stuck.
 - **A status line** above the prompt: the model, how full its context is, the folder and branch, and the mode.
 - **`/` for every command,** in a menu that narrows as you type. Each has a short hint, and the one you're on shows its fuller help with an example, so there's nothing to remember. `/model` and `/provider` pick from lists.
-- **Esc (or Ctrl-C) stops a request** and keeps the chat. History is kept between runs.
+- **Esc (or Ctrl-C) stops a request** and keeps the chat. History is kept between runs; Ctrl-R searches it.
 - **`/usage`** shows tokens, tool calls, context used and fallbacks.
 
 ### Edits you can trust
@@ -311,7 +311,7 @@ The tasks are easy: a perfect score says the pipeline works, not how rak ranks. 
 
 rak is an early alpha. Compared with sak it doesn't have yet:
 
-- Ctrl-R to search the history, and a "still running" note during a long tool call
+- A "still running" note during a long tool call
 - Gemini's own API (`--provider gemini` uses its OpenAI-compatible endpoint)
 - Windows
 
