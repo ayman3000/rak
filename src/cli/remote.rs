@@ -135,6 +135,9 @@ pub struct Link {
     /// With the bot's Threaded Mode on: the hub folder and this chat's topic.
     topic: Option<(PathBuf, Member)>,
     telegram: Telegram,
+    /// The chat's folder: files from the phone are saved in it, and /file
+    /// sends only from it.
+    folder: PathBuf,
 }
 
 /// How a chat attached: its link, how many old messages were skipped, and
@@ -203,6 +206,7 @@ impl Link {
             stop,
             topic: None,
             telegram: telegram.clone(),
+            folder: PathBuf::from(folder),
         });
         let sender = telegram.clone();
         let owner = pairing.user_id;
@@ -263,6 +267,7 @@ impl Link {
             stop,
             topic: Some((hub, member)),
             telegram: telegram.clone(),
+            folder: PathBuf::from(folder),
         });
         let sender = telegram.clone();
         std::thread::spawn(move || send_loop(sender, owner, Some(thread), outbox));
@@ -604,6 +609,87 @@ fn read_for_all(link: Arc<Link>, hub: PathBuf, mut offset: i64) {
     }
 }
 
+/// A request from the phone, for the chat (queued while one runs).
+fn to_chat_text(link: &Link, text: String, to_chat: &Sender<Incoming>) {
+    if link.busy.load(Ordering::SeqCst) {
+        link.say("Queued: it starts when this one ends.");
+    }
+    let _ = to_chat.send(Incoming::Text(text));
+}
+
+/// Saves a photo or file from the phone in the folder's .rak/from-phone:
+/// where it is, and how it is shown (relative to the folder).
+fn receive(link: &Link, file_id: &str, name: &str, size: u64) -> Result<(PathBuf, String), String> {
+    if size > rak::remote::RECEIVE_LIMIT {
+        return Err("That file is too big: Telegram lets a bot download files up to 20 MB.".to_string());
+    }
+    let bytes = link.telegram.download(file_id, rak::remote::RECEIVE_LIMIT).map_err(|f| f.text)?;
+    let dir = link.folder.join(".rak").join("from-phone");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not save it: {e}"))?;
+    // Not part of the project's history.
+    let ignore = dir.join(".gitignore");
+    if !ignore.exists() {
+        let _ = std::fs::write(&ignore, "*\n");
+    }
+    let name = rak::remote::safe_name(name);
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => (stem.to_string(), format!(".{ext}")),
+        _ => (name.clone(), String::new()),
+    };
+    let mut path = dir.join(&name);
+    let mut n = 1;
+    while path.exists() {
+        path = dir.join(format!("{stem}-{n}{ext}"));
+        n += 1;
+    }
+    std::fs::write(&path, bytes).map_err(|e| format!("Could not save it: {e}"))?;
+    let shown = path.strip_prefix(&link.folder).unwrap_or(&path).display().to_string();
+    log_line(&format!("received a file from the phone: {shown}"));
+    Ok((path, shown))
+}
+
+/// /file PATH from the phone: sends that file from the folder, in the
+/// background so messages keep coming.
+fn send_to_phone(link: &Link, asked: &str) {
+    if asked.is_empty() {
+        return link.say("Which file? /file PATH, as in /file report.pdf (a path inside the folder).");
+    }
+    let folder = std::fs::canonicalize(&link.folder).unwrap_or_else(|_| link.folder.clone());
+    let path = match std::fs::canonicalize(folder.join(asked)) {
+        Ok(path) => path,
+        Err(_) => return link.say(&format!("No file {asked} in {}.", link.label)),
+    };
+    let Ok(relative) = path.strip_prefix(&folder).map(PathBuf::from) else {
+        return link.say("Only files inside the chat's folder can be sent.");
+    };
+    if let Some(why) = rak::remote::not_sendable(&relative) {
+        return link.say(&format!("Not sent: {why}."));
+    }
+    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    if !path.is_file() {
+        return link.say(&format!("{asked} is a folder, not a file."));
+    }
+    if size > rak::remote::SEND_LIMIT {
+        return link.say("That file is too big: Telegram takes files up to 50 MB from a bot.");
+    }
+    let telegram = link.telegram.clone();
+    let (owner, thread) = (link.owner, link.topic.as_ref().map(|(_, m)| m.thread));
+    let shown = relative.display().to_string();
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into());
+    std::thread::spawn(move || {
+        let sent = std::fs::read(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| telegram.send_file(owner, thread, &name, &bytes, &shown).map_err(|f| f.text));
+        match sent {
+            Ok(()) => log_line(&format!("sent a file to the phone: {shown}")),
+            Err(why) => {
+                log_line(&format!("could not send {shown}: {why}"));
+                let _ = telegram.send_in(owner, thread, &escape(&format!("Could not send {shown}: {why}")), &[]);
+            }
+        }
+    });
+}
+
 fn handle(link: &Link, update: &Value, to_chat: &Sender<Incoming>) {
     match incoming(update, link.owner) {
         Incoming::Stranger { user_id, chat_id } => log_line(&format!("ignored a message from user {user_id} in chat {chat_id}")),
@@ -622,12 +708,19 @@ fn handle(link: &Link, update: &Value, to_chat: &Sender<Incoming>) {
             Some(PhoneCommand::Unknown) => {
                 link.say("That's not a phone command. /help lists them; chat commands work at the computer only.")
             }
-            Some(PhoneCommand::New | PhoneCommand::Ask) | None => {
-                if link.busy.load(Ordering::SeqCst) {
-                    link.say("Queued: it starts when this one ends.");
-                }
-                let _ = to_chat.send(Incoming::Text(text));
+            Some(PhoneCommand::File) => {
+                let asked = text.trim().split_once(char::is_whitespace).map(|(_, rest)| rest.trim().to_string()).unwrap_or_default();
+                send_to_phone(link, &asked);
             }
+            Some(PhoneCommand::New | PhoneCommand::Ask) | None => to_chat_text(link, text, to_chat),
+        },
+        Incoming::File { file_id, name, caption, size, photo } => match receive(link, &file_id, &name, size) {
+            Ok((path, shown)) => {
+                link.say(&format!("📥 Saved as {shown}."));
+                let image = photo || rak::remote::is_image(&name);
+                to_chat_text(link, rak::remote::file_request(&caption, &path.to_string_lossy(), &shown, image), to_chat);
+            }
+            Err(why) => link.say(&why),
         },
         button @ Incoming::Button { .. } => {
             let _ = to_chat.send(button);

@@ -95,6 +95,8 @@ With Threaded Mode off, one chat follows at a time: `/remote` in another chat mo
 - **Progress:** one message shows the step rak is on ("edit_file calc.py…"), and is removed when the answer arrives. Requests typed at the computer show on the phone too.
 - **Questions** before an edit or a command go to the phone and to the terminal; the first answer counts, and the other side shows who answered. On the phone: **Yes**, **Always for this tool**, or **No**. A command is shown whole; an edit shows the lines it removes and adds. A No stops the request, as at the terminal.
 - **Answers** arrive as normal messages, code in code blocks, long ones split.
+- **Photos and files:** send one, with your request as its caption ("what's wrong on this screen?"). It is saved in the chat's folder under `.rak/from-phone/` (a `.gitignore` there keeps it out of git), and the request names it; a photo goes to the model as an image. Up to 20 MB, Telegram's limit for bots. Without a caption, rak asks the model to look at it.
+- **Files back:** `/file PATH` sends a file from the chat's folder, as in `/file dist/report.pdf`. Only files inside the folder, never `.env` files or anything in `.git`, and up to 50 MB.
 
 | Command | What it does |
 |---|---|
@@ -102,6 +104,7 @@ With Threaded Mode off, one chat follows at a time: `/remote` in another chat mo
 | `/new` | Start a fresh conversation |
 | `/status` | The folder, model, effort and mode, and whether a request is running |
 | `/ask` | Ask again before every edit and command (forgets "Always for this tool") |
+| `/file PATH` | Send you a file from the chat's folder |
 | `/help` | The commands and how approvals work |
 
 ## What the phone can and can't do
@@ -127,6 +130,6 @@ The phone is never a way around anything the terminal asks.
 
 - Several chats at once need the bot's Threaded Mode; without it, one at a time.
 - A chat that was killed keeps its topic's name, without "(ended)".
-- Text only for now: photos from the phone and files back to it are planned.
+- Voice notes from the phone are not read yet.
 - If you answer a question at the computer, the phone's copy changes to say so; if you answer on the phone, the terminal prints the answer and carries on.
 - Linux and macOS, like the rest of rak.

@@ -56,7 +56,47 @@ impl Telegram {
     /// One API call; Telegram's `result` on success.
     pub fn call(&self, method: &str, body: Value) -> Result<Value, Failed> {
         let url = format!("{}/bot{}/{method}", self.base, self.token);
-        let answer = match self.agent.post(&url).send_json(body) {
+        self.answer(self.agent.post(&url).send_json(body))
+    }
+
+    /// A file the person sent, by Telegram's id for it: its bytes, at most
+    /// `limit` of them.
+    pub fn download(&self, file_id: &str, limit: u64) -> Result<Vec<u8>, Failed> {
+        let file = self.call("getFile", json!({ "file_id": file_id }))?;
+        let Some(path) = file["file_path"].as_str() else {
+            return Err(Failed { code: 0, text: "Telegram gave no file to download (bots get files up to 20 MB)".into() });
+        };
+        let url = format!("{}/file/bot{}/{path}", self.base, self.token);
+        let failed = |why: String| Failed { code: 0, text: self.redact(&format!("The file could not be downloaded: {why}")) };
+        let response = self.agent.get(&url).timeout(Duration::from_secs(120)).call().map_err(|e| failed(e.to_string()))?;
+        let mut bytes = Vec::new();
+        use std::io::Read;
+        response.into_reader().take(limit + 1).read_to_end(&mut bytes).map_err(|e| failed(e.to_string()))?;
+        if bytes.len() as u64 > limit {
+            return Err(failed(format!("it is bigger than {} MB", limit / 1024 / 1024)));
+        }
+        Ok(bytes)
+    }
+
+    /// Sends a file to `chat` (inside topic `thread`), with a caption.
+    pub fn send_file(&self, chat: i64, thread: Option<i64>, name: &str, bytes: &[u8], caption: &str) -> Result<(), Failed> {
+        let boundary = format!("rak{:x}", crate::sessions::now_seconds() ^ bytes.len() as u64);
+        let mut fields = vec![("chat_id", chat.to_string()), ("caption", caption.to_string())];
+        if let Some(thread) = thread {
+            fields.push(("message_thread_id", thread.to_string()));
+        }
+        let body = multipart(&boundary, &fields, "document", name, bytes);
+        let url = format!("{}/bot{}/sendDocument", self.base, self.token);
+        let request = self
+            .agent
+            .post(&url)
+            .timeout(Duration::from_secs(300))
+            .set("Content-Type", &format!("multipart/form-data; boundary={boundary}"));
+        self.answer(request.send_bytes(&body)).map(|_| ())
+    }
+
+    fn answer(&self, sent: Result<ureq::Response, ureq::Error>) -> Result<Value, Failed> {
+        let answer = match sent {
             Ok(response) => response.into_json::<Value>().map_err(|e| e.to_string()),
             Err(ureq::Error::Status(_, response)) => response.into_json::<Value>().map_err(|e| e.to_string()),
             Err(e) => Err(e.to_string()),
@@ -188,6 +228,26 @@ pub fn topic_name(name: &str) -> String {
     cut
 }
 
+/// Pure — unit-tested. A multipart/form-data body: the text fields, then
+/// one file.
+pub fn multipart(boundary: &str, fields: &[(&str, String)], file_field: &str, file_name: &str, bytes: &[u8]) -> Vec<u8> {
+    let mut body = Vec::new();
+    for (name, value) in fields {
+        body.extend(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").as_bytes());
+    }
+    let file_name = file_name.replace(['"', '\r', '\n'], "_");
+    body.extend(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"{file_field}\"; filename=\"{file_name}\"\r\n\
+             Content-Type: application/octet-stream\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    body.extend(bytes);
+    body.extend(format!("\r\n--{boundary}--\r\n").as_bytes());
+    body
+}
+
 /// Pure. Buttons in one row each, so long labels stay readable.
 fn keyboard(buttons: &[(String, String)]) -> Value {
     let rows: Vec<Value> = buttons.iter().map(|(label, data)| json!([{ "text": label, "callback_data": data }])).collect();
@@ -233,6 +293,33 @@ mod tests {
             paths
         });
         (base, handle)
+    }
+
+    #[test]
+    fn a_file_is_downloaded_through_get_file_and_sent_as_multipart() {
+        let (base, server) = serve(vec![
+            (200, r#"{"ok":true,"result":{"file_id":"F1","file_path":"photos/file_7.jpg"}}"#),
+            (200, "JPEGBYTES"),
+            (200, r#"{"ok":true,"result":{"file_id":"F2","file_path":"documents/big.zip"}}"#),
+            (200, "0123456789"),
+            (200, r#"{"ok":true,"result":{"message_id":5}}"#),
+        ]);
+        let telegram = Telegram::with_base("123:SECRET", &base);
+        assert_eq!(telegram.download("F1", 100).unwrap(), b"JPEGBYTES");
+        // One byte over: the whole body is read, so the stand-in never writes to a closed socket.
+        let too_big = telegram.download("F2", 9).unwrap_err();
+        assert!(too_big.text.contains("bigger than") && !too_big.text.contains("SECRET"), "{}", too_big.text);
+        telegram.send_file(7, Some(10), "out.txt", b"hello", "out.txt").unwrap();
+        let paths = server.join().unwrap();
+        assert_eq!(paths[1], "/file/bot123:SECRET/photos/file_7.jpg");
+        assert!(paths[4].ends_with("/sendDocument"));
+
+        let body = String::from_utf8(multipart("B", &[("chat_id", "7".into())], "document", "a\"b.txt", b"hi")).unwrap();
+        assert_eq!(
+            body,
+            "--B\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n7\r\n--B\r\nContent-Disposition: form-data; \
+             name=\"document\"; filename=\"a_b.txt\"\r\nContent-Type: application/octet-stream\r\n\r\nhi\r\n--B--\r\n"
+        );
     }
 
     #[test]

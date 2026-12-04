@@ -62,10 +62,64 @@ pub enum Incoming {
     /// A button the paired person pressed: its data, and the id Telegram
     /// wants answered (so the button stops spinning).
     Button { data: String, callback_id: String },
+    /// A photo or a file the paired person sent: Telegram's id for it, a
+    /// name (made up for a photo), the text sent with it, and its size.
+    File { file_id: String, name: String, caption: String, size: u64, photo: bool },
     /// Anyone else, or a group: ignored, and logged by id only.
     Stranger { user_id: i64, chat_id: i64 },
-    /// Nothing rak uses (an edit, a sticker, a photo for now).
+    /// Nothing rak uses (an edit, a sticker, a voice note).
     Other,
+}
+
+/// The biggest file a bot may download from Telegram.
+pub const RECEIVE_LIMIT: u64 = 20 * 1024 * 1024;
+/// The biggest file a bot may send.
+pub const SEND_LIMIT: u64 = 50 * 1024 * 1024;
+
+/// Pure — unit-tested. A file name safe to save under: no folders, no
+/// leading dot, nothing a shell or a file system minds.
+pub fn safe_name(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or("");
+    let cleaned: String = base.chars().map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') { c } else { '_' }).collect();
+    let cleaned = cleaned.trim().trim_start_matches('.').to_string();
+    if cleaned.is_empty() {
+        "file".to_string()
+    } else {
+        cleaned.chars().take(100).collect()
+    }
+}
+
+/// Pure — unit-tested. Whether a file name is an image the model can see.
+pub fn is_image(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    [".png", ".jpg", ".jpeg", ".webp", ".gif"].iter().any(|ext| lower.ends_with(ext))
+}
+
+/// Pure — unit-tested. The request a photo or file from the phone makes:
+/// its text, or a plain one, with the saved file named (`shown`, relative
+/// to the folder) and an image attached as an image.
+pub fn file_request(caption: &str, path: &str, shown: &str, image: bool) -> String {
+    let caption = caption.trim();
+    if image {
+        let ask = if caption.is_empty() { "Look at this picture from my phone." } else { caption };
+        format!("{ask} [image: {path}]\n(The picture is saved as {shown}.)")
+    } else {
+        let ask = if caption.is_empty() { "I sent you a file from my phone." } else { caption };
+        format!("{ask}\n(The file from my phone is saved as {shown}.)")
+    }
+}
+
+/// Pure — unit-tested. Why a file can't be sent to the phone, by its path
+/// inside the folder: key files stay on the computer.
+pub fn not_sendable(relative: &Path) -> Option<&'static str> {
+    let name = relative.file_name()?.to_string_lossy().to_ascii_lowercase();
+    if name == ".env" || name.starts_with(".env.") && !name.ends_with(".example") {
+        return Some("key files stay on the computer");
+    }
+    if relative.components().any(|c| c.as_os_str() == ".git") {
+        return Some("that is inside .git");
+    }
+    None
 }
 
 /// Pure — unit-tested. What `update` means, given the paired user id.
@@ -76,6 +130,27 @@ pub fn incoming(update: &Value, owner: i64) -> Incoming {
         let private = chat["type"].as_str() == Some("private") && chat["id"].as_i64() == Some(from);
         if from != owner || !private || owner <= 0 {
             return Incoming::Stranger { user_id: from, chat_id: chat["id"].as_i64().unwrap_or(0) };
+        }
+        let caption = message["caption"].as_str().unwrap_or("").to_string();
+        // A photo comes in several sizes, smallest first: the largest is kept.
+        if let Some(photo) = message["photo"].as_array().and_then(|sizes| sizes.last()) {
+            let id = message["message_id"].as_i64().unwrap_or(0);
+            return Incoming::File {
+                file_id: photo["file_id"].as_str().unwrap_or("").to_string(),
+                name: format!("photo-{id}.jpg"),
+                caption,
+                size: photo["file_size"].as_u64().unwrap_or(0),
+                photo: true,
+            };
+        }
+        if let Some(document) = message.get("document") {
+            return Incoming::File {
+                file_id: document["file_id"].as_str().unwrap_or("").to_string(),
+                name: safe_name(document["file_name"].as_str().unwrap_or("file")),
+                caption,
+                size: document["file_size"].as_u64().unwrap_or(0),
+                photo: false,
+            };
         }
         return match message["text"].as_str() {
             Some(text) if !text.trim().is_empty() => Incoming::Text(text.trim().to_string()),
@@ -139,6 +214,8 @@ pub enum PhoneCommand {
     Help,
     /// `/start`, which Telegram sends when a chat with the bot opens.
     Start,
+    /// `/file PATH`: a file from the folder, sent to the phone.
+    File,
     Unknown,
 }
 
@@ -148,6 +225,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("new", "Start a fresh conversation"),
     ("status", "Folder, model, and what runs without asking"),
     ("ask", "Ask again before every edit and command"),
+    ("file", "Get a file from the folder: /file PATH"),
     ("help", "The commands and how approvals work"),
 ];
 
@@ -163,6 +241,7 @@ pub fn phone_command(text: &str) -> Option<PhoneCommand> {
         "ask" => PhoneCommand::Ask,
         "help" => PhoneCommand::Help,
         "start" => PhoneCommand::Start,
+        "file" | "get" => PhoneCommand::File,
         _ => PhoneCommand::Unknown,
     })
 }
@@ -172,7 +251,8 @@ pub const HELP: &str = "This chat follows a rak session on your computer.\n\n\
     Type a request as you would in the chat. Before an edit or a command, rak asks here and at the computer; \
     the first answer counts. A No stops the request. Typed text never approves anything: use the buttons.\n\n\
     /stop stops the running request\n/new starts a fresh conversation\n/status shows the folder and model\n\
-    /ask asks again before every edit and command\n\n\
+    /ask asks again before every edit and command\n/file PATH sends you a file from the folder\n\n\
+    Send a photo or a file and it goes to rak with your request: write it as the photo's caption.\n\n\
     Type /remote off in the chat at the computer to stop following it.";
 
 /// Pure — unit-tested. `text` with the bot token replaced, so no error or
@@ -226,6 +306,49 @@ mod tests {
         assert_eq!(buttons(7).iter().map(|(_, data)| data.as_str()).collect::<Vec<_>>(), ["q7:y", "q7:a", "q7:n"]);
         // No "everything" button.
         assert!(buttons(7).iter().all(|(label, _)| !label.to_lowercase().contains("everything")));
+    }
+
+    #[test]
+    fn a_photo_or_a_file_from_the_paired_person_is_read_with_its_caption() {
+        let photo = json!({ "update_id": 2, "message": { "message_id": 41, "from": { "id": 7 }, "chat": { "id": 7, "type": "private" },
+            "caption": "what is wrong here?",
+            "photo": [ { "file_id": "small", "file_size": 10 }, { "file_id": "big", "file_size": 900 } ] } });
+        assert_eq!(
+            incoming(&photo, 7),
+            Incoming::File {
+                file_id: "big".into(),
+                name: "photo-41.jpg".into(),
+                caption: "what is wrong here?".into(),
+                size: 900,
+                photo: true
+            }
+        );
+        let doc = json!({ "update_id": 3, "message": { "from": { "id": 7 }, "chat": { "id": 7, "type": "private" },
+            "document": { "file_id": "D", "file_name": "../../etc/passwd", "file_size": 5 } } });
+        assert!(matches!(incoming(&doc, 7), Incoming::File { ref name, photo: false, .. } if name == "passwd"));
+        assert!(matches!(incoming(&doc, 8), Incoming::Stranger { .. }), "only the paired person");
+    }
+
+    #[test]
+    fn saved_names_are_plain_and_requests_name_the_file() {
+        assert_eq!(safe_name("../.env"), "env");
+        assert_eq!(safe_name("my report (1).pdf"), "my report _1_.pdf");
+        assert_eq!(safe_name(""), "file");
+        assert!(is_image("Shot.PNG") && !is_image("notes.txt"));
+        let r = file_request("", "/p/.rak/from-phone/photo-1.jpg", ".rak/from-phone/photo-1.jpg", true);
+        assert!(r.contains("[image: /p/.rak/from-phone/photo-1.jpg]") && r.starts_with("Look at this picture"));
+        let r = file_request("summarize it", "/p/x/a.pdf", "x/a.pdf", false);
+        assert!(r.starts_with("summarize it\n") && r.contains("saved as x/a.pdf") && !r.contains("[image"));
+    }
+
+    #[test]
+    fn key_files_and_git_are_never_sent_to_the_phone() {
+        assert!(not_sendable(Path::new(".env")).is_some());
+        assert!(not_sendable(Path::new("app/.env.local")).is_some());
+        assert!(not_sendable(Path::new(".env.example")).is_none());
+        assert!(not_sendable(Path::new(".git/config")).is_some());
+        assert!(not_sendable(Path::new("dist/report.pdf")).is_none());
+        assert_eq!(phone_command("/file a.txt"), Some(PhoneCommand::File));
     }
 
     #[test]
