@@ -1,5 +1,6 @@
 //! Ctrl-C. While a request runs, the first one asks it to stop (the shared
-//! stop flag); a second one, or one between requests, quits rak.
+//! stop flag); a second one, or one between requests, quits rak. Esc stops
+//! a request too (esc.rs).
 
 use rak::interrupt::Stop;
 
@@ -9,7 +10,7 @@ mod unix {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::OnceLock;
 
-    static STOP: OnceLock<Stop> = OnceLock::new();
+    pub static STOP: OnceLock<Stop> = OnceLock::new();
     pub static RUNNING: AtomicBool = AtomicBool::new(false);
 
     extern "C" fn handle(_: libc::c_int) {
@@ -21,6 +22,7 @@ mod unix {
                 unsafe { libc::write(2, note.as_ptr() as *const libc::c_void, note.len()) };
             }
             None => {
+                super::super::esc::restore_now();
                 // _exit runs no destructors: the MCP servers' programs, in
                 // process groups of their own, would outlive rak.
                 rak::mcp::stop_all_servers_now();
@@ -41,7 +43,14 @@ pub fn install(_stop: Stop) {
 }
 
 /// Whether a request is running: Ctrl-C stops it rather than quitting.
+/// While it runs, Esc stops it too.
 pub fn set_running(_on: bool) {
     #[cfg(unix)]
-    unix::RUNNING.store(_on, std::sync::atomic::Ordering::SeqCst);
+    {
+        unix::RUNNING.store(_on, std::sync::atomic::Ordering::SeqCst);
+        match unix::STOP.get() {
+            Some(stop) if _on => super::esc::start(stop.clone()),
+            _ => super::esc::end(),
+        }
+    }
 }

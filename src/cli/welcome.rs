@@ -110,9 +110,9 @@ pub fn panel(info: &Info, requested: usize, color: bool) -> Vec<String> {
         span(format!("{} tool{}", info.tool_count, if info.tool_count == 1 { "" } else { "s" }), &[Style::C45]),
         span(
             if two_columns {
-                " · /help for commands · Ctrl-C stops a request · Ctrl-D quits"
+                " · /help for commands · Esc stops a request · Ctrl-D quits"
             } else {
-                " · /help · Ctrl-C stops · Ctrl-D quits"
+                " · /help · Esc stops · Ctrl-D quits"
             },
             &[Style::Dim],
         ),

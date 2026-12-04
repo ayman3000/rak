@@ -721,8 +721,8 @@ that ships files (anthropics/skills pdf) came with its 11 files.
       page is done: `fetch_url`.)
 - [x] Markdown tables drawn as tables in the terminal: aligned, fit to the
       width, long cells wrapped (2026-11-14).
-- [ ] Esc stops a running request, as Ctrl-C does (Esc already cancels the
-      /provider and /model lists).
+- [x] Esc stops a running request, as Ctrl-C does (src/cli/esc.rs; keys typed
+      meanwhile wait for the next prompt; a question pauses it).
 - [ ] RAK_PROVIDER and RAK_MODEL from different files (a project's .env and
       the global one) can still pair a model with the wrong provider: take
       the model from the same place as the provider.

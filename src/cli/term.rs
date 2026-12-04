@@ -71,6 +71,7 @@ impl Raw {
 /// answer they then type.
 #[cfg(unix)]
 pub fn discard_typed_ahead() {
+    super::esc::drop_typed();
     // SAFETY: tcflush only drops the terminal's unread input; on a pipe it fails and changes nothing.
     unsafe {
         libc::tcflush(libc::STDIN_FILENO, libc::TCIFLUSH);
@@ -84,6 +85,10 @@ pub fn discard_typed_ahead() {}
 /// that time; without, waits. None also at end of input.
 #[cfg(unix)]
 pub fn read_byte(wait_ms: Option<i32>) -> Option<u8> {
+    // Keys typed while a request ran come first.
+    if let Some(key) = super::esc::typed_key() {
+        return Some(key);
+    }
     if let Some(ms) = wait_ms {
         let mut fds = libc::pollfd { fd: libc::STDIN_FILENO, events: libc::POLLIN, revents: 0 };
         if unsafe { libc::poll(&mut fds, 1, ms) } <= 0 {

@@ -379,7 +379,9 @@ pub fn prompter(p: Prompter) -> impl FnMut(&str, &Value) -> Approval {
             eprintln!("  {name} needs approval and there's no terminal to ask — stopping (use -y to allow)");
             return Approval::No;
         }
-        // Only what is typed after the question is on screen counts.
+        // Typed as a line, not read for Esc; only what is typed after the
+        // question is on screen counts.
+        let _paused = super::esc::pause();
         super::term::discard_typed_ahead();
         eprint!("{}", painted(p.color, name, &question(name, args, server.as_deref())));
         let options = if server.is_some() { "y, n, a, s or A" } else { "y, n, a or A" };
