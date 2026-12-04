@@ -234,6 +234,12 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("RAK_VISION_MODEL", "the model that reads images for one that can't"),
     ("RAK_API_KEY", "the key for a server named only by --base-url"),
     ("RAK_REMOTE_WAIT_MINUTES", "minutes a question waits on the phone before it counts as no (default 60)"),
+    ("RAK_STT_PROVIDER", "/mic's speech to text: groq or openai (default: whichever has a key)"),
+    ("RAK_STT_MODEL", "/mic's transcription model"),
+    ("RAK_STT_LANGUAGE", "/mic's language (ar, en, …) when it guesses wrong"),
+    ("RAK_STT_BASE_URL", "/mic: another address for the transcription service"),
+    ("RAK_STT_COMMAND", "/mic: your own program that turns a WAV file into text"),
+    ("RAK_MIC_COMMAND", "/mic: your own recorder, given the WAV file to write"),
 ];
 
 /// Which of `KNOWN` are settings whose values may be shown.
@@ -249,6 +255,12 @@ pub fn shows_value(name: &str) -> bool {
             | "RAK_VISION_PROVIDER"
             | "RAK_VISION_MODEL"
             | "RAK_REMOTE_WAIT_MINUTES"
+            | "RAK_STT_PROVIDER"
+            | "RAK_STT_MODEL"
+            | "RAK_STT_LANGUAGE"
+            | "RAK_STT_BASE_URL"
+            | "RAK_STT_COMMAND"
+            | "RAK_MIC_COMMAND"
     )
 }
 

@@ -807,6 +807,7 @@ pub fn run_command(s: &mut Session, line: &str) -> bool {
         }
         "me" => super::me::command(s, args),
         "undo" => undo(s),
+        "mic" => super::mic::command(s),
         "help" | "?" => {
             let columns = super::term::size().0.saturating_sub(20).max(30);
             for (usage, about) in commands::HELP {

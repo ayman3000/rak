@@ -731,10 +731,13 @@ that ships files (anthropics/skills pdf) came with its 11 files.
       2026-11-13; confirmed by the alpha.9 release build.
 - [ ] Announce rak once the providers people will try first are confirmed.
 
-### 4. A mic: speaking a request (planned 2026-11-18, not started)
+### 4. A mic: speaking a request (built 2026-12-04: src/stt.rs, src/cli/mic.rs)
 
 The aim: say a request instead of typing it, in a chat. Asked for on
-2026-11-18; set down here for later. Nothing is built.
+2026-11-18; built 2026-12-04 as designed below, plus RAK_STT_BASE_URL.
+Found while building: ffmpeg 8 ignores SIGINT and SIGTERM while recording;
+"q" on its input stops it cleanly. Tested with a tone (ffmpeg lavfi) and a
+stand-in transcription server; not yet with a real mic, Groq or OpenAI.
 
 **What works today with no code.** macOS dictation types into rak's prompt
 like a keyboard: the mic key, or Fn twice, in the terminal. Arabic and

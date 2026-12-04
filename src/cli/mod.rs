@@ -38,6 +38,7 @@ pub mod mcp_command;
 pub mod mcp_login;
 pub mod me;
 pub mod menu;
+pub mod mic;
 pub mod output;
 pub mod picker;
 pub mod remote;

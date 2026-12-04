@@ -28,6 +28,7 @@ pub mod routines;
 pub mod sessions;
 pub mod skills;
 pub mod stall;
+pub mod stt;
 pub mod talk;
 pub mod text;
 pub mod tools;
