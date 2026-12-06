@@ -39,14 +39,18 @@ curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh | sh
 
 ## What's new
 
-**v0.1.0-alpha.57** (2026-12-03): topics work when Telegram says they're off
+**v0.1.0-alpha.58** (2026-12-06): Esc, /undo, Ctrl-R, photos from your phone, and /mic
 
-- **Topics on a real bot.** With Threaded Mode on, Telegram can still tell a bot it's off, so `/remote` stayed at one chat at a time. rak now tries to make the topic anyway and uses it when Telegram agrees.
-- **It says why.** When Telegram does refuse a topic, rak shows Telegram's answer under the "One chat at a time" note, so you know what to change.
+- **Esc stops a request**, as Ctrl-C does. Keys you type while rak works wait for the next prompt.
+- **`/undo`** takes back the files the last request changed (again for the one before). A file you changed since is left alone.
+- **Ctrl-R searches your history**: type part of an earlier prompt, Ctrl-R again for older ones, Enter runs it.
+- **Photos and files from your phone.** Send one to the bot with your request as its caption; a photo goes to the model as an image. `/file PATH` sends you a file from the folder. See [On the phone](docs/remote.md#on-the-phone).
+- **`/mic`**: speak a request; the text lands in the prompt for you to check before you send it. Groq or OpenAI speech to text, or a program of your own. See the [command list](docs/usage.md#the-chat).
 
 <details>
 <summary><b>Earlier releases</b></summary>
 
+- **alpha.57:** topics work when Telegram says they're off: rak tries the topic anyway, and shows Telegram's answer when it refuses (with the fix for "the chat is not a forum").
 - **alpha.56:** several chats on your phone, each in its own topic: turn on the bot's Threaded Mode and `/remote` in each folder opens a topic for it; topics are kept and reused, and one chat reads Telegram for all. See [Several chats at once](docs/remote.md#several-chats-at-once).
 - **alpha.55:** rak gets to know you: once, with your yes, five short questions (name, work, experience, how you like answers, language) kept in `~/.config/rak/user.md`; `/me` shows, edits or deletes it. `rak update` also asks GitHub which release is Latest.
 - **alpha.54:** connect your phone in five steps: the Telegram setup written as ordered steps in the README, the guide and the manual; `rak telegram setup` says when messages sent before it were skipped. See [Your phone follows a chat](docs/remote.md).
