@@ -11,6 +11,7 @@ pub mod artifacts;
 pub mod chatgpt;
 pub mod compact;
 pub mod delegate;
+pub mod engines;
 pub mod fallback;
 pub mod http;
 pub mod interrupt;

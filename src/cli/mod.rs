@@ -28,6 +28,7 @@ pub mod chat;
 pub mod clipboard;
 pub mod commands;
 pub mod editor;
+pub mod engines_command;
 pub mod esc;
 pub mod keys_command;
 pub mod log;

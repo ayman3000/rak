@@ -622,6 +622,12 @@ pub fn run(mut o: Options) -> i32 {
             tools.push(Box::new(rak::skills::save::SaveSkill::new(skills.clone(), skill_folders[0].clone(), user)));
         }
     }
+    // Engines (videos with Remotion), kept in one place for every project.
+    // Downloading one changes the machine, so read-only leaves it out.
+    if let Some(home) = rak::engines::home().filter(|_| !o.read_only && allowed("use_engine")) {
+        let say = std::sync::Arc::new(move |line: &str| eprintln!("{}", paint(err_color, Style::Dim, line)));
+        tools.push(Box::new(rak::engines::UseEngine { home, stop: stop.clone(), say }));
+    }
     // Routines: saved steps that run with no model between them. Saving one
     // changes what later sessions can do, so read-only leaves them out.
     let routine_folders = rak::routines::folders(&ctx.cwd, config_dir().as_deref());

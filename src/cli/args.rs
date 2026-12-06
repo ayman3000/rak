@@ -24,6 +24,8 @@ USAGE
   rak mcp login NAME              sign in to an MCP server that asks for it (your browser
                                   opens); rak mcp logout NAME forgets it
   rak talk log|who|say|clear      the room of agents started with --talk (see `rak talk --help`)
+  rak engines [install|remove]    engines kept once for every project: remotion, for
+                                  videos (see `rak engines --help`)
 
 MODEL
   -m, --model NAME        model to use                      [env RAK_MODEL]

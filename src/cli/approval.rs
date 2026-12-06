@@ -178,6 +178,8 @@ pub fn question(name: &str, args: &Value, server: Option<&str>) -> String {
             let scope = if text("scope") == "everywhere" { "every project" } else { "this project" };
             format!("remember, for {scope}:\n    │ {}", text("note"))
         }
+        // A download of hundreds of MB: said plainly, with where it goes.
+        ("use_engine", _) => engine_question(args).map_or_else(|| describe(name, args), |asked| format!("use_engine: {asked}")),
         ("edit_file" | "write_file" | "apply_patch", _) => {
             let lines = change_lines(name, args);
             if lines.is_empty() {
@@ -189,6 +191,13 @@ pub fn question(name: &str, args: &Value, server: Option<&str>) -> String {
         _ => describe(name, args),
     };
     format!("? allow {what}\n  [y]es  [n]o  [a]lways for {name}{scope}  [A] everything this session › ")
+}
+
+/// What use_engine's first call downloads, when the engine is missing.
+fn engine_question(args: &Value) -> Option<String> {
+    let engine = rak::engines::find(args.get("name").and_then(Value::as_str)?)?;
+    let home = rak::engines::home()?;
+    engine.installed(&home).is_none().then(|| engine.asking(&home))
 }
 
 /// What the person has allowed for the rest of the chat: `A` (everything),
@@ -317,6 +326,15 @@ pub fn phone_question(name: &str, args: &Value) -> (String, Vec<String>) {
     let title = match name {
         "run_shell" if args.get("background") == Some(&Value::Bool(true)) => "Run in the background?".to_string(),
         "run_shell" => "Run this command?".to_string(),
+        "use_engine" => match engine_question(args) {
+            Some(asked) => {
+                let mut asked = asked.lines().map(|l| l.trim().to_string());
+                let title = asked.next().unwrap_or_default();
+                let rest: Vec<String> = asked.collect();
+                return (format!("Allow rak to {title}?"), rest);
+            }
+            None => format!("Allow {}?", describe(name, args)),
+        },
         _ => format!("Allow {}?", describe(name, args)),
     };
     let mut lines = rak::remote::format::cut_lines(&lines, MAX_CHANGE_LINES);

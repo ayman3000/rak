@@ -223,6 +223,7 @@ Everything rak does, grouped by what it is for. The details are in the [docs](#d
 - **Context that lasts.** Old tool output is set aside and readable by id; when that isn't enough the older conversation becomes a summary, with the task list kept word for word.
 - **Saved chats.** Every request is saved; `rak -c` continues, `/resume` picks any, and the agent can look up what was asked in earlier ones (`past_chats`).
 - **Images.** Paste a screenshot with Ctrl+V or drop in a path. A model that can see gets it directly; for one that can't, a vision model you set in the `.env` describes it ([how](docs/usage.md#images)).
+- **Videos**: ask for one and rak writes it with [Remotion](https://www.remotion.dev) and renders an MP4 in your project. The engine is downloaded once, after asking, and shared by every project (`/engines`).
 - **`/mic`** lets you speak a request: it lands in the prompt to check before you send it (Groq or OpenAI speech to text, or your own).
 - **`/undo`** takes back the files the last request changed (again for the one before); a file you changed since is left alone.
 - **Servers in the background.** The agent can start a dev server and keep working; `/jobs` lists and stops them, and a chat that ends with some still running asks first.

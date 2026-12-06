@@ -808,6 +808,14 @@ pub fn run_command(s: &mut Session, line: &str) -> bool {
         "me" => super::me::command(s, args),
         "undo" => undo(s),
         "mic" => super::mic::command(s),
+        "engines" => {
+            // Ctrl-C or Esc stops a download, as it stops a request.
+            s.ctx.stop.clear();
+            super::signals::set_running(true);
+            super::engines_command::command(args, s.ui.borrow().out_color, &s.ctx.stop);
+            super::signals::set_running(false);
+            s.ctx.stop.clear();
+        }
         "help" | "?" => {
             let columns = super::term::size().0.saturating_sub(20).max(30);
             for (usage, about) in commands::HELP {

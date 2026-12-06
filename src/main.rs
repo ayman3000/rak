@@ -18,6 +18,9 @@ fn main() {
     if argv.first().map(String::as_str) == Some("skills") {
         cli::skills_command::run(&argv[1..]);
     }
+    if argv.first().map(String::as_str) == Some("engines") {
+        cli::engines_command::run(&argv[1..]);
+    }
     if argv.first().map(String::as_str) == Some("login") {
         cli::login::login_command(&argv[1..]);
     }

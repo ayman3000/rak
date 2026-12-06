@@ -88,7 +88,7 @@ pub fn resolve(line: &str, commands: &[Command], known: &[&str]) -> String {
 
 /// The most rows the menu takes on a tall terminal: every command at once,
 /// the selected one's help under them and the keys, with room for a few more.
-pub const MAX_ROWS: usize = 26;
+pub const MAX_ROWS: usize = 27;
 
 /// What the last row says, after "… N more" when some aren't shown.
 const KEYS: &str = "↑↓ choose · Tab completes · Enter runs · Esc closes";
@@ -252,6 +252,7 @@ mod tests {
             names(&matches("/e", &all())),
             [
                 "/effort",
+                "/engines",
                 "/exit",
                 "/model",
                 "/models",
