@@ -300,7 +300,7 @@ The tasks are easy: a perfect score says the pipeline works, not how rak ranks. 
 
 | Guide | What's in it |
 |---|---|
-| [The rak Manual (PDF)](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) | The whole of rak step by step in 84 pages, for alpha.58: install, the chat, providers, project notes, your own tools, skills, MCP servers, helpers, talk mode and your phone |
+| [The rak Manual (PDF)](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) | The whole of rak step by step in 84 pages, for alpha.59: install, the chat, providers, project notes, your own tools, skills, MCP servers, helpers, talk mode and your phone |
 | [Using rak](docs/usage.md) | Setup, the chat and its commands, every command-line option, exit codes |
 | [Providers and models](docs/providers.md) | The sixteen providers, signing in with ChatGPT, choosing a model, keys, fallback, prompt caching |
 | [Tools and large projects](docs/tools.md) | Every tool, tools of your own, the write check, working on big codebases |
