@@ -39,17 +39,16 @@ curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh | sh
 
 ## What's new
 
-**v0.1.0-alpha.58** (2026-12-06): Esc, /undo, Ctrl-R, photos from your phone, and /mic
+**v0.1.0-alpha.59** (2026-12-06): videos with Remotion, and /engines
 
-- **Esc stops a request**, as Ctrl-C does. Keys you type while rak works wait for the next prompt.
-- **`/undo`** takes back the files the last request changed (again for the one before). A file you changed since is left alone.
-- **Ctrl-R searches your history**: type part of an earlier prompt, Ctrl-R again for older ones, Enter runs it.
-- **Photos and files from your phone.** Send one to the bot with your request as its caption; a photo goes to the model as an image. `/file PATH` sends you a file from the folder. See [On the phone](docs/remote.md#on-the-phone).
-- **`/mic`**: speak a request; the text lands in the prompt for you to check before you send it. Groq or OpenAI speech to text, or a program of your own. See the [command list](docs/usage.md#the-chat).
+- **Ask for a video** ("a 6-second intro for my app, with an Arabic line under the name") and rak writes it with [Remotion](https://www.remotion.dev), checks a frame, and renders an MP4 in your project's `video/` folder.
+- **Downloaded once, shared by every project.** The first time, rak asks before downloading the engine (about 630 MB, needs Node.js 18+); later videos reuse it, and your project gets no `node_modules`.
+- **`/engines`** lists the engines; `install`, `update` and `remove` do it by hand (`rak engines …` outside a chat). See the [command list](docs/usage.md#the-chat). Remotion is free for individuals and companies of up to 3 people.
 
 <details>
 <summary><b>Earlier releases</b></summary>
 
+- **alpha.58:** Esc stops a request; `/undo` takes back the last request's files; Ctrl-R searches your history; photos and files from your phone (`/file` sends one back); `/mic` to speak a request.
 - **alpha.57:** topics work when Telegram says they're off: rak tries the topic anyway, and shows Telegram's answer when it refuses (with the fix for "the chat is not a forum").
 - **alpha.56:** several chats on your phone, each in its own topic: turn on the bot's Threaded Mode and `/remote` in each folder opens a topic for it; topics are kept and reused, and one chat reads Telegram for all. See [Several chats at once](docs/remote.md#several-chats-at-once).
 - **alpha.55:** rak gets to know you: once, with your yes, five short questions (name, work, experience, how you like answers, language) kept in `~/.config/rak/user.md`; `/me` shows, edits or deletes it. `rak update` also asks GitHub which release is Latest.
