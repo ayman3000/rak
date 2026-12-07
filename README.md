@@ -39,15 +39,15 @@ curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh | sh
 
 ## What's new
 
-**v0.1.0-alpha.60** (2026-12-07): PDFs with Typst
+**v0.1.0-alpha.61** (2026-12-07): pick an engine
 
-- **Ask for a PDF** ("a one-page invoice from Nile Studio to Ahmed Ali, with a thank-you line in Arabic") and rak writes it with [Typst](https://typst.app) in its own folder (`invoice/main.typ`), looks at a page, and compiles `invoice/main.pdf`. Reports, CVs, letters and books work the same way, Arabic and right-to-left text included.
-- **Small, and checked.** The first time, rak asks before downloading Typst (about 45 MB, nothing else needed); the download is checked against its SHA-256, and every project reuses it. Apache-2.0, free for everyone.
-- **Each engine asks only for itself.** Using an installed engine never asks; `/engines` lists Remotion and Typst, and `install`, `update` and `remove` take the name.
+- **`/engines` is now a list to pick from.** Move with ↑/↓, press Enter, and the prompt starts with "Use the Typst engine to make a PDF: " (or the Remotion one for a video): you type only what you want made. Each row says whether the engine is installed, or how big it is to download.
+- `/engines install`, `update` and `remove NAME` work as before.
 
 <details>
 <summary><b>Earlier releases</b></summary>
 
+- **alpha.60:** PDFs with Typst: ask for a report, CV, invoice or letter and rak writes it in Typst and compiles a PDF, Arabic and right-to-left included; Typst (about 45 MB) is downloaded once, after asking, and checked against its SHA-256.
 - **alpha.59:** videos with Remotion: ask for one and rak writes it as React code and renders an MP4 in your project; the engine is downloaded once, after asking, and shared by every project (`/engines`).
 - **alpha.58:** Esc stops a request; `/undo` takes back the last request's files; Ctrl-R searches your history; photos and files from your phone (`/file` sends one back); `/mic` to speak a request.
 - **alpha.57:** topics work when Telegram says they're off: rak tries the topic anyway, and shows Telegram's answer when it refuses (with the fix for "the chat is not a forum").
@@ -223,7 +223,7 @@ Everything rak does, grouped by what it is for. The details are in the [docs](#d
 - **Context that lasts.** Old tool output is set aside and readable by id; when that isn't enough the older conversation becomes a summary, with the task list kept word for word.
 - **Saved chats.** Every request is saved; `rak -c` continues, `/resume` picks any, and the agent can look up what was asked in earlier ones (`past_chats`).
 - **Images.** Paste a screenshot with Ctrl+V or drop in a path. A model that can see gets it directly; for one that can't, a vision model you set in the `.env` describes it ([how](docs/usage.md#images)).
-- **Videos and PDFs**: ask for a video and rak writes it with [Remotion](https://www.remotion.dev) and renders an MP4; ask for a report, CV or invoice and it writes it with [Typst](https://typst.app) and compiles a PDF. Each engine is downloaded once, after asking, and shared by every project (`/engines`).
+- **Videos and PDFs**: ask for a video and rak writes it with [Remotion](https://www.remotion.dev) and renders an MP4; ask for a report, CV or invoice and it writes it with [Typst](https://typst.app) and compiles a PDF. Each engine is downloaded once, after asking, and shared by every project (`/engines` lets you pick one).
 - **`/mic`** lets you speak a request: it lands in the prompt to check before you send it (Groq or OpenAI speech to text, or your own).
 - **`/undo`** takes back the files the last request changed (again for the one before); a file you changed since is left alone.
 - **Servers in the background.** The agent can start a dev server and keep working; `/jobs` lists and stops them, and a chat that ends with some still running asks first.
@@ -301,7 +301,7 @@ The tasks are easy: a perfect score says the pipeline works, not how rak ranks. 
 
 | Guide | What's in it |
 |---|---|
-| [The rak Manual (PDF)](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) | The whole of rak step by step in 85 pages, for alpha.60: install, the chat, providers, project notes, your own tools, skills, MCP servers, helpers, talk mode and your phone |
+| [The rak Manual (PDF)](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) | The whole of rak step by step in 85 pages, for alpha.61: install, the chat, providers, project notes, your own tools, skills, MCP servers, helpers, talk mode and your phone |
 | [Using rak](docs/usage.md) | Setup, the chat and its commands, every command-line option, exit codes |
 | [Providers and models](docs/providers.md) | The sixteen providers, signing in with ChatGPT, choosing a model, keys, fallback, prompt caching |
 | [Tools and large projects](docs/tools.md) | Every tool, tools of your own, the write check, working on big codebases |
