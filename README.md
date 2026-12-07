@@ -24,7 +24,7 @@
 
 # rak — Rust Agent Kit
 
-**rak is a coding agent for the terminal.** You give it a task; it reads your project, edits files, runs commands, and tells you what it did. It is one binary of a few megabytes with nothing else to install, it is tested with ChatGPT, Gemini, Anthropic, Ollama and Ollama Cloud (more providers are upcoming), and it asks before it changes anything.
+**rak is a coding agent for the terminal.** You give it a task; it reads your project, edits files, runs commands, and tells you what it did. It is one binary of a few megabytes with nothing else to install, it is tested with OpenAI (an API key or your ChatGPT plan), Gemini, Anthropic, Ollama and Ollama Cloud (more providers are upcoming), and it asks before it changes anything.
 
 🎬 **rak in 90 seconds** (turn the sound on):
 
@@ -150,7 +150,7 @@ Ask in plain words ("I need a tool that converts CSV to JSON") or type `/make-to
 <table>
 <tr><td><b>Small and light</b></td><td>One binary of <b>under 5 MB</b>. A chat is ready for typing in about 8 ms on a Mac mini M1 with 24 GB (measured on alpha.39). A short request uses about <b>18 MB</b> of memory on the same Mac (measured on alpha.33); Hermes Agent used 357 MB in the <a href="docs/benchmarks.md#head-to-head-with-hermes">head-to-head</a>.</td></tr>
 <tr><td><b>Cheap per call</b></td><td>A short prompt and a lean tool set, so every model call sends less. On the same six tasks rak sent <b>314K</b> input tokens where Hermes Agent sent 1,660K.</td></tr>
-<tr><td><b>Any model</b></td><td>Tested with ChatGPT, Gemini, Anthropic, Ollama and Ollama Cloud (more providers are upcoming), your ChatGPT plan by signing in, any OpenAI-compatible server by address, Claude through Anthropic's own API with prompt caching, and automatic fallback to another provider when one fails.</td></tr>
+<tr><td><b>Any model</b></td><td>Tested with OpenAI (an API key or your ChatGPT plan by signing in), Gemini, Anthropic, Ollama and Ollama Cloud (more providers are upcoming), any OpenAI-compatible server by address, Claude through Anthropic's own API with prompt caching, and automatic fallback to another provider when one fails.</td></tr>
 <tr><td><b>Asks first</b></td><td>Every edit and command waits for your yes (by default) and shows the whole command, or the lines an edit removes and adds. A no stops the request.</td></tr>
 <tr><td><b>Grows with you</b></td><td>Ask for a tool and rak <a href="#make-your-own-tools">writes it for you</a>: one script you approve, usable from your next message, with nothing to install or rebuild.</td></tr>
 <tr><td><b>Remembers the project</b></td><td>Notes, roadmap and journal in a plain <code>rak/</code> folder you can read and commit, loaded at the start of every session.</td></tr>
@@ -211,7 +211,7 @@ Everything rak does, grouped by what it is for. The details are in the [docs](#d
 
 ### Any model, your way
 
-- **Tested with ChatGPT, Gemini, Anthropic, Ollama and Ollama Cloud**; more providers are upcoming. Any OpenAI-compatible server works with `--base-url`. Each provider has its own address and its own key.
+- **Tested with OpenAI (an API key or your ChatGPT plan), Gemini, Anthropic, Ollama and Ollama Cloud**; more providers are upcoming. Any OpenAI-compatible server works with `--base-url`. Each provider has its own address and its own key.
 - **Your ChatGPT plan, no API key.** `rak login chatgpt` signs in with ChatGPT in your browser; `--provider chatgpt` then runs on your plan, with the prompt cache in use.
 - **Claude with prompt caching** through Anthropic's own API, so a long conversation is re-read at a fraction of the price.
 - **Automatic fallback.** When a provider fails, rak retries, then offers the next provider you have set up.
