@@ -803,6 +803,12 @@ impl Agent {
                 if !result.0 && refused.is_none() && !self.stop.requested() && repairable(&result.1) {
                     failed.push((call.name.clone(), result.1.clone()));
                 }
+                // Several results in one step each say which call they answer:
+                // matched by id alone, Haiku 4.5 put 12 files' contents under
+                // the wrong names (2026-12-07).
+                if reply.tool_calls.len() > 1 {
+                    result.1 = format!("[{}]\n{}", format!("{} {}", call.name, compact::call_target(&call.arguments)).trim(), result.1);
+                }
                 self.messages.push(json!({ "role": "tool", "tool_call_id": call.id, "content": result.1 }));
             }
             // A tool result holds text only, so images come right after the
@@ -923,7 +929,8 @@ impl Agent {
             (self.on_event)(&Event::Note("no summary could be written: kept a list of the requests and calls instead"));
             compact::plain_summary(&middle)
         });
-        let checkpoint = compact::checkpoint(&summary, compact::latest_task_list(&middle).as_deref());
+        let gone = compact::files_gone(&middle, &tail);
+        let checkpoint = compact::checkpoint(&summary, compact::latest_task_list(&middle).as_deref(), &gone);
         self.messages.truncate(1);
         self.messages.extend(compact::assemble(&checkpoint, tail));
         self.last_prompt_tokens = 0;
@@ -1617,8 +1624,10 @@ mod tests {
         assert_eq!(s.agent.tool_calls, 4);
         let results: Vec<String> =
             s.agent.history().iter().filter(|m| m["role"] == "tool").map(|m| m["content"].as_str().unwrap().to_string()).collect();
-        assert_eq!(results[0], "answer 1");
-        assert_eq!(results[2], "answer 2", "results stay in the order the model asked");
+        assert_eq!(results[0], "[ask]\nanswer 1", "each of several results names its call");
+        assert!(results[1].starts_with("[list_dir .]\n"), "{}", results[1]);
+        assert_eq!(results[2], "[ask]\nanswer 2", "results stay in the order the model asked");
+        assert_eq!(results[3], "answer 3", "a lone call's result is not labelled");
     }
 
     #[test]
@@ -1682,7 +1691,8 @@ mod tests {
         let tool_results: Vec<&Value> = s.agent.messages.iter().filter(|m| m["role"] == "tool").collect();
         assert_eq!(tool_results.len(), 2);
         let note = format!("{REFUSAL_NOTE} Keep the lesson.");
-        assert!(tool_results.iter().all(|m| m["content"] == note.as_str()), "both calls get the note, hint included");
+        assert_eq!(tool_results[0]["content"], format!("[write_file a.txt]\n{note}"), "both calls get the note, hint included");
+        assert_eq!(tool_results[1]["content"], format!("[run_shell echo x > a.txt]\n{note}"));
     }
 
     #[test]

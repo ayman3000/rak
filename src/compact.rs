@@ -98,6 +98,17 @@ pub fn assemble(checkpoint: &str, tail: Vec<Value>) -> Vec<Value> {
     out
 }
 
+/// Pure — unit-tested. A call's main argument, for naming it: its path,
+/// command, query… or nothing.
+pub fn call_target(arguments: &str) -> String {
+    let args: Value = serde_json::from_str(arguments).unwrap_or_default();
+    ["path", "command", "directory", "task", "query", "name"]
+        .iter()
+        .find_map(|k| args[*k].as_str())
+        .map(|t| one_line(t, 80))
+        .unwrap_or_default()
+}
+
 /// Which call each tool output answered: id → (tool, its main argument).
 pub fn call_index(messages: &[Value]) -> HashMap<String, (String, String)> {
     messages
@@ -107,13 +118,7 @@ pub fn call_index(messages: &[Value]) -> HashMap<String, (String, String)> {
         .filter_map(|call| {
             let id = call["id"].as_str()?.to_string();
             let name = call["function"]["name"].as_str()?.to_string();
-            let args: Value = serde_json::from_str(call["function"]["arguments"].as_str().unwrap_or("{}")).unwrap_or_default();
-            let target = ["path", "command", "directory", "task", "query", "name"]
-                .iter()
-                .find_map(|k| args[*k].as_str())
-                .map(|t| one_line(t, 80))
-                .unwrap_or_default();
-            Some((id, (name, target)))
+            Some((id, (name, call_target(call["function"]["arguments"].as_str().unwrap_or("{}")))))
         })
         .collect()
 }
@@ -215,9 +220,57 @@ pub fn plain_summary(middle: &[Value]) -> String {
     out
 }
 
+/// Pure — unit-tested. The files read in the summarized part and not again
+/// in the kept part, in the order first read. The summary is written from
+/// only the start of each output, so their contents are gone: naming them
+/// gets them read again instead of remembered wrongly (Haiku 4.5, 2026-12-07,
+/// gave made-up values for five files read before a compaction).
+pub fn files_gone(middle: &[Value], tail: &[Value]) -> Vec<String> {
+    let reads = |messages: &[Value]| -> Vec<String> {
+        messages
+            .iter()
+            .filter_map(|m| m["tool_calls"].as_array())
+            .flatten()
+            .filter(|call| call["function"]["name"] == "read_file")
+            .filter_map(|call| {
+                let args: Value = serde_json::from_str(call["function"]["arguments"].as_str().unwrap_or("{}")).ok()?;
+                args["path"].as_str().map(str::to_string)
+            })
+            .collect()
+    };
+    // An earlier checkpoint in the summarized part named files of its own.
+    let named_before = middle
+        .iter()
+        .filter_map(|m| m["content"].as_str())
+        .filter_map(|text| text.split_once(GONE_HEAD).map(|(_, rest)| rest))
+        .filter_map(|rest| rest.split_once(GONE_END).map(|(list, _)| list))
+        .flat_map(|list| list.split(", ").map(str::to_string).collect::<Vec<_>>());
+    let kept = reads(tail);
+    let mut gone: Vec<String> = Vec::new();
+    for path in named_before.chain(reads(middle)) {
+        if !kept.contains(&path) && !gone.contains(&path) {
+            gone.push(path);
+        }
+    }
+    gone
+}
+
+const GONE_HEAD: &str = "Files read before this point, whose contents are no longer here: ";
+const GONE_END: &str = ". Anything in them";
+
 /// The checkpoint message's text.
-pub fn checkpoint(summary: &str, task_list: Option<&str>) -> String {
+pub fn checkpoint(summary: &str, task_list: Option<&str>, files: &[String]) -> String {
     let mut out = format!("{CHECKPOINT_HEAD}\n\n{}", summary.trim());
+    if !files.is_empty() {
+        let mut named: Vec<&str> = files.iter().take(60).map(String::as_str).collect();
+        named.sort_unstable();
+        let more = files.len().saturating_sub(60);
+        let more = if more > 0 { format!(" (and {more} more)") } else { String::new() };
+        out.push_str(&format!(
+            "\n\n{GONE_HEAD}{}{GONE_END} that the summary does not state, read again; do not guess it.{more}",
+            named.join(", ")
+        ));
+    }
     if let Some(list) = task_list {
         out.push_str(&format!("\n\nYour task list at that point:\n{list}"));
     }
@@ -317,7 +370,32 @@ mod tests {
         let plain = plain_summary(&middle);
         assert!(plain.contains("- Add a CLI."));
         assert!(plain.contains("run_shell cargo test") && plain.contains("todo"));
-        let text = checkpoint("Did things.", latest_task_list(&middle).as_deref());
+        let text = checkpoint("Did things.", latest_task_list(&middle).as_deref(), &[]);
         assert!(text.starts_with(CHECKPOINT_HEAD) && text.ends_with("[ ] tests"));
+        assert!(!text.contains("Files read before"));
+    }
+
+    #[test]
+    fn files_read_before_a_compaction_are_named_to_be_read_again() {
+        let middle = vec![
+            user("Find the code words."),
+            call("a", "read_file", json!({ "path": "part15.txt" })),
+            result("a", "…"),
+            call("b", "read_file", json!({ "path": "part16.txt" })),
+            result("b", "…"),
+            call("c", "read_file", json!({ "path": "part15.txt", "offset": 10 })),
+            result("c", "…"),
+            call("d", "run_shell", json!({ "command": "ls" })),
+            result("d", "…"),
+        ];
+        let tail = vec![call("e", "read_file", json!({ "path": "part16.txt" })), result("e", "…")];
+        assert_eq!(files_gone(&middle, &tail), ["part15.txt"]);
+        let text = checkpoint("Read two files.", None, &files_gone(&middle, &[]));
+        assert!(text.contains("no longer here: part15.txt, part16.txt."), "{text}");
+        assert!(text.contains("read again; do not guess it."));
+
+        // A second compaction still names the files the first one dropped.
+        let later = vec![user(&text), call("f", "read_file", json!({ "path": "part17.txt" })), result("f", "…")];
+        assert_eq!(files_gone(&later, &[]), ["part15.txt", "part16.txt", "part17.txt"]);
     }
 }

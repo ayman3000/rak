@@ -683,14 +683,15 @@ that ships files (anthropics/skills pdf) came with its 11 files.
 
 ### 1. Test what has not been tried
 
-- [ ] `code_map` on a codebase with thousands of files (for example a clone of
+- [x] `code_map` on a codebase with thousands of files (for example a clone of
       a large open-source repo): check the 14,000-char and 5,000-file limits,
       the "map a folder with `path`" note, and how long it takes. No model
       needed.
-- [ ] A session that fills a full-size context, in a container: check that
+- [x] A session that fills a full-size context (done read-only on the Mac,
+      no container needed; docs/field-notes.md, 2026-12-07): check that
       trimming and then compaction keep the `todo` list, that the model makes
       sense of the stubs and the summary, and what the summary call costs.
-- [ ] Anthropic's real "prompt is too long" error triggering the retry (only
+- [x] Anthropic's real "prompt is too long" error triggering the retry (only
       a stand-in has so far).
 - [x] `delegate` with Claude: Haiku 5.5 chose two parallel helpers on its own
       (2026-11-14), both answers right.
@@ -698,10 +699,13 @@ that ships files (anthropics/skills pdf) came with its 11 files.
       did; deepseek-v4.1-flash did on its own (2026-11-12, "check the
       codebase": about 38 reads in the helper, 1.3M input tokens for the
       request, 93% cached). So it depends on the model. Still to do: try
-      more models. Done: a helper's spending cap (`--helper-budget`, 200K
-      input tokens by default; warned at three quarters, made to answer at
+      more models (2026-12-07: glm-5.4, minimax-m3, gpt-oss:120b did not;
+      kimi-k3 stopped on an unapproved run_shell). Done: a helper's
+      spending cap (`--helper-budget`, 200K input tokens by default; warned at three quarters, made to answer at
       the cap), built 2026-11-14 and checked live on kimi-k2.6:cloud.
-- [ ] Fix whatever these turn up, with a unit test for each fix.
+- [x] Fix whatever these turn up, with a unit test for each fix (code_map
+      fills breadth-first; checkpoint names dropped files; several results
+      in one step are labelled).
 
 ### 2. Try the untested providers
 

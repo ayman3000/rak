@@ -15,7 +15,9 @@ use std::sync::Arc;
 
 /// The map stops growing here; a folder narrows it.
 const MAX_CHARS: usize = 14_000;
-const MAX_FILES: usize = 5_000;
+/// Files looked at; past this the map says so. Listing is cheap: only the
+/// files that fit in the map are read.
+const MAX_FILES: usize = 100_000;
 const MAX_FILE_BYTES: u64 = 1_000_000;
 /// Per file, after which "…" says there are more.
 const MAX_DEFS: usize = 40;
@@ -177,10 +179,10 @@ fn rank(folder: &str) -> u8 {
     }
 }
 
-/// The files to map, in the order they are mapped: each folder's own files,
-/// then its subfolders, source folders first and benchmarks, examples and
-/// tests last. Dependency, build and hidden folders are left out. At most
-/// MAX_FILES + 1 (one more says there were too many).
+/// Every file under the root, in the order the map shows them: each
+/// folder's own files, then its subfolders, source folders first and
+/// benchmarks, examples and tests last. Dependency, build and hidden folders
+/// are left out. At most MAX_FILES + 1 (one more says there were too many).
 fn files_in_order(root: &Path) -> Vec<std::path::PathBuf> {
     let mut files = Vec::new();
     let mut pending = vec![root.to_path_buf()];
@@ -213,14 +215,40 @@ fn files_in_order(root: &Path) -> Vec<std::path::PathBuf> {
     files
 }
 
+/// Pure — unit-tested. The order files are taken into the map when not all
+/// fit: level by level from the top, so a large project is seen across all
+/// its folders rather than deep in the first one; source folders first at
+/// each level, and anything under tests, examples, docs or vendored code
+/// after everything else.
+fn fill_order(root: &Path, files: &[std::path::PathBuf]) -> Vec<usize> {
+    let key = |i: &usize| {
+        let relative = files[*i].strip_prefix(root).unwrap_or(&files[*i]);
+        let folders: Vec<String> = relative.parent().into_iter().flat_map(|p| p.iter()).map(|c| c.to_string_lossy().into_owned()).collect();
+        let last = folders.iter().any(|f| rank(f) == 2);
+        let top = folders.first().map(|f| rank(f)).unwrap_or(0);
+        (last, folders.len(), top, *i)
+    };
+    let mut order: Vec<usize> = (0..files.len()).collect();
+    order.sort_by_cached_key(key);
+    order
+}
+
 /// Pure — unit-tested. The folders of files left off the map, with how many
 /// files each holds, nearest the top two levels.
-fn unmapped_folders(root: &Path, left: &[std::path::PathBuf]) -> Vec<(String, usize)> {
+fn unmapped_folders(root: &Path, left: &[&std::path::PathBuf]) -> Vec<(String, usize)> {
+    let two = group_folders(root, left, 2);
+    if two.len() <= 20 {
+        return two;
+    }
+    group_folders(root, left, 1)
+}
+
+fn group_folders(root: &Path, left: &[&std::path::PathBuf], levels: usize) -> Vec<(String, usize)> {
     let mut folders: Vec<(String, usize)> = Vec::new();
     for path in left {
         let relative = path.strip_prefix(root).unwrap_or(path);
         let parts: Vec<String> =
-            relative.parent().into_iter().flat_map(|p| p.iter()).take(2).map(|c| c.to_string_lossy().into_owned()).collect();
+            relative.parent().into_iter().flat_map(|p| p.iter()).take(levels).map(|c| c.to_string_lossy().into_owned()).collect();
         let folder = if parts.is_empty() { ".".to_string() } else { parts.join("/") };
         match folders.iter_mut().find(|(f, _)| *f == folder) {
             Some(entry) => entry.1 += 1,
@@ -239,45 +267,57 @@ fn map_within(root: &Path, max_chars: usize) -> String {
     let mut files = files_in_order(root);
     let too_many = files.len() > MAX_FILES;
     files.truncate(MAX_FILES);
-    let mut out = String::new();
-    let mut other: Vec<String> = Vec::new();
+    let mut size = 0;
+    let mut mapped: Vec<(usize, String)> = Vec::new();
+    let mut other: Vec<usize> = Vec::new();
+    let order = fill_order(root, &files);
     let mut stopped_at = None;
-    for (i, path) in files.iter().enumerate() {
-        if out.len() > max_chars {
-            stopped_at = Some(i);
-            break;
-        }
+    for (n, &i) in order.iter().enumerate() {
+        let path = &files[i];
         let shown = path.strip_prefix(root).unwrap_or(path).to_string_lossy().into_owned();
         let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if keywords(&ext).is_empty() {
+            other.push(i);
+            continue;
+        }
+        if size >= max_chars {
+            stopped_at = Some(n);
+            break;
+        }
         let small = std::fs::metadata(path).map(|m| m.len() <= MAX_FILE_BYTES).unwrap_or(false);
-        let defs = if small && !keywords(&ext).is_empty() {
-            std::fs::read_to_string(path).map(|text| outline(&ext, &text)).unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        let defs = if small { std::fs::read_to_string(path).map(|text| outline(&ext, &text)).unwrap_or_default() } else { Vec::new() };
         if defs.is_empty() {
-            other.push(shown);
+            other.push(i);
             continue;
         }
         let mut listed: Vec<String> = defs.iter().take(MAX_DEFS).map(|(what, line)| format!("{what} {line}")).collect();
         if defs.len() > MAX_DEFS {
             listed.push(format!("… {} more", defs.len() - MAX_DEFS));
         }
-        out.push_str(&format!("{shown}: {}\n", listed.join(", ")));
+        let line = format!("{shown}: {}\n", listed.join(", "));
+        size += line.len();
+        mapped.push((i, line));
     }
+    // Shown in folder order, whatever order they were taken in.
+    mapped.sort_by_key(|(i, _)| *i);
+    other.sort_unstable();
+    let mut out: String = mapped.into_iter().map(|(_, line)| line).collect();
     if !other.is_empty() {
-        let mut list = other.join(", ");
+        let names: Vec<String> =
+            other.iter().map(|&i| files[i].strip_prefix(root).unwrap_or(&files[i]).to_string_lossy().into_owned()).collect();
+        let mut list = names.join(", ");
         if list.len() > 3_000 {
-            list = format!("{}… ({} files)", list.chars().take(3_000).collect::<String>(), other.len());
+            list = format!("{}… ({} files)", list.chars().take(3_000).collect::<String>(), names.len());
         }
         out.push_str(&format!("Other files: {list}\n"));
     }
     if out.is_empty() {
         return "No files here (dependency, build and hidden folders are skipped).".to_string();
     }
-    if let Some(i) = stopped_at {
+    if let Some(n) = stopped_at {
         // Say exactly what is missing, so it is mapped rather than guessed.
-        let folders = unmapped_folders(root, &files[i..]);
+        let left: Vec<&std::path::PathBuf> = order[n..].iter().map(|&i| &files[i]).collect();
+        let folders = unmapped_folders(root, &left);
         let mut named: Vec<String> = folders.iter().take(20).map(|(f, n)| format!("{f}: {n}")).collect();
         if folders.len() > 20 {
             named.push(format!("and {} more folders", folders.len() - 20));
@@ -344,6 +384,44 @@ mod tests {
         // With room for everything, nothing is left out.
         assert!(!map(&dir).contains("NOT MAPPED"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_big_first_folder_does_not_hide_the_others() {
+        // Shaped like django and rust: a deep folder sorted first, vendored
+        // scripts inside it, and the core code in a later folder.
+        let dir = temp_dir("code-map-breadth");
+        for i in 0..40 {
+            let deep = dir.join(format!("app/contrib/part{i:02}"));
+            std::fs::create_dir_all(&deep).unwrap();
+            std::fs::write(deep.join("views.py"), "def view_one():\n    pass\ndef view_two():\n    pass\n").unwrap();
+        }
+        std::fs::create_dir_all(dir.join("app/static/vendor")).unwrap();
+        std::fs::write(dir.join("app/static/vendor/jquery.js"), "function jq() {}\n").unwrap();
+        std::fs::create_dir_all(dir.join("app/db")).unwrap();
+        std::fs::write(dir.join("app/db/models.py"), "class Model:\n    pass\n").unwrap();
+        std::fs::create_dir_all(dir.join("compiler/core")).unwrap();
+        std::fs::write(dir.join("compiler/core/lib.rs"), "pub fn compile() {}\n").unwrap();
+
+        let text = map_within(&dir, 300);
+        assert!(text.contains("app/db/models.py: class Model 1"), "{text}");
+        assert!(text.contains("compiler/core/lib.rs: fn compile 1"), "{text}");
+        assert!(!text.contains("jquery"), "vendored code comes last: {text}");
+        // Shown in folder order, not the order they were taken in.
+        assert!(text.find("app/db/").unwrap() < text.find("compiler/").unwrap(), "{text}");
+        assert!(text.contains("FILES NOT MAPPED, by folder: app/contrib: "), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn many_unmapped_folders_are_named_by_their_top_folder() {
+        let root = Path::new("/p");
+        let paths: Vec<std::path::PathBuf> = (0..30).map(|i| root.join(format!("tests/t{i}/a.rs"))).collect();
+        let mut left: Vec<&std::path::PathBuf> = paths.iter().collect();
+        let lib = root.join("library/core/lib.rs");
+        left.push(&lib);
+        assert_eq!(unmapped_folders(root, &left), [("tests".to_string(), 30), ("library".to_string(), 1)]);
+        assert_eq!(unmapped_folders(root, &left[..2]), [("tests/t0".to_string(), 1), ("tests/t1".to_string(), 1)]);
     }
 
     #[test]
