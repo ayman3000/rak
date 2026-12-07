@@ -24,13 +24,13 @@
 
 # rak — Rust Agent Kit
 
-**rak is a coding agent for the terminal.** You give it a task; it reads your project, edits files, runs commands, and tells you what it did. It is one binary of a few megabytes with nothing else to install, it works with sixteen providers or any OpenAI-compatible server, and it asks before it changes anything.
+**rak is a coding agent for the terminal.** You give it a task; it reads your project, edits files, runs commands, and tells you what it did. It is one binary of a few megabytes with nothing else to install, it is tested with ChatGPT, Gemini, Anthropic, Ollama and Ollama Cloud (more providers are upcoming), and it asks before it changes anything.
 
 🎬 **rak in 90 seconds** (turn the sound on):
 
 https://github.com/user-attachments/assets/f4240c81-fa2b-43c0-81f5-cdcfeb9a56ef
 
-📘 **New to rak?** Read [The rak Manual](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) (PDF, 83 pages, covers alpha.56): every feature step by step, from the first install to teams of agents.
+📘 **New to rak?** Read [The rak Manual](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) (PDF, 85 pages, covers alpha.61): every feature step by step, from the first install to teams of agents.
 
 rak is the cross-platform sibling of [sak](https://github.com/ayman3000/sak). sak is built on SwiftAgentKit and stays the Mac tool; rak carries the same prompt, the same tool designs and the same loop to Linux and macOS.
 
@@ -150,7 +150,7 @@ Ask in plain words ("I need a tool that converts CSV to JSON") or type `/make-to
 <table>
 <tr><td><b>Small and light</b></td><td>One binary of <b>under 5 MB</b>. A chat is ready for typing in about 8 ms on a Mac mini M1 with 24 GB (measured on alpha.39). A short request uses about <b>18 MB</b> of memory on the same Mac (measured on alpha.33); Hermes Agent used 357 MB in the <a href="docs/benchmarks.md#head-to-head-with-hermes">head-to-head</a>.</td></tr>
 <tr><td><b>Cheap per call</b></td><td>A short prompt and a lean tool set, so every model call sends less. On the same six tasks rak sent <b>314K</b> input tokens where Hermes Agent sent 1,660K.</td></tr>
-<tr><td><b>Any model</b></td><td>Sixteen providers by name, your ChatGPT plan by signing in, any OpenAI-compatible server by address, Claude through Anthropic's own API with prompt caching, and automatic fallback to another provider when one fails.</td></tr>
+<tr><td><b>Any model</b></td><td>Tested with ChatGPT, Gemini, Anthropic, Ollama and Ollama Cloud (more providers are upcoming), your ChatGPT plan by signing in, any OpenAI-compatible server by address, Claude through Anthropic's own API with prompt caching, and automatic fallback to another provider when one fails.</td></tr>
 <tr><td><b>Asks first</b></td><td>Every edit and command waits for your yes (by default) and shows the whole command, or the lines an edit removes and adds. A no stops the request.</td></tr>
 <tr><td><b>Grows with you</b></td><td>Ask for a tool and rak <a href="#make-your-own-tools">writes it for you</a>: one script you approve, usable from your next message, with nothing to install or rebuild.</td></tr>
 <tr><td><b>Remembers the project</b></td><td>Notes, roadmap and journal in a plain <code>rak/</code> folder you can read and commit, loaded at the start of every session.</td></tr>
@@ -211,7 +211,7 @@ Everything rak does, grouped by what it is for. The details are in the [docs](#d
 
 ### Any model, your way
 
-- **Sixteen providers by name**, or any OpenAI-compatible server with `--base-url`. Each provider has its own address and its own key.
+- **Tested with ChatGPT, Gemini, Anthropic, Ollama and Ollama Cloud**; more providers are upcoming. Any OpenAI-compatible server works with `--base-url`. Each provider has its own address and its own key.
 - **Your ChatGPT plan, no API key.** `rak login chatgpt` signs in with ChatGPT in your browser; `--provider chatgpt` then runs on your plan, with the prompt cache in use.
 - **Claude with prompt caching** through Anthropic's own API, so a long conversation is re-read at a fraction of the price.
 - **Automatic fallback.** When a provider fails, rak retries, then offers the next provider you have set up.
@@ -307,7 +307,7 @@ The tasks are easy: a perfect score says the pipeline works, not how rak ranks. 
 |---|---|
 | [The rak Manual (PDF)](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) | The whole of rak step by step in 85 pages, for alpha.61: install, the chat, providers, project notes, your own tools, skills, MCP servers, helpers, talk mode and your phone |
 | [Using rak](docs/usage.md) | Setup, the chat and its commands, every command-line option, exit codes |
-| [Providers and models](docs/providers.md) | The sixteen providers, signing in with ChatGPT, choosing a model, keys, fallback, prompt caching |
+| [Providers and models](docs/providers.md) | The providers (five tested, more upcoming), signing in with ChatGPT, choosing a model, keys, fallback, prompt caching |
 | [Tools and large projects](docs/tools.md) | Every tool, tools of your own, the write check, working on big codebases |
 | [Project notes and skills](docs/memory-and-skills.md) | The `rak/` folder, the gate, writing and adding skills |
 | [Agents that talk to each other](docs/talk.md) | Talk mode: several sessions in one folder, builder and reviewer roles, the two message tools, watching and joining in |
