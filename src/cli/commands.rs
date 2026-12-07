@@ -50,7 +50,7 @@ const MORE: &[(&str, &str)] = &[
     ("/usage", "Also /cost."),
     ("/jobs", "/jobs stop N (or all) stops them."),
     ("/mic", "Enter ends the recording, Esc drops it. Needs ffmpeg (or sox) and GROQ_API_KEY, OPENAI_API_KEY or RAK_STT_COMMAND."),
-    ("/engines", "Ask for a video (Remotion) or a PDF (Typst); each is downloaded once, after asking. /engines install|update|remove NAME"),
+    ("/engines", "Pick one, then say what to make: a video (Remotion) or a PDF (Typst). Each is downloaded once, after asking. /engines install|update|remove NAME"),
     ("/undo", "Again for the request before. What commands changed stays; a file changed since is left alone."),
     ("/talk", "For a chat started with rak --talk."),
     ("/remote", "Through your Telegram bot (rak telegram setup first). /remote off stops it."),

@@ -307,6 +307,45 @@ fn pick_skill(s: &mut Session, color: bool) {
     }
 }
 
+/// Pure — unit-tested. What the prompt starts with once an engine is
+/// picked, ready for the request.
+pub fn engine_start(engine: &rak::engines::Engine) -> String {
+    format!("Use the {} engine to make a {}: ", engine.title, engine.makes)
+}
+
+/// `/engines` with nothing after it: the engines as a list to pick from.
+/// Picking one starts the next prompt with it, and the person types only
+/// what to make. False when there is no terminal to draw on (the plain
+/// list is shown instead).
+fn pick_engine(s: &mut Session, color: bool) -> bool {
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+        return false;
+    }
+    let dim = |text: &str| paint(color, Style::Dim, text);
+    let home = rak::engines::home();
+    let choices: Vec<Choice> = rak::engines::ENGINES
+        .iter()
+        .map(|e| {
+            let state = match home.as_deref().and_then(|h| e.installed(h)) {
+                Some(version) => format!("installed, {version}"),
+                None => format!("downloaded when first used, {}", e.disk),
+            };
+            Choice { name: e.name.to_string(), note: format!("{} ({state})", e.what), dim: false }
+        })
+        .collect();
+    println!("{}", dim("Pick an engine with ↑/↓ and Enter, then say what to make. Esc to leave."));
+    match picker::pick(&choices, None, false, color) {
+        Picked::Item(i) => {
+            let start = engine_start(&rak::engines::ENGINES[i]);
+            println!("{}", dim(&format!("{start}— type what you want made.")));
+            s.next_line = Some(start);
+        }
+        _ => println!("{}", dim("No engine picked. /engines list shows them; /engines install|update|remove NAME changes them.")),
+    }
+    true
+}
+
 /// Switches a skill off or on and says what that means.
 fn set_skill(s: &mut Session, name: &str, turn_on: bool, color: bool) {
     match rak::skills::switch(&s.skills, &s.skills_off, s.skills_off_file.as_deref(), name, turn_on) {
@@ -808,6 +847,7 @@ pub fn run_command(s: &mut Session, line: &str) -> bool {
         "me" => super::me::command(s, args),
         "undo" => undo(s),
         "mic" => super::mic::command(s),
+        "engines" if args.is_empty() && pick_engine(s, color) => {}
         "engines" => {
             // Ctrl-C or Esc stops a download, as it stops a request.
             s.ctx.stop.clear();
@@ -1108,6 +1148,14 @@ mod tests {
     use super::*;
     use rak::tools::shell::JobInfo;
     use std::path::PathBuf;
+
+    #[test]
+    fn a_picked_engine_starts_the_prompt_with_what_it_makes() {
+        let typst = rak::engines::find("typst").unwrap();
+        assert_eq!(engine_start(typst), "Use the Typst engine to make a PDF: ");
+        let remotion = rak::engines::find("remotion").unwrap();
+        assert_eq!(engine_start(remotion), "Use the Remotion engine to make a video: ");
+    }
 
     #[test]
     fn a_picked_skill_starts_the_prompt_with_its_command() {
