@@ -30,7 +30,7 @@
 
 https://github.com/user-attachments/assets/f4240c81-fa2b-43c0-81f5-cdcfeb9a56ef
 
-📘 **New to rak?** Read [The rak Manual](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) (PDF, 85 pages, covers alpha.62): every feature step by step, from the first install to teams of agents.
+📘 **New to rak?** Read [The rak Manual](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) (PDF, 85 pages, covers alpha.63): every feature step by step, from the first install to teams of agents.
 
 rak is the cross-platform sibling of [sak](https://github.com/ayman3000/sak). sak is built on SwiftAgentKit and stays the Mac tool; rak carries the same prompt, the same tool designs and the same loop to Linux and macOS.
 
@@ -43,13 +43,16 @@ curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh | sh
 
 ## What's new
 
-**v0.1.0-alpha.62** (2026-12-07): newer OpenAI models with an API key
+**v0.1.0-alpha.63** (2026-12-07): big codebases and long sessions
 
-- **gpt-6.2-sol and other newer OpenAI models now work with `OPENAI_API_KEY`.** They refused tools together with a reasoning effort ("Function tools with reasoning_effort are not supported"); rak now sends OpenAI's own API the way your ChatGPT plan already went (the Responses API), so tools and effort work together.
-- A refused key says to check it with `rak keys set OPENAI_API_KEY`. The `openai` provider at another address (a proxy, Azure) works as before.
+- **`code_map` sees all of a big project.** It used to go one folder at a time and stop at 5,000 files: on the Rust compiler's repository it never reached `compiler/` or `library/`. It now fills level by level across every folder, puts tests, docs and bundled third-party code last, looks at up to 100,000 files, and names each top folder it did not reach. Mapping 65,000 files takes about 0.2 s.
+- **After a long session is summarized, files are read again, not guessed.** The summary now lists the files whose contents are gone and tells the model to read them again; the list carries over to later summaries.
+- **Several tool results in one step each say which call they answer**, so a model reading many files at once doesn't mix them up.
 
 <details>
 <summary><b>Earlier releases</b></summary>
+
+- **alpha.62:** gpt-6.2-sol and other newer OpenAI models work with `OPENAI_API_KEY`: rak sends OpenAI's own API the Responses way, so tools and a reasoning effort work together.
 
 - **alpha.61:** `/engines` is a list to pick from: Enter starts the prompt with "Use the Typst engine to make a PDF: " (or Remotion for a video), and each row says whether the engine is installed or how big it is.
 
@@ -223,10 +226,10 @@ Everything rak does, grouped by what it is for. The details are in the [docs](#d
 
 ### Works on real projects
 
-- **`code_map`** lists every source file with the functions, types and classes it defines and their lines, for 11 languages, so the agent reads only the lines it needs.
+- **`code_map`** lists every source file with the functions, types and classes it defines and their lines, for 11 languages, so the agent reads only the lines it needs. On a big project it covers every folder and names those it had no room for.
 - **`todo`** keeps the plan visible as it changes. Finish with steps still open and rak sends the agent back once.
 - **`delegate`** hands a question to a read-only helper agent with a fresh context; only its answer comes back. Several run side by side. Give one `writes` (`["frontend"]`) and it becomes a [writing helper](docs/tools.md#writing-helpers) that edits and runs commands only in its own paths; each prints a one-line summary of files changed and commands run.
-- **Context that lasts.** Old tool output is set aside and readable by id; when that isn't enough the older conversation becomes a summary, with the task list kept word for word.
+- **Context that lasts.** Old tool output is set aside and readable by id; when that isn't enough the older conversation becomes a summary, with the task list kept word for word and the files to read again named.
 - **Saved chats.** Every request is saved; `rak -c` continues, `/resume` picks any, and the agent can look up what was asked in earlier ones (`past_chats`).
 - **Images.** Paste a screenshot with Ctrl+V or drop in a path. A model that can see gets it directly; for one that can't, a vision model you set in the `.env` describes it ([how](docs/usage.md#images)).
 - **Videos and PDFs**: ask for a video and rak writes it with [Remotion](https://www.remotion.dev) and renders an MP4; ask for a report, CV or invoice and it writes it with [Typst](https://typst.app) and compiles a PDF. Each engine is downloaded once, after asking, and shared by every project (`/engines` lets you pick one).
@@ -307,7 +310,7 @@ The tasks are easy: a perfect score says the pipeline works, not how rak ranks. 
 
 | Guide | What's in it |
 |---|---|
-| [The rak Manual (PDF)](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) | The whole of rak step by step in 85 pages, for alpha.62: install, the chat, providers, project notes, your own tools, skills, MCP servers, helpers, talk mode and your phone |
+| [The rak Manual (PDF)](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) | The whole of rak step by step in 85 pages, for alpha.63: install, the chat, providers, project notes, your own tools, skills, MCP servers, helpers, talk mode and your phone |
 | [Using rak](docs/usage.md) | Setup, the chat and its commands, every command-line option, exit codes |
 | [Providers and models](docs/providers.md) | The providers (five tested, more upcoming), signing in with ChatGPT, choosing a model, keys, fallback, prompt caching |
 | [Tools and large projects](docs/tools.md) | Every tool, tools of your own, the write check, working on big codebases |
