@@ -711,7 +711,16 @@ that ships files (anthropics/skills pdf) came with its 11 files.
 
 - [ ] One real request each for openai, gemini, zai, zai-coding, openrouter,
       huggingface, groq, deepseek, mistral, lmstudio, llamacpp, vllm; update
-      the README's "Tested so far" table.
+      the README's "Tested so far" table. Done: openai (a key and the ChatGPT
+      plan) and gemini. 2026-12-07: huggingface's router took the token but
+      answered 402 (no credits left), and rak fell back to openai as it
+      should; a reply from it is still to see. llamacpp works (llama-server
+      with Qwen3-0.6B, a chat and a tool call, 2026-12-07); a web page on its
+      port and a port with nothing on it now get plain errors. openrouter works
+      (nemotron-3-ultra :free, a tool call, 2026-12-07); its window now comes
+      from OpenRouter, and a `<thinking>` block at the start of an answer
+      (amazon/nova-lite-v1) is left out. No keys yet for
+      groq, deepseek, mistral, zai; no LM Studio or vLLM.
 - [ ] Ollama's cloud lists models without `:cloud` (`kimi-k2.6`); check
       whether `kimi-k2.6:cloud` works there or needs the suffix dropped.
 

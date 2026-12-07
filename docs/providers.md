@@ -13,16 +13,17 @@ rak knows these providers by name. Each gets its own address and only its own ke
 | `ollama` (the default) | Ollama on this machine, its `:cloud` models included | none | ✅ 2026-11-12 |
 | `ollama-cloud` | Ollama's cloud at ollama.com, without Ollama installed | `OLLAMA_API_KEY` | ✅ 2026-11-12 |
 | `anthropic` | Claude through Anthropic's API, with prompt caching | `ANTHROPIC_API_KEY` | ✅ 2026-11-12 |
-| `openai` | OpenAI | `OPENAI_API_KEY` | not yet |
+| `openai` | OpenAI | `OPENAI_API_KEY` | ✅ 2026-12-07 |
 | `chatgpt` | your ChatGPT plan, through Sign in with ChatGPT | none: `rak login chatgpt` | ✅ 2026-11-18 |
-| `gemini` | Google Gemini | `GEMINI_API_KEY` | not yet |
+| `gemini` | Google Gemini | `GEMINI_API_KEY` | ✅ |
 | `zai`, `zai-coding` | Z.ai (GLM); `zai-coding` for GLM Coding Plan keys | `ZAI_API_KEY` | not yet |
-| `openrouter` | OpenRouter | `OPENROUTER_API_KEY` | not yet |
-| `huggingface` | Hugging Face's router | `HF_TOKEN` | not yet |
+| `openrouter` | OpenRouter | `OPENROUTER_API_KEY` | ✅ 2026-12-07 |
+| `huggingface` | Hugging Face's router | `HF_TOKEN` | the token was accepted; no reply yet (no credits on the account tried) |
 | `groq` | Groq | `GROQ_API_KEY` | not yet |
 | `deepseek` | DeepSeek | `DEEPSEEK_API_KEY` | not yet |
 | `mistral` | Mistral | `MISTRAL_API_KEY` | not yet |
-| `lmstudio`, `llamacpp`, `vllm` | those servers on this machine | none | not yet |
+| `llamacpp` | llama.cpp's llama-server on this machine | none | ✅ 2026-12-07 |
+| `lmstudio`, `vllm` | those servers on this machine | none | not yet |
 
 "Not yet" means set up from the provider's documentation but no real request made. Tried one? Tell us how it went, in an issue. The list is data, [`src/providers.json`](../src/providers.json): adding a provider is one line there.
 

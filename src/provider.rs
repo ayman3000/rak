@@ -266,14 +266,24 @@ impl OpenAICompatible {
             Ok(response) => Ok(response),
             Err(ureq::Error::Status(code, response)) => {
                 let text = response.into_string().unwrap_or_default();
-                let message = format!("the model server answered {code}: {}", one_line(&error_message(&text), 300));
+                let message = match web_page_title(&text) {
+                    Some(title) => not_a_model_server(&self.base_url, code, &title),
+                    None => format!("the model server answered {code}: {}", one_line(&error_message(&text), 300)),
+                };
                 if code == 408 || code == 429 || code >= 500 {
                     Err((Some(code), ModelError::Retryable(message)))
                 } else {
                     Err((Some(code), ModelError::Fatal(message)))
                 }
             }
-            Err(ureq::Error::Transport(t)) => Err((None, ModelError::Retryable(format!("could not reach {url}: {t}")))),
+            Err(ureq::Error::Transport(t)) => {
+                let message = if t.kind() == ureq::ErrorKind::ConnectionFailed {
+                    nothing_answers(&self.base_url)
+                } else {
+                    format!("could not reach {url}: {}", t.message().unwrap_or("no answer"))
+                };
+                Err((None, ModelError::Retryable(message)))
+            }
         }
     }
 
@@ -292,6 +302,17 @@ impl OpenAICompatible {
             request = request.set("Authorization", &format!("Bearer {key}"));
         }
         request.send_json(json!({ "model": self.model })).ok()?.into_json().ok()
+    }
+
+    /// OpenRouter's window for the model: the smallest of the endpoints it
+    /// may send the request to (`GET /models/{id}/endpoints`).
+    fn openrouter_window(&self) -> Option<usize> {
+        let url = format!("{}/models/{}/endpoints", self.base_url, self.model);
+        let mut request = self.http.get(&url).timeout(Duration::from_secs(4));
+        if let Some(key) = &self.api_key {
+            request = request.set("Authorization", &format!("Bearer {key}"));
+        }
+        smallest_window(&request.call().ok()?.into_json().ok()?)
     }
 
     /// The ids of the models the server offers (`GET /models`), sorted.
@@ -319,6 +340,9 @@ impl Model for OpenAICompatible {
     }
 
     fn context_window(&self) -> Option<usize> {
+        if self.base_url.contains("openrouter.ai") {
+            return self.openrouter_window();
+        }
         self.ollama_window()
     }
 
@@ -392,6 +416,19 @@ pub fn context_length(show: &Value) -> Option<usize> {
         .map(|n| n as usize)
 }
 
+/// Pure — unit-tested. The smallest window in OpenRouter's list of a model's
+/// endpoints: the request may go to any of them.
+pub fn smallest_window(endpoints: &Value) -> Option<usize> {
+    endpoints
+        .pointer("/data/endpoints")?
+        .as_array()?
+        .iter()
+        .filter_map(|e| e["context_length"].as_u64())
+        .filter(|n| *n > 0)
+        .min()
+        .map(|n| n as usize)
+}
+
 /// The field DeepSeek, vLLM and many providers put a reasoning model's
 /// thinking in. Within one request (the tool calls of one task) it goes back
 /// with each assistant message, as DeepSeek asks; a new request drops it
@@ -404,10 +441,47 @@ fn reasoning_native(text: &str) -> Option<Value> {
     (!text.is_empty()).then(|| json!({ REASONING_FIELD: text }))
 }
 
+/// The tags some models write their thinking in, inside the answer itself
+/// (Amazon Nova through OpenRouter: `<thinking>`; Qwen and DeepSeek builds
+/// on some servers: `<think>`).
+const THINK_TAGS: [(&str, &str); 2] = [("<thinking>", "</thinking>"), ("<think>", "</think>")];
+
+/// Pure — unit-tested. An answer without the thinking it opens with:
+/// `<thinking>…</thinking>` (or `<think>`) at the start is left out. Only at
+/// the start: the same words later in an answer are the answer's own.
+pub fn without_thinking(text: &str) -> &str {
+    let start = text.trim_start();
+    for (open, close) in THINK_TAGS {
+        if let Some(inside) = start.strip_prefix(open) {
+            return match inside.find(close) {
+                Some(end) => inside[end + close.len()..].trim_start(),
+                // Never closed: shown as it is rather than lost.
+                None => text,
+            };
+        }
+    }
+    text
+}
+
+/// Where a streamed answer is with a thinking block at its start.
+#[derive(Default, PartialEq)]
+enum Opening {
+    /// Too little has arrived to tell: whitespace, or part of an opening tag.
+    #[default]
+    Undecided,
+    /// Inside a thinking block: held back until its closing tag.
+    Thinking,
+    /// The answer proper: shown as it arrives.
+    Answer,
+}
+
 /// A streamed reply being put together from its events.
 #[derive(Default)]
 pub struct StreamedReply {
     pub content: String,
+    /// Answer text held back while a thinking block may be open.
+    held: String,
+    opening: Opening,
     reasoning: String,
     /// (id, name, arguments so far)
     calls: Vec<(String, String, String)>,
@@ -458,15 +532,51 @@ impl StreamedReply {
             self.reasoning.push_str(text);
         }
         match delta.get("content").and_then(Value::as_str) {
-            Some(text) if !text.is_empty() => {
-                self.content.push_str(text);
-                Ok(Some(text.to_string()))
-            }
+            Some(text) if !text.is_empty() => Ok(self.take_text(text)),
             _ => Ok(None),
         }
     }
 
-    pub fn finish(self) -> Reply {
+    /// Answer text as it arrives; what may be shown now. A thinking block at
+    /// the start is held back and left out.
+    fn take_text(&mut self, text: &str) -> Option<String> {
+        if self.opening == Opening::Answer {
+            self.content.push_str(text);
+            return Some(text.to_string());
+        }
+        self.held.push_str(text);
+        let start = self.held.trim_start();
+        if self.opening == Opening::Undecided {
+            if THINK_TAGS.iter().any(|(open, _)| start.starts_with(open)) {
+                self.opening = Opening::Thinking;
+            } else if !start.is_empty() && !THINK_TAGS.iter().any(|(open, _)| open.starts_with(start)) {
+                self.opening = Opening::Answer;
+                let shown = std::mem::take(&mut self.held);
+                self.content.push_str(&shown);
+                return Some(shown);
+            } else {
+                return None;
+            }
+        }
+        // Thinking: wait for the closing tag, then show what follows it.
+        let closed = THINK_TAGS.iter().any(|(open, close)| start.starts_with(open) && start.contains(close));
+        if !closed {
+            return None;
+        }
+        self.opening = Opening::Answer;
+        let rest = without_thinking(&self.held).to_string();
+        self.held.clear();
+        self.content.push_str(&rest);
+        (!rest.is_empty()).then_some(rest)
+    }
+
+    pub fn finish(mut self) -> Reply {
+        // Held back and never resolved (a block never closed, or a few
+        // characters): kept as answer text rather than lost.
+        if !self.held.is_empty() {
+            let held = std::mem::take(&mut self.held);
+            self.content.push_str(&held);
+        }
         let tool_calls = self
             .calls
             .into_iter()
@@ -480,6 +590,37 @@ impl StreamedReply {
             .collect();
         Reply { content: self.content, tool_calls, usage: self.usage, native: reasoning_native(&self.reasoning) }
     }
+}
+
+/// Pure — unit-tested. Some(its title, maybe empty) when a reply is a web
+/// page rather than a model server's JSON: another program answers at the
+/// address (a web app on llama-server's port 8080, a sign-in page, a proxy).
+pub fn web_page_title(body: &str) -> Option<String> {
+    let start = body.trim_start().get(..200).unwrap_or(body.trim_start()).to_lowercase();
+    if !(start.starts_with("<!doctype html") || start.starts_with("<html")) {
+        return None;
+    }
+    let lower = body.to_lowercase();
+    let title = lower
+        .find("<title>")
+        .map(|i| i + "<title>".len())
+        .and_then(|from| lower[from..].find("</title>").map(|len| body[from..from + len].trim().to_string()))
+        .unwrap_or_default();
+    Some(one_line(&title, 80))
+}
+
+/// What to say when nothing listens at the address.
+pub fn nothing_answers(base_url: &str) -> String {
+    format!("nothing answers at {base_url}: is the model server running there? Start it, or give its address with --base-url.")
+}
+
+/// What to say when a web page answers instead of a model server.
+pub fn not_a_model_server(base_url: &str, code: u16, title: &str) -> String {
+    let title = if title.is_empty() { String::new() } else { format!(" (\"{title}\")") };
+    format!(
+        "something other than a model server answers at {base_url}: it answered {code} with a web page{title}. \
+         Is the model server running, and on this address? Start it, or give its address with --base-url."
+    )
 }
 
 /// Pure — unit-tested. The message in an error body (`{"error": {"message": …}}`,
@@ -503,7 +644,7 @@ pub fn parse_reply(body: &Value) -> Result<Reply, ModelError> {
         .pointer("/choices/0/message")
         .ok_or_else(|| ModelError::Retryable(format!("reply had no message: {}", one_line(&body.to_string(), 200))))?;
 
-    let content = message.get("content").and_then(Value::as_str).unwrap_or("").to_string();
+    let content = without_thinking(message.get("content").and_then(Value::as_str).unwrap_or("")).to_string();
     let mut tool_calls = Vec::new();
     for (i, call) in message.get("tool_calls").and_then(Value::as_array).into_iter().flatten().enumerate() {
         let function = &call["function"];
@@ -605,6 +746,67 @@ mod tests {
         assert_eq!(error_message(r#"{"error": {"message": "model not found", "type": "x"}}"#), "model not found");
         assert_eq!(error_message(r#"{"error": "unauthorized"}"#), "unauthorized");
         assert_eq!(error_message("Bad Gateway"), "Bad Gateway");
+    }
+
+    #[test]
+    fn openrouter_s_window_is_its_smallest_endpoint() {
+        let body = json!({ "data": { "id": "x/y", "endpoints": [
+            { "provider_name": "A", "context_length": 300000 },
+            { "provider_name": "B", "context_length": 131072 },
+            { "provider_name": "C", "context_length": null }
+        ] } });
+        assert_eq!(smallest_window(&body), Some(131_072));
+        assert_eq!(smallest_window(&json!({ "error": { "message": "not found" } })), None);
+        assert_eq!(smallest_window(&json!({ "data": { "endpoints": [] } })), None);
+    }
+
+    #[test]
+    fn a_thinking_block_at_the_start_of_an_answer_is_left_out() {
+        // Seen 2026-12-07: amazon/nova-lite-v1 through OpenRouter.
+        let nova = "<thinking>I need to greet Ayman.</thinking>\nHi Ayman! How can I help?";
+        assert_eq!(without_thinking(nova), "Hi Ayman! How can I help?");
+        assert_eq!(without_thinking("  <think>hm</think>Done."), "Done.");
+        assert_eq!(without_thinking("Use <thinking> tags like this."), "Use <thinking> tags like this.");
+        assert_eq!(without_thinking("<think>never closed"), "<think>never closed");
+        let whole = parse_reply(&json!({ "choices": [{ "message": { "content": nova } }] })).unwrap();
+        assert_eq!(whole.content, "Hi Ayman! How can I help?");
+
+        // Streamed in pieces that cut the tags apart.
+        let mut r = StreamedReply::default();
+        let mut shown = String::new();
+        for piece in ["<thin", "king>I need to", " greet.</thi", "nking>\nHi ", "Ayman!"] {
+            let line = format!("data: {}", json!({ "choices": [{ "delta": { "content": piece } }] }));
+            if let Some(text) = r.push_line(&line).unwrap() {
+                shown.push_str(&text);
+            }
+        }
+        assert_eq!(shown, "Hi Ayman!");
+        assert_eq!(r.finish().content, "Hi Ayman!");
+
+        // An ordinary answer is shown as it comes, even one starting with "<".
+        let mut r = StreamedReply::default();
+        let first = r.push_line(&format!("data: {}", json!({ "choices": [{ "delta": { "content": "<b>" } }] }))).unwrap();
+        assert_eq!(first.as_deref(), Some("<b>"));
+        let mut r = StreamedReply::default();
+        assert_eq!(r.push_line(&format!("data: {}", json!({ "choices": [{ "delta": { "content": "<t" } }] }))).unwrap(), None);
+        assert_eq!(r.finish().content, "<t", "a held start is not lost");
+    }
+
+    #[test]
+    fn a_web_page_instead_of_a_model_server_is_named() {
+        // Seen 2026-12-07: a web app on port 8080, where llama-server usually is.
+        let page =
+            "<!DOCTYPE html>\n<html>\n<head>\n<title>The change you requested was rejected (422)</title>\n</head><body>…</body></html>";
+        assert_eq!(web_page_title(page).as_deref(), Some("The change you requested was rejected (422)"));
+        assert_eq!(web_page_title("<html><body>You are being redirected.</body></html>").as_deref(), Some(""));
+        assert_eq!(web_page_title(r#"{"error": "unauthorized"}"#), None);
+        assert_eq!(web_page_title("Bad Gateway"), None);
+        let text = not_a_model_server("http://localhost:8080/v1", 422, "The change you requested was rejected (422)");
+        assert!(text.starts_with("something other than a model server answers at http://localhost:8080/v1"), "{text}");
+        assert!(text.contains("--base-url"));
+        // The fallback reads the status from "answered 404" and the like.
+        assert!(text.contains("answered 422 with a web page"), "{text}");
+        assert!(nothing_answers("http://localhost:1234/v1").starts_with("nothing answers at http://localhost:1234/v1: is the"));
     }
 
     #[test]
