@@ -30,7 +30,7 @@
 
 https://github.com/user-attachments/assets/f4240c81-fa2b-43c0-81f5-cdcfeb9a56ef
 
-📘 **New to rak?** Read [The rak Manual](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) (PDF, 85 pages, covers alpha.61): every feature step by step, from the first install to teams of agents.
+📘 **New to rak?** Read [The rak Manual](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) (PDF, 85 pages, covers alpha.62): every feature step by step, from the first install to teams of agents.
 
 rak is the cross-platform sibling of [sak](https://github.com/ayman3000/sak). sak is built on SwiftAgentKit and stays the Mac tool; rak carries the same prompt, the same tool designs and the same loop to Linux and macOS.
 
@@ -43,13 +43,15 @@ curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh | sh
 
 ## What's new
 
-**v0.1.0-alpha.61** (2026-12-07): pick an engine
+**v0.1.0-alpha.62** (2026-12-07): newer OpenAI models with an API key
 
-- **`/engines` is now a list to pick from.** Move with ↑/↓, press Enter, and the prompt starts with "Use the Typst engine to make a PDF: " (or the Remotion one for a video): you type only what you want made. Each row says whether the engine is installed, or how big it is to download.
-- `/engines install`, `update` and `remove NAME` work as before.
+- **gpt-6.2-sol and other newer OpenAI models now work with `OPENAI_API_KEY`.** They refused tools together with a reasoning effort ("Function tools with reasoning_effort are not supported"); rak now sends OpenAI's own API the way your ChatGPT plan already went (the Responses API), so tools and effort work together.
+- A refused key says to check it with `rak keys set OPENAI_API_KEY`. The `openai` provider at another address (a proxy, Azure) works as before.
 
 <details>
 <summary><b>Earlier releases</b></summary>
+
+- **alpha.61:** `/engines` is a list to pick from: Enter starts the prompt with "Use the Typst engine to make a PDF: " (or Remotion for a video), and each row says whether the engine is installed or how big it is.
 
 - **alpha.60:** PDFs with Typst: ask for a report, CV, invoice or letter and rak writes it in Typst and compiles a PDF, Arabic and right-to-left included; Typst (about 45 MB) is downloaded once, after asking, and checked against its SHA-256.
 - **alpha.59:** videos with Remotion: ask for one and rak writes it as React code and renders an MP4 in your project; the engine is downloaded once, after asking, and shared by every project (`/engines`).
@@ -305,7 +307,7 @@ The tasks are easy: a perfect score says the pipeline works, not how rak ranks. 
 
 | Guide | What's in it |
 |---|---|
-| [The rak Manual (PDF)](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) | The whole of rak step by step in 85 pages, for alpha.61: install, the chat, providers, project notes, your own tools, skills, MCP servers, helpers, talk mode and your phone |
+| [The rak Manual (PDF)](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) | The whole of rak step by step in 85 pages, for alpha.62: install, the chat, providers, project notes, your own tools, skills, MCP servers, helpers, talk mode and your phone |
 | [Using rak](docs/usage.md) | Setup, the chat and its commands, every command-line option, exit codes |
 | [Providers and models](docs/providers.md) | The providers (five tested, more upcoming), signing in with ChatGPT, choosing a model, keys, fallback, prompt caching |
 | [Tools and large projects](docs/tools.md) | Every tool, tools of your own, the write check, working on big codebases |

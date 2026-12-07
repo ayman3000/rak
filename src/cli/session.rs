@@ -328,6 +328,15 @@ pub fn effort_for(o: &Options, backend: &Backend, model: &str) -> Option<String>
     o.effort.clone()
 }
 
+/// Pure — unit-tested. The API key, when the backend is OpenAI's own API:
+/// that goes by the Responses route (see chatgpt/mod.rs). Another address
+/// for the openai provider (a proxy, Azure) keeps chat completions.
+pub fn responses_key(backend: &Backend) -> Option<String> {
+    let official =
+        backend.provider.as_deref() == Some("openai") && backend.base_url.trim_end_matches('/') == rak::chatgpt::DEFAULT_BASE_URL;
+    backend.api_key.clone().filter(|_| official)
+}
+
 pub fn make_provider(o: &Options, backend: &Backend, model: &str, stop: &Stop) -> Box<dyn Model + Send> {
     if backend.anthropic {
         let mut provider = Anthropic::new(&backend.base_url, backend.api_key.clone().unwrap_or_default(), model);
@@ -342,6 +351,15 @@ pub fn make_provider(o: &Options, backend: &Backend, model: &str, stop: &Stop) -
         let mut provider = rak::chatgpt::ChatGpt::new(&backend.base_url, model);
         provider.effort = effort_for(o, backend, model);
         provider.effort_optional = o.effort_auto;
+        provider.stop = stop.clone();
+        return Box::new(provider);
+    }
+    if let Some(key) = responses_key(backend) {
+        // OpenAI's own API takes tools with an effort only on /v1/responses.
+        let mut provider = rak::chatgpt::ChatGpt::with_api_key(&backend.base_url, model, key);
+        provider.effort = effort_for(o, backend, model);
+        provider.effort_optional = o.effort_auto;
+        provider.max_tokens = o.max_tokens;
         provider.stop = stop.clone();
         return Box::new(provider);
     }
@@ -1648,6 +1666,20 @@ pub fn outcome_name(outcome: &Outcome) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_openai_s_own_api_goes_by_the_responses_route() {
+        let backend = |provider: &str, url: &str| super::Backend {
+            provider: Some(provider.into()),
+            anthropic: false,
+            chatgpt: false,
+            base_url: url.into(),
+            api_key: Some("k".into()),
+        };
+        assert_eq!(super::responses_key(&backend("openai", "https://api.openai.com/v1/")).as_deref(), Some("k"));
+        assert_eq!(super::responses_key(&backend("openai", "https://my-proxy.example/v1")), None, "another address keeps chat completions");
+        assert_eq!(super::responses_key(&backend("openrouter", "https://api.openai.com/v1")), None);
+    }
+
     #[test]
     fn an_unknown_model_says_how_to_find_the_right_name_and_other_errors_are_left_alone() {
         let ollama = "the model server answered 404: model 'kimi-k2.6:cloud' not found";

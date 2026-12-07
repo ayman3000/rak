@@ -24,6 +24,12 @@
 //!
 //! The agent keeps its conversation in chat-completions shape; `to_input`
 //! turns it into this API's items on every request.
+//!
+//! **An OpenAI API key takes the same route** (`ChatGpt::with_api_key`): the
+//! newer OpenAI models refuse tools together with a reasoning effort on
+//! /v1/chat/completions (400, "use /v1/responses"), and this file already
+//! speaks /v1/responses. The key is sent in place of the sign-in's token,
+//! and refusals name the API key instead of the sign-in.
 
 pub mod auth;
 
@@ -51,8 +57,15 @@ pub struct ChatGpt {
     pub stall_base: Duration,
     /// Where the sign-in is kept; None: nowhere to keep one (no home folder).
     pub account_file: Option<PathBuf>,
-    /// A token to send as it is, for tests: no sign-in file is read.
+    /// A token to send as it is (an API key, or one for tests): no sign-in
+    /// file is read.
     pub fixed_token: Option<String>,
+    /// The token is an OpenAI API key, not a ChatGPT sign-in: refusals say
+    /// so, and a reply cap may be sent.
+    pub by_key: bool,
+    /// Sent as `max_output_tokens`, with an API key only (the plan route
+    /// refuses a reply cap).
+    pub max_tokens: Option<u64>,
     /// Random, one per model object: keeps a conversation's requests on the
     /// same prompt cache (see the top of this file).
     session: String,
@@ -74,10 +87,21 @@ impl ChatGpt {
             stop: Stop::new(),
             account_file: auth::file(),
             fixed_token: None,
+            by_key: false,
+            max_tokens: None,
             session: auth::random_token(),
             clients: Default::default(),
             listed: Default::default(),
         }
+    }
+
+    /// OpenAI's API with a key: the same Responses route, billed to the key.
+    pub fn with_api_key(base_url: &str, model: &str, key: String) -> Self {
+        let mut model = ChatGpt::new(base_url, model);
+        model.fixed_token = Some(key);
+        model.by_key = true;
+        model.account_file = None;
+        model
     }
 
     fn token(&self, refused: Option<&str>) -> Result<String, String> {
@@ -109,6 +133,9 @@ impl ChatGpt {
         if let Some(effort) = &self.effort {
             body["reasoning"] = json!({ "effort": effort });
         }
+        if let (true, Some(max)) = (self.by_key, self.max_tokens) {
+            body["max_output_tokens"] = json!(max);
+        }
         body
     }
 
@@ -128,7 +155,7 @@ impl ChatGpt {
                 let text = response.into_string().unwrap_or_default();
                 let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
                 let (error_code, message) = error_parts(&body, &text);
-                Err((Some(code), refusal(Some(code), error_code.as_deref(), &message)))
+                Err((Some(code), refusal_for(self.by_key, Some(code), error_code.as_deref(), &message)))
             }
             Err(ureq::Error::Transport(t)) => Err((None, ModelError::Retryable(format!("could not reach {url}: {t}")))),
         }
@@ -203,7 +230,7 @@ impl Model for ChatGpt {
             Err((_, error)) => return Err(error),
         };
         let mut lines = std::io::BufReader::new(response.into_reader());
-        let mut stream = Stream::default();
+        let mut stream = Stream { by_key: self.by_key, ..Stream::default() };
         let mut line = String::new();
         loop {
             if self.stop.requested() {
@@ -299,9 +326,15 @@ fn error_parts(body: &Value, raw: &str) -> (Option<String>, String) {
 /// Pure — unit-tested. A refusal as the error the agent acts on. The words
 /// matter: fallback.rs reads them (a "quota" is not retried, a 429 is).
 pub fn refusal(status: Option<u16>, code: Option<&str>, message: &str) -> ModelError {
+    refusal_for(false, status, code, message)
+}
+
+/// Pure — unit-tested. `refusal`, for a sign-in or (`by_key`) an API key.
+pub fn refusal_for(by_key: bool, status: Option<u16>, code: Option<&str>, message: &str) -> ModelError {
+    let api = if by_key { "the OpenAI API" } else { "the ChatGPT API" };
     let answered = match status {
-        Some(status) => format!("the ChatGPT API answered {status}"),
-        None => "the ChatGPT API stopped the answer".to_string(),
+        Some(status) => format!("{api} answered {status}"),
+        None => format!("{api} stopped the answer"),
     };
     match code {
         // The plan's own limit or the cap set for rak: waiting a few seconds
@@ -324,7 +357,11 @@ pub fn refusal(status: Option<u16>, code: Option<&str>, message: &str) -> ModelE
                 Some(code) => format!("{answered}: {message} [{code}]"),
                 None => format!("{answered}: {message}"),
             };
-            let text = if status == Some(401) { format!("{text}. Run `rak login chatgpt` again") } else { text };
+            let text = match (status, by_key) {
+                (Some(401), false) => format!("{text}. Run `rak login chatgpt` again"),
+                (Some(401), true) => format!("{text}. Check the key: `rak keys set OPENAI_API_KEY`"),
+                _ => text,
+            };
             match status {
                 Some(408 | 429) => ModelError::Retryable(text),
                 Some(s) if s >= 500 => ModelError::Retryable(text),
@@ -433,6 +470,8 @@ pub struct Stream {
     pub finished: bool,
     /// Why the reply was cut short (`response.incomplete`).
     incomplete: Option<String>,
+    /// Refusals name the API key, not the sign-in (see `ChatGpt::by_key`).
+    pub by_key: bool,
 }
 
 impl Stream {
@@ -474,11 +513,11 @@ impl Stream {
             }
             "response.failed" => {
                 let error = &event["response"]["error"];
-                Err(refusal(None, error["code"].as_str(), error["message"].as_str().unwrap_or("the response failed")))
+                Err(refusal_for(self.by_key, None, error["code"].as_str(), error["message"].as_str().unwrap_or("the response failed")))
             }
             "error" => {
                 let error = if event["error"].is_object() { &event["error"] } else { &event };
-                Err(refusal(None, error["code"].as_str(), error["message"].as_str().unwrap_or("an error with no message")))
+                Err(refusal_for(self.by_key, None, error["code"].as_str(), error["message"].as_str().unwrap_or("an error with no message")))
             }
             _ => Ok(None),
         }
@@ -592,6 +631,17 @@ mod tests {
             body["tools"],
             json!([{ "type": "function", "name": "read_file", "description": "Reads.", "parameters": { "type": "object" }, "strict": false }])
         );
+    }
+
+    #[test]
+    fn an_api_key_is_sent_as_it_is_and_may_cap_the_reply() {
+        let mut m = ChatGpt::with_api_key("https://api.openai.com/v1", "gpt-test", "sk-test".into());
+        assert_eq!(m.token(None).unwrap(), "sk-test", "no sign-in file is read");
+        m.max_tokens = Some(500);
+        assert_eq!(m.request_body(&[json!({ "role": "user", "content": "hi" })], &[])["max_output_tokens"], 500);
+        let mut plan = model();
+        plan.max_tokens = Some(500);
+        assert!(plan.request_body(&[], &[]).get("max_output_tokens").is_none(), "the plan route refuses a reply cap");
     }
 
     #[test]
@@ -725,6 +775,11 @@ mod tests {
         assert_eq!(classify(&signed_out), Failure::Config);
         let not_eligible = refusal(Some(403), Some("subscription_sharing_user_not_eligible"), "workspace policy");
         assert_eq!(classify(&not_eligible), Failure::Config);
+        let by_key = refusal_for(true, Some(401), None, "bad key");
+        assert!(
+            matches!(&by_key, ModelError::Fatal(m) if m.starts_with("the OpenAI API answered 401") && m.contains("rak keys set OPENAI_API_KEY") && !m.contains("login"))
+        );
+        assert_eq!(classify(&by_key), Failure::Config);
         let unsupported = refusal(Some(400), Some("subscription_sharing_unsupported_capability"), "not supported (in `tools`)");
         assert!(
             matches!(&unsupported, ModelError::Fatal(m) if m.contains("[subscription_sharing_unsupported_capability]") && m.contains("`tools`"))
