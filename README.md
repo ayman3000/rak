@@ -39,15 +39,16 @@ curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh | sh
 
 ## What's new
 
-**v0.1.0-alpha.59** (2026-12-06): videos with Remotion, and /engines
+**v0.1.0-alpha.60** (2026-12-07): PDFs with Typst
 
-- **Ask for a video** ("a 6-second intro for my app, with an Arabic line under the name") and rak writes it with [Remotion](https://www.remotion.dev), checks a frame, and renders an MP4 in your project's `video/` folder.
-- **Downloaded once, shared by every project.** The first time, rak asks before downloading the engine (about 630 MB, needs Node.js 18+); later videos reuse it, and your project gets no `node_modules`.
-- **`/engines`** lists the engines; `install`, `update` and `remove` do it by hand (`rak engines …` outside a chat). See the [command list](docs/usage.md#the-chat). Remotion is free for individuals and companies of up to 3 people.
+- **Ask for a PDF** ("a one-page invoice from Nile Studio to Ahmed Ali, with a thank-you line in Arabic") and rak writes it with [Typst](https://typst.app) in its own folder (`invoice/main.typ`), looks at a page, and compiles `invoice/main.pdf`. Reports, CVs, letters and books work the same way, Arabic and right-to-left text included.
+- **Small, and checked.** The first time, rak asks before downloading Typst (about 45 MB, nothing else needed); the download is checked against its SHA-256, and every project reuses it. Apache-2.0, free for everyone.
+- **Each engine asks only for itself.** Using an installed engine never asks; `/engines` lists Remotion and Typst, and `install`, `update` and `remove` take the name.
 
 <details>
 <summary><b>Earlier releases</b></summary>
 
+- **alpha.59:** videos with Remotion: ask for one and rak writes it as React code and renders an MP4 in your project; the engine is downloaded once, after asking, and shared by every project (`/engines`).
 - **alpha.58:** Esc stops a request; `/undo` takes back the last request's files; Ctrl-R searches your history; photos and files from your phone (`/file` sends one back); `/mic` to speak a request.
 - **alpha.57:** topics work when Telegram says they're off: rak tries the topic anyway, and shows Telegram's answer when it refuses (with the fix for "the chat is not a forum").
 - **alpha.56:** several chats on your phone, each in its own topic: turn on the bot's Threaded Mode and `/remote` in each folder opens a topic for it; topics are kept and reused, and one chat reads Telegram for all. See [Several chats at once](docs/remote.md#several-chats-at-once).
@@ -300,7 +301,7 @@ The tasks are easy: a perfect score says the pipeline works, not how rak ranks. 
 
 | Guide | What's in it |
 |---|---|
-| [The rak Manual (PDF)](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) | The whole of rak step by step in 84 pages, for alpha.59: install, the chat, providers, project notes, your own tools, skills, MCP servers, helpers, talk mode and your phone |
+| [The rak Manual (PDF)](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) | The whole of rak step by step in 85 pages, for alpha.60: install, the chat, providers, project notes, your own tools, skills, MCP servers, helpers, talk mode and your phone |
 | [Using rak](docs/usage.md) | Setup, the chat and its commands, every command-line option, exit codes |
 | [Providers and models](docs/providers.md) | The sixteen providers, signing in with ChatGPT, choosing a model, keys, fallback, prompt caching |
 | [Tools and large projects](docs/tools.md) | Every tool, tools of your own, the write check, working on big codebases |
