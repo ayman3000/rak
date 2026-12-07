@@ -622,7 +622,7 @@ pub fn run(mut o: Options) -> i32 {
             tools.push(Box::new(rak::skills::save::SaveSkill::new(skills.clone(), skill_folders[0].clone(), user)));
         }
     }
-    // Engines (videos with Remotion), kept in one place for every project.
+    // Engines (videos with Remotion, PDFs with Typst), kept in one place for every project.
     // Downloading one changes the machine, so read-only leaves it out.
     if let Some(home) = rak::engines::home().filter(|_| !o.read_only && allowed("use_engine")) {
         let say = std::sync::Arc::new(move |line: &str| eprintln!("{}", paint(err_color, Style::Dim, line)));

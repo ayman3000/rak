@@ -1056,7 +1056,7 @@ impl Agent {
         self.tool_calls += 1;
         (self.on_event)(&Event::ToolStarted { name, args: &args });
 
-        if tool.needs_approval() && (self.approve)(name, &args) == Approval::No {
+        if tool.needs_approval_for(&args) && (self.approve)(name, &args) == Approval::No {
             *refused = Some(name.to_string());
             (self.on_event)(&Event::ToolFinished { name, ok: false, denied: true, text: &self.refusal_note, millis: 0 });
             return (false, self.refusal_note.clone(), None);

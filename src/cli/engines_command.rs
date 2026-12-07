@@ -17,9 +17,10 @@ rak engines — big tools downloaded once and used from every project
 
 ENGINES
   remotion   videos written as React code (needs Node.js 18+, about 630 MB)
+  typst      PDF documents: reports, CVs, invoices, letters, books (about 45 MB)
 
 They are kept in ~/.local/share/rak/engines (RAK_ENGINES_DIR to change it).
-A video's code and the finished files stay in your project's folder.
+What you make (a video's code, a document) stays in your project's folder.
 ";
 
 /// Never returns.
@@ -76,7 +77,7 @@ pub fn command(args: &str, color: bool, stop: &Stop) -> bool {
                 println!("    {}", dim(e.what));
             }
             println!("{}", dim(&format!("Kept in {}, for every project. /engines install|update|remove NAME", home.display())));
-            println!("{}", dim("Ask for a video and the agent uses Remotion; the first time it asks to download it."));
+            println!("{}", dim("Ask for a video or a PDF and the agent uses its engine; the first time, it asks to download it."));
             true
         }
         "install" | "update" => {

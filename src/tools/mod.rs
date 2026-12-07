@@ -58,6 +58,11 @@ pub trait Tool {
     fn needs_approval(&self) -> bool {
         false
     }
+    /// Whether this call needs a yes; most tools answer the same for every
+    /// call (use_engine asks only when its engine must be downloaded).
+    fn needs_approval_for(&self, _args: &Value) -> bool {
+        self.needs_approval()
+    }
     fn run(&self, args: &Value) -> ToolResult;
     /// True when several calls of this tool from one reply should go to
     /// `run_together` (delegate's helpers run in parallel).
