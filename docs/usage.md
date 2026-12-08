@@ -88,6 +88,7 @@ Started without a task, rak opens a chat:
 - **Long lines break at words**, not in the middle of one, and a wrapped bullet continues under its own text. Code is left exactly as written.
 - **`Thinking… 12s` while the model works.** When a request has been out for a second and nothing is arriving yet, one dim line counts the seconds; it goes the moment the answer or a tool line appears. A wait of five seconds or more leaves `Thought for 14s` behind. Only on a terminal: never in a pipe, a file or `--json`.
 - **Esc stops a request** (the answer being written, or a running command) and keeps the chat; Ctrl-C does the same, and a second Ctrl-C quits. Keys typed while a request runs wait for the next prompt.
+- **A guess of your next request.** After each request, a small call to the same model (at low effort, in the background) guesses what you'll type next and shows it dim in the empty prompt, for example `please fix it` after a bug report. Tab (or →) takes it, Enter then sends it; typing anything else hides it. It costs about one short call per request, counted in the chat's tokens; `--no-suggest` turns it off.
 - **History** is kept between runs (↑ and ↓). **Ctrl-R searches it**: type part of an earlier line and the newest one with it shows; Ctrl-R again goes further back, Enter runs it, an arrow or another key keeps it to edit, Esc puts back what you had. Pasted text keeps its line breaks; a line ending in `\` continues on the next.
 - **After each request** a line shows turns, tool calls (a helper's counted apart: `3 tool calls (+14 in helpers)`), tokens in and out, how many came from the cache, and the time.
 
@@ -148,6 +149,7 @@ Started without a task, rak opens a chat:
 | `--add-dir PATH` | Let file tools reach this folder too, besides the project (repeatable). In a chat: `/add-dir PATH`. |
 | `--any-path` | Let file tools reach outside the project folder. |
 | `--no-mcp`, `--no-skills`, `--no-memory`, `--no-notes` | Leave out MCP servers, skills, memory notes, or the after-request notes update. |
+| `--no-suggest` | Don't guess the next request in a chat's prompt. |
 | `--talk`, `--name NAME`, `--role TEXT`, `--talk-limit N` | [Talk mode](talk.md): this session joins the folder's room, where several rak sessions message each other. Any of the four turns it on. `--role builder` and `--role reviewer` give the agent that job. |
 | `--trust` | Use this folder's own `.rak/` settings and `.env` this run, as if trusted (see [Safety](safety.md)). |
 | `--tools LIST` | Only these tools, comma-separated (`--tools read_file,search_files,code_map`); MCP tools by their `server__tool` name. `--tools none` sends no tools at all: for a model that can't call tools, or a plain question for less (a one-word question measured 2,232 input tokens with every tool and 256 with none, kimi-k2.6:cloud). A name that matches no tool is said at the start. The list holds for helper agents too: a tool left out is not reachable through `delegate`. |

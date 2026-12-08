@@ -89,6 +89,8 @@ pub struct Session {
     pub project_key: String,
     pub chat_id: String,
     pub todo: rak::tools::todo::TodoList,
+    /// The next request, guessed in the background after each one in a chat.
+    pub suggestion: std::sync::Arc<std::sync::Mutex<rak::suggest::Suggestion>>,
     /// The model delegate's helpers use, and what they spent since it was last counted.
     pub helper_model: Rc<RefCell<(Backend, String, usize)>>,
     /// The reasoning effort helpers use, kept up to date by /effort.
@@ -916,6 +918,7 @@ pub fn run(mut o: Options) -> i32 {
         project_key: rak::sessions::project_key(&ctx.cwd),
         chat_id: rak::sessions::new_id(),
         todo,
+        suggestion: Default::default(),
         helper_model,
         helper_effort,
         helper_usage,
@@ -1522,7 +1525,41 @@ pub fn with_next_step(problem: &str, chat: bool) -> String {
     }
 }
 
+/// In a chat, the next request is guessed in the background with a small
+/// call to the chat's model, at low effort; the prompt shows it when it comes.
+fn start_suggestion(s: &Session, task: &str, answer: &str) {
+    if !s.ui.borrow().chat || s.o.no_suggest || answer.trim().is_empty() {
+        return;
+    }
+    let slot = s.suggestion.clone();
+    if let Ok(mut now) = slot.lock() {
+        now.text = None;
+        now.pending = true;
+    }
+    let (backend, model, _) = s.helper_model.borrow().clone();
+    let mut o = s.o.clone();
+    (o.effort, o.effort_auto) = (Some("low".to_string()), true);
+    let mut provider = make_provider(&o, &backend, &model, &rak::interrupt::Stop::new());
+    let prompt = rak::suggest::prompt(task, answer);
+    std::thread::spawn(move || {
+        let reply = provider.chat(&[json!({ "role": "user", "content": prompt })], &[]).ok();
+        if let Ok(mut now) = slot.lock() {
+            if let Some(reply) = &reply {
+                now.usage.add(reply.usage);
+                now.text = rak::suggest::parse(&reply.content);
+            }
+            now.pending = false;
+        }
+    });
+}
+
 pub fn run_one(s: &mut Session, task: &str) -> Outcome {
+    // A guess not taken is gone; what guessing spent counts from here.
+    if let Ok(mut guess) = s.suggestion.lock() {
+        guess.text = None;
+        let spent = std::mem::take(&mut guess.usage);
+        s.agent.usage.add(spent);
+    }
     finish_mcp(s);
     join_signed_in(s);
     let started = Instant::now();
@@ -1548,6 +1585,9 @@ pub fn run_one(s: &mut Session, task: &str) -> Outcome {
     let fell_back_to: Vec<String> = s.agent.switches[switches_before..].to_vec();
     settle_fallback(s);
     update_notes(s, task, &answer, &outcome);
+    if matches!(outcome, Outcome::Done) {
+        start_suggestion(s, task, &answer);
+    }
     // What delegate's helpers and the vision model spent counts as this request's too.
     let helpers = s.helper_usage.take();
     s.agent.usage.add(helpers);

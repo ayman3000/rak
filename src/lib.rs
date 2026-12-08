@@ -30,6 +30,7 @@ pub mod sessions;
 pub mod skills;
 pub mod stall;
 pub mod stt;
+pub mod suggest;
 pub mod talk;
 pub mod text;
 pub mod tools;

@@ -80,6 +80,7 @@ BEHAVIOUR
                           none: no tools at all, just the model
       --no-memory         no notes from earlier sessions, and no `remember`
       --no-notes          don't update rak/journal.md and rak/roadmap.md after a request
+      --no-suggest        don't guess the next request in a chat's prompt (Tab takes the guess)
   -c, --continue          continue this folder's last chat (chats are saved
                           after every request; /resume lists them)
   -C, --cwd DIR           the project folder (default: where rak was started)
@@ -166,6 +167,8 @@ pub struct Options {
     pub trust: bool,
     pub no_memory: bool,
     pub no_notes: bool,
+    /// No guess of the next request in the prompt.
+    pub no_suggest: bool,
     pub continue_last: bool,
     pub cwd: Option<PathBuf>,
     /// Model calls allowed per request; None: 30 in a chat, no limit for a
@@ -261,6 +264,7 @@ pub fn parse_args(args: Vec<String>) -> Options {
         trust: false,
         no_memory: false,
         no_notes: false,
+        no_suggest: false,
         continue_last: false,
         cwd: None,
         max_turns: None,
@@ -330,6 +334,7 @@ pub fn parse_args(args: Vec<String>) -> Options {
             "--tools" => o.tools = Some(tool_list(&value("--tools"))),
             "--no-memory" => o.no_memory = true,
             "--no-notes" => o.no_notes = true,
+            "--no-suggest" => o.no_suggest = true,
             "-c" | "--continue" => o.continue_last = true,
             "-C" | "--cwd" => o.cwd = Some(PathBuf::from(value("--cwd"))),
             "--max-turns" => o.max_turns = Some(number::<usize>("--max-turns", value("--max-turns"))),

@@ -199,7 +199,8 @@ pub fn run(s: &mut Session, editor: &mut Editor) {
             editor.start_with(&text);
         }
         let mode = mode_label(s);
-        editor.set_footer(Some(Box::new(move |cols| welcome::input_footer(mode, cols, color))));
+        editor.set_footer(Some(Box::new(move |cols, guess| welcome::input_footer(mode, cols, guess, color))));
+        editor.set_ghost(Some(s.suggestion.clone()));
         let Some(mut line) = editor.read_line("❯ ", Style::C45, true) else { break };
         let from_phone = link.as_ref().is_some_and(|link| link.take_from_phone());
         if from_phone {

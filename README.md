@@ -30,7 +30,7 @@
 
 https://github.com/user-attachments/assets/f4240c81-fa2b-43c0-81f5-cdcfeb9a56ef
 
-📘 **New to rak?** Read [The rak Manual](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) (PDF, 85 pages, covers alpha.67): every feature step by step, from the first install to teams of agents.
+📘 **New to rak?** Read [The rak Manual](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) (PDF, 85 pages, covers alpha.68): every feature step by step, from the first install to teams of agents.
 
 rak is the cross-platform sibling of [sak](https://github.com/ayman3000/sak). sak is built on SwiftAgentKit and stays the Mac tool; rak carries the same prompt, the same tool designs and the same loop to Linux and macOS.
 
@@ -43,10 +43,12 @@ curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh | sh
 
 ## What's new
 
-**v0.1.0-alpha.67** (2026-12-08): the prompt sits in a frame, with the mode under it; your phone following a chat is no longer experimental; some fixes and enhancements.
+**v0.1.0-alpha.68** (2026-12-08): rak guesses your next request and shows it dim in the prompt: Tab takes it, Enter sends it.
 
 <details>
 <summary><b>Earlier releases</b></summary>
+
+- **alpha.67:** the prompt sits in a frame, with the mode under it; your phone following a chat is no longer experimental; some fixes and enhancements.
 
 - **alpha.66:** `rak/where.md` remembers where things are in your project, so the next session goes straight there instead of searching again.
 
@@ -248,6 +250,7 @@ Everything rak does, grouped by what it is for. The details are in the [docs](#d
 
 - **Answers as they are written,** with Markdown drawn as headings, bullets, code and aligned tables, and long lines broken at words.
 - **`Thinking… 12s`** while the model works and nothing is arriving yet, so a silent model never looks stuck.
+- **It guesses your next request.** After each answer the likely next request shows dim in the prompt; Tab takes it, Enter sends it (`--no-suggest` turns it off).
 - **A framed prompt:** a status line above it (the model, how full its context is, the folder and branch) and, while you type, a rule and a line with the mode and a few keys under it.
 - **`/` for every command,** in a menu that narrows as you type. Each has a short hint, and the one you're on shows its fuller help with an example, so there's nothing to remember. `/model` and `/provider` pick from lists.
 - **Esc (or Ctrl-C) stops a request** and keeps the chat. History is kept between runs; Ctrl-R searches it.
@@ -314,7 +317,7 @@ The tasks are easy: a perfect score says the pipeline works, not how rak ranks. 
 
 | Guide | What's in it |
 |---|---|
-| [The rak Manual (PDF)](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) | The whole of rak step by step in 85 pages, for alpha.67: install, the chat, providers, project notes, your own tools, skills, MCP servers, helpers, talk mode and your phone |
+| [The rak Manual (PDF)](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) | The whole of rak step by step in 85 pages, for alpha.68: install, the chat, providers, project notes, your own tools, skills, MCP servers, helpers, talk mode and your phone |
 | [Using rak](docs/usage.md) | Setup, the chat and its commands, every command-line option, exit codes |
 | [Providers and models](docs/providers.md) | The providers (seven tested, more upcoming), signing in with ChatGPT, choosing a model, keys, fallback, prompt caching |
 | [Tools and large projects](docs/tools.md) | Every tool, tools of your own, the write check, working on big codebases |

@@ -5,10 +5,11 @@
 //! draw) are separate from the part that touches the terminal, and tested.
 
 use super::menu::{self, Command};
-use super::style::{char_width, paint, Style};
+use super::style::{char_width, cut, paint, Style};
 use super::term;
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Key {
@@ -327,6 +328,10 @@ pub fn decode_entry(line: &str) -> String {
 
 const HISTORY_KEPT: usize = 1000;
 
+/// Rows under the line being typed, given the screen's width and whether a
+/// guess is shown.
+pub type Footer = Box<dyn Fn(usize, bool) -> Vec<String>>;
+
 pub struct Editor {
     history: Vec<String>,
     history_file: Option<PathBuf>,
@@ -340,7 +345,10 @@ pub struct Editor {
     wake: Option<Box<dyn FnMut() -> Option<String>>>,
     /// Rows drawn under the line while it is typed (a rule and a hint), given
     /// the screen's width; gone once the line is entered.
-    footer: Option<Box<dyn Fn(usize) -> Vec<String>>>,
+    footer: Option<Footer>,
+    /// The next request, guessed in the background: shown dim in the empty
+    /// line, taken with Tab (or →).
+    ghost: Option<Arc<Mutex<rak::suggest::Suggestion>>>,
 }
 
 impl Editor {
@@ -350,7 +358,7 @@ impl Editor {
             .and_then(|f| std::fs::read_to_string(f).ok())
             .map(|text| text.lines().filter(|l| !l.is_empty()).map(decode_entry).collect())
             .unwrap_or_default();
-        Editor { history, history_file, commands, color, starts_with: None, wake: None, footer: None }
+        Editor { history, history_file, commands, color, starts_with: None, wake: None, footer: None, ghost: None }
     }
 
     /// The next line read begins with this text, the cursor after it.
@@ -363,9 +371,19 @@ impl Editor {
         self.wake = wake;
     }
 
-    /// The rows under the line being typed from here on (None: nothing).
-    pub fn set_footer(&mut self, footer: Option<Box<dyn Fn(usize) -> Vec<String>>>) {
+    /// The rows under the line being typed from here on (None: nothing),
+    /// given the screen's width and whether a guess is shown.
+    pub fn set_footer(&mut self, footer: Option<Footer>) {
         self.footer = footer;
+    }
+
+    /// Where the guessed next request comes from (None: no guesses).
+    pub fn set_ghost(&mut self, ghost: Option<Arc<Mutex<rak::suggest::Suggestion>>>) {
+        self.ghost = ghost;
+    }
+
+    fn ghost_now(&self) -> (Option<String>, bool) {
+        self.ghost.as_ref().and_then(|g| g.lock().ok().map(|g| (g.text.clone(), g.pending))).unwrap_or_default()
     }
 
     /// The "/" menu's commands from here on (the skills come and go in a chat).
@@ -449,11 +467,22 @@ impl Editor {
             // While more input is already waiting (a paste), don't draw every step.
             let (cols, rows) = term::size();
             let waiting = pasting && peek();
+            // The guessed next request, in an empty line (in colour only, so
+            // it never looks typed). Still coming: the wait below redraws.
+            let (guess, guess_pending) =
+                if with_menu && self.color && searching.is_none() && !pasting { self.ghost_now() } else { (None, false) };
+            let ghost = guess.filter(|_| buffer.chars.is_empty());
             if !waiting {
-                let mut under = self.footer.as_ref().map(|footer| footer(cols)).unwrap_or_default();
+                let mut under = self.footer.as_ref().map(|footer| footer(cols, ghost.is_some())).unwrap_or_default();
                 let room = rows.saturating_sub(4 + under.len()).clamp(3, menu::MAX_ROWS);
                 under.extend(menu::rows(&matches, selected, cols, room, self.color));
-                let (bytes, now) = frame(&prompt, prompt_width, &buffer, false, &under, cols, row);
+                // Written after the prompt but not counted in its width, so the
+                // cursor stays at the start of the empty line, on the guess.
+                let shown = match &ghost {
+                    Some(text) => format!("{prompt}{}", paint(true, Style::Dim, &cut(text, cols.saturating_sub(prompt_width + 1)))),
+                    None => prompt.clone(),
+                };
+                let (bytes, now) = frame(&shown, prompt_width, &buffer, false, &under, cols, row);
                 row = now;
                 let _ = out.write_all(bytes.as_bytes());
                 let _ = out.flush();
@@ -461,13 +490,21 @@ impl Editor {
 
             // While nothing is typed, a line from the phone may come instead;
             // what was half typed here is kept for the next prompt.
-            if let Some(wake) = self.wake.as_mut() {
+            if self.wake.is_some() || guess_pending {
                 let mut came = None;
+                let mut guessed = false;
                 while !wait_for_key(250) {
-                    if let Some(text) = wake() {
+                    if let Some(text) = self.wake.as_mut().and_then(|wake| wake()) {
                         came = Some(text);
                         break;
                     }
+                    if guess_pending && !self.ghost_now().1 {
+                        guessed = true;
+                        break;
+                    }
+                }
+                if guessed {
+                    continue; // drawn again, with the guess
                 }
                 if let Some(text) = came {
                     if !buffer.chars.is_empty() {
@@ -574,6 +611,7 @@ impl Editor {
                     }
                     None => {}
                 },
+                Key::Tab | Key::Right if ghost.is_some() => buffer.set(ghost.as_deref().unwrap_or_default()),
                 Key::Tab => {
                     // The "/word" becomes the selected command (and a space,
                     // when the command takes arguments).

@@ -125,14 +125,21 @@ pub fn panel(info: &Info, requested: usize, color: bool) -> Vec<String> {
 /// The two rows under the line being typed, closing the box the status rule
 /// opens: a rule, then the mode and a few keys. Cut to fit; never wider than
 /// the screen, so the editor can count its rows.
-pub fn input_footer(mode: &str, cols: usize, color: bool) -> Vec<String> {
+pub fn input_footer(mode: &str, cols: usize, guess: bool, color: bool) -> Vec<String> {
     let cols = cols.max(20);
     let rule = rendered(&[span("─".repeat(cols), &[Style::C37])], color);
     let mode_style: &[Style] = if mode.starts_with("auto") { &[Style::Yellow] } else { &[Style::Dim] };
     let mut hint: Line = vec![
         span("  ", &[]),
         span(mode, mode_style),
-        span(" · / for commands · Ctrl-R history · \\ at the end for a new line", &[Style::Dim]),
+        span(
+            if guess {
+                " · Tab takes the suggestion · / for commands · Ctrl-R history"
+            } else {
+                " · / for commands · Ctrl-R history · \\ at the end for a new line"
+            },
+            &[Style::Dim],
+        ),
     ];
     if width(&hint) > cols - 1 {
         hint = fitted(&hint, cols - 1);
@@ -352,7 +359,7 @@ mod tests {
     #[test]
     fn the_footer_under_the_input_fits_the_screen() {
         for cols in [20, 50, 120] {
-            let rows = super::input_footer("auto mode", cols, false);
+            let rows = super::input_footer("auto mode", cols, cols == 50, false);
             assert_eq!(rows.len(), 2);
             assert_eq!(super::text_width(&rows[0]), cols);
             assert!(super::text_width(&rows[1]) < cols);
