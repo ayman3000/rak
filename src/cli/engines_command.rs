@@ -65,6 +65,14 @@ pub fn command(args: &str, color: bool, stop: &Stop) -> bool {
     };
     match action {
         "list" | "ls" => {
+            // Broken between words to the screen's width, each line indented,
+            // so a long line doesn't wrap at the edge and leave a word alone.
+            let cols = super::term::size().0.max(40);
+            let say = |indent: usize, text: &str| {
+                for line in super::menu::wrapped(text, cols - 1 - indent, usize::MAX) {
+                    println!("{}{}", " ".repeat(indent), dim(&line));
+                }
+            };
             for e in engines::ENGINES {
                 let state = match e.installed(&home) {
                     Some(version) => {
@@ -74,10 +82,10 @@ pub fn command(args: &str, color: bool, stop: &Stop) -> bool {
                     None => dim(&format!("not installed ({} when downloaded)", e.disk)),
                 };
                 println!("  {}  {state}", paint(color, Style::Bold, e.name));
-                println!("    {}", dim(e.what));
+                say(4, e.what);
             }
-            println!("{}", dim(&format!("Kept in {}, for every project. /engines install|update|remove NAME", home.display())));
-            println!("{}", dim("Ask for a video or a PDF and the agent uses its engine; the first time, it asks to download it."));
+            say(2, &format!("Kept in {}, for every project. /engines install|update|remove NAME", home.display()));
+            say(2, "Ask for a video or a PDF and the agent uses its engine; the first time, it asks to download it.");
             true
         }
         "install" | "update" => {

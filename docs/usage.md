@@ -74,13 +74,15 @@ Started without a task, rak opens a chat:
 │ 16 tools · /help for commands · Esc stops a request · Ctrl-D quits           │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
-── kimi-k2.6:cloud · ctx 0/262K ▱▱▱▱▱▱▱▱▱▱ 0% · shop (main) · asks before changes
+── kimi-k2.6:cloud · ctx 0/262K ▱▱▱▱▱▱▱▱▱▱ 0% · shop (main) ──────────────────
 ❯ /mo
+───────────────────────────────────────────────────────────────────────────────
+  asks before changes · / for commands · Ctrl-R history · \ at the end for a new line
 ❯ /model [name]     show or switch the model (no name: pick from a list)
   /models           list the models the provider offers
 ```
 
-- **The rule above the prompt** shows the model, how full its context is, the folder and branch, and the mode.
+- **The rule above the prompt** shows the model, how full its context is, and the folder and branch. **The rule under it** closes the box while you type; the line below that shows the mode and a few keys. Both go away when you press Enter.
 - **Type `/`** for the commands. The list narrows as you type; ↑ and ↓ choose, Tab completes, Enter runs, Esc closes it. Each command has a short hint, and under the list the one you're on shows its fuller help with an example (a skill shows its whole description). `/help` prints the same.
 - **Answers appear as they are written**, with Markdown shown as headings, bullets, code and tables, and short formulas of common symbols drawn as characters (`$\rightarrow$` as →, `$n \times m$` as n × m). A table is drawn with aligned columns that fit the terminal, long cells wrapping inside their column.
 - **Long lines break at words**, not in the middle of one, and a wrapped bullet continues under its own text. Code is left exactly as written.

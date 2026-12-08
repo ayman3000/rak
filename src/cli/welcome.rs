@@ -122,6 +122,24 @@ pub fn panel(info: &Info, requested: usize, color: bool) -> Vec<String> {
     lines
 }
 
+/// The two rows under the line being typed, closing the box the status rule
+/// opens: a rule, then the mode and a few keys. Cut to fit; never wider than
+/// the screen, so the editor can count its rows.
+pub fn input_footer(mode: &str, cols: usize, color: bool) -> Vec<String> {
+    let cols = cols.max(20);
+    let rule = rendered(&[span("─".repeat(cols), &[Style::C37])], color);
+    let mode_style: &[Style] = if mode.starts_with("auto") { &[Style::Yellow] } else { &[Style::Dim] };
+    let mut hint: Line = vec![
+        span("  ", &[]),
+        span(mode, mode_style),
+        span(" · / for commands · Ctrl-R history · \\ at the end for a new line", &[Style::Dim]),
+    ];
+    if width(&hint) > cols - 1 {
+        hint = fitted(&hint, cols - 1);
+    }
+    vec![rule, rendered(&hint, color)]
+}
+
 /// The rule above each prompt: model, how full the context is, where you are.
 ///   ── kimi-k2.6:cloud · ctx 7.2K/262K ▰▱▱▱▱▱▱▱▱▱ 3% · rak (main) · asks before changes ────
 #[allow(clippy::too_many_arguments)]
@@ -164,10 +182,12 @@ pub fn status_rule(
         span(format!(" {}%", (fraction * 100.0).round() as usize), &[Style::Dim]),
         sep(),
         span(place, &[Style::Dim]),
-        sep(),
-        span(mode, if mode.starts_with("auto") { &[Style::Yellow] } else { &[Style::Dim] }),
-        span(" ", &[]),
     ]);
+    // The chat shows the mode under the line being typed (input_footer) instead.
+    if !mode.is_empty() {
+        line.extend([sep(), span(mode, if mode.starts_with("auto") { &[Style::Yellow] } else { &[Style::Dim] })]);
+    }
+    line.push(span(" ", &[]));
     if width(&line) >= total {
         line = fitted(&line, total);
     } else {
@@ -329,6 +349,17 @@ pub fn server_name(base_url: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_footer_under_the_input_fits_the_screen() {
+        for cols in [20, 50, 120] {
+            let rows = super::input_footer("auto mode", cols, false);
+            assert_eq!(rows.len(), 2);
+            assert_eq!(super::text_width(&rows[0]), cols);
+            assert!(super::text_width(&rows[1]) < cols);
+            assert!(rows[1].contains("auto mode"));
+        }
+    }
+
     use super::*;
 
     fn info() -> Info {
@@ -392,6 +423,7 @@ mod tests {
         assert!(status_rule("m", None, 0, 128_000, "rak", None, "read-only", 120, false).contains("▱▱▱▱▱▱▱▱▱▱ 0% · rak · read-only"));
         assert!(status_rule("m", Some("high"), 0, 128_000, "rak", None, "x", 120, false).contains("m · high effort · ctx 0/128K"));
         assert!(status_rule("m", None, 500_000, 128_000, "rak", None, "x", 120, false).contains("▰▰▰▰▰▰▰▰▰▰ 100%"));
+        assert!(!status_rule("m", None, 0, 128_000, "rak", None, "", 120, false).contains("rak · "));
     }
 
     #[test]

@@ -190,7 +190,7 @@ pub fn run(s: &mut Session, editor: &mut Editor) {
                 s.window,
                 &folder,
                 welcome::git_branch(&s.cwd).as_deref(),
-                mode_label(s),
+                "",
                 term::size().0,
                 color
             )
@@ -198,6 +198,8 @@ pub fn run(s: &mut Session, editor: &mut Editor) {
         if let Some(text) = s.next_line.take() {
             editor.start_with(&text);
         }
+        let mode = mode_label(s);
+        editor.set_footer(Some(Box::new(move |cols| welcome::input_footer(mode, cols, color))));
         let Some(mut line) = editor.read_line("❯ ", Style::C45, true) else { break };
         let from_phone = link.as_ref().is_some_and(|link| link.take_from_phone());
         if from_phone {
@@ -858,6 +860,7 @@ pub fn run_command(s: &mut Session, line: &str) -> bool {
         }
         "help" | "?" => {
             let columns = super::term::size().0.saturating_sub(20).max(30);
+            let wide = super::term::size().0.saturating_sub(3).max(30);
             for (usage, about) in commands::HELP {
                 println!("  {} {about}", paint(color, Style::Cyan, &pad(usage, 16)));
                 if let Some(more) = commands::more(usage.split(' ').next().unwrap_or(usage)) {
@@ -870,9 +873,20 @@ pub fn run_command(s: &mut Session, line: &str) -> bool {
             if !skills.is_empty() {
                 let names: Vec<&str> = skills.iter().map(|(command, _)| command.name.as_str()).collect();
                 println!("\n  {} run a skill by its name:", paint(color, Style::Cyan, &pad("/SKILL [request]", 16)));
-                println!("  {}", dim(&cut(&names.join("  "), 200)));
+                // Broken between names, not inside one.
+                for line in menu::wrapped(&names.join("   "), wide, 9) {
+                    println!("  {}", dim(&line));
+                }
             }
-            println!("{}", dim("\n  Esc (or Ctrl-C) stops a running request · ↑/↓ history · Ctrl-R searches it · / opens the command menu\n  Multi-line: end a line with \\ to continue it, or paste · Ctrl+V (or Alt+V) pastes an image"));
+            println!();
+            for text in [
+                "Esc (or Ctrl-C) stops a running request · ↑/↓ history · Ctrl-R searches it · / opens the command menu",
+                "Multi-line: end a line with \\ to continue it, or paste · Ctrl+V (or Alt+V) pastes an image",
+            ] {
+                for line in menu::wrapped(text, wide, 9) {
+                    println!("  {}", dim(&line));
+                }
+            }
         }
         "model" | "m" if !args.is_empty() => switch_model(s, args),
         "provider" if !args.is_empty() => switch_provider(s, args),

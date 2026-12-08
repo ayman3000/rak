@@ -338,6 +338,9 @@ pub struct Editor {
     /// Asked while the prompt waits for a key: a line from elsewhere (the
     /// phone, with /remote) is taken as if typed.
     wake: Option<Box<dyn FnMut() -> Option<String>>>,
+    /// Rows drawn under the line while it is typed (a rule and a hint), given
+    /// the screen's width; gone once the line is entered.
+    footer: Option<Box<dyn Fn(usize) -> Vec<String>>>,
 }
 
 impl Editor {
@@ -347,7 +350,7 @@ impl Editor {
             .and_then(|f| std::fs::read_to_string(f).ok())
             .map(|text| text.lines().filter(|l| !l.is_empty()).map(decode_entry).collect())
             .unwrap_or_default();
-        Editor { history, history_file, commands, color, starts_with: None, wake: None }
+        Editor { history, history_file, commands, color, starts_with: None, wake: None, footer: None }
     }
 
     /// The next line read begins with this text, the cursor after it.
@@ -358,6 +361,11 @@ impl Editor {
     /// What the prompt asks while it waits for a key (None: nothing).
     pub fn set_wake(&mut self, wake: Option<Box<dyn FnMut() -> Option<String>>>) {
         self.wake = wake;
+    }
+
+    /// The rows under the line being typed from here on (None: nothing).
+    pub fn set_footer(&mut self, footer: Option<Box<dyn Fn(usize) -> Vec<String>>>) {
+        self.footer = footer;
     }
 
     /// The "/" menu's commands from here on (the skills come and go in a chat).
@@ -442,8 +450,10 @@ impl Editor {
             let (cols, rows) = term::size();
             let waiting = pasting && peek();
             if !waiting {
-                let menu_rows = menu::rows(&matches, selected, cols, rows.saturating_sub(4).clamp(3, menu::MAX_ROWS), self.color);
-                let (bytes, now) = frame(&prompt, prompt_width, &buffer, false, &menu_rows, cols, row);
+                let mut under = self.footer.as_ref().map(|footer| footer(cols)).unwrap_or_default();
+                let room = rows.saturating_sub(4 + under.len()).clamp(3, menu::MAX_ROWS);
+                under.extend(menu::rows(&matches, selected, cols, room, self.color));
+                let (bytes, now) = frame(&prompt, prompt_width, &buffer, false, &under, cols, row);
                 row = now;
                 let _ = out.write_all(bytes.as_bytes());
                 let _ = out.flush();
