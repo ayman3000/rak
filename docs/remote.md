@@ -1,7 +1,4 @@
-# Your phone follows a chat (experimental)
-
-> [!WARNING]
-> **Experimental.** Tried with a real bot and phone, but still new: it may change and may have rough edges. Report what you find in an [issue](https://github.com/ayman3000/rak/issues).
+# Your phone follows a chat
 
 Start something in rak at your computer, walk away, and carry on from your phone through your own Telegram bot. It's the same chat, in the same folder, with the same rules: you see what rak is doing, answer its questions with a button, send the next request, or stop it. Back to the [README](../README.md).
 

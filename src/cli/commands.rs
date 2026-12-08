@@ -24,7 +24,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("/mic", "speak a request: it lands in the prompt to check"),
     ("/engines", "video and other engines, kept once for every project"),
     ("/talk", "who is in this folder's room"),
-    ("/remote", "(experimental) your phone follows this chat"),
+    ("/remote", "your phone follows this chat"),
     ("/clear", "start a fresh conversation"),
     ("/help", "this list"),
     ("/exit", "quit (or Ctrl-D)"),

@@ -106,7 +106,7 @@ TALK (several rak sessions in one folder, messaging each other)
   --name, --role and --talk-limit turn talk mode on. Start one session per
   agent, each in its own terminal; `rak talk log` shows the conversation.
 
-REMOTE (experimental: your phone follows a chat, through your Telegram bot)
+REMOTE (your phone follows a chat, through your Telegram bot)
       --remote            start a chat your phone follows: requests from the phone,
                           approvals with buttons there or here (the first counts);
                           /remote in a chat does the same. Never with -y.

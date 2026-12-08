@@ -12,7 +12,7 @@ use std::io::{BufRead, IsTerminal, Write};
 use std::time::{Duration, Instant};
 
 const HELP: &str = "\
-rak telegram — use rak from your phone, through your own Telegram bot (experimental)
+rak telegram — use rak from your phone, through your own Telegram bot
 
   rak keys set telegram     give your bot's token (make a bot with @BotFather)
   rak telegram setup        pair your phone with the bot (once)

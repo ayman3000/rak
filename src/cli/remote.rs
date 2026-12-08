@@ -807,7 +807,7 @@ Type a request, or /help."
         paint(
             color,
             Style::Dim,
-            &format!("(experimental) Your phone now follows this chat through @{}.{skipped_note} Questions go to both; the first answer counts. /remote off stops it.", link.bot)
+            &format!("Your phone now follows this chat through @{}.{skipped_note} Questions go to both; the first answer counts. /remote off stops it.", link.bot)
         )
     );
     let hint = if topics {
