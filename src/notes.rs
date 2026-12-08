@@ -8,6 +8,9 @@
 //!   rak/rules.md     the project's instructions (with AGENTS.md, CLAUDE.md),
 //!                    including an optional `## Gate` command
 //!   rak/memory.md    notes kept with `remember` (see memory.rs)
+//!   rak/where.md     where things are: one line each, a path and what is
+//!                    there, found by searching once so later sessions
+//!                    don't search again
 //!
 //! Every session starts with the instructions, project.md and the roadmap's
 //! working sections already in its prompt, so it does not spend its first
@@ -25,6 +28,11 @@ pub const ROADMAP: &str = "roadmap.md";
 pub const JOURNAL: &str = "journal.md";
 pub const ARCHIVE: &str = "journal-archive.md";
 pub const RULES: &str = "rules.md";
+pub const WHERE: &str = "where.md";
+/// Most lines where.md keeps: past this the oldest go.
+pub const WHERE_CAP: usize = 40;
+/// Looking calls (reads, searches) a request needs before where.md is updated.
+pub const LOOK_MIN: usize = 3;
 /// Most of one notes file put in a prompt.
 const READ_CAP: usize = 6_000;
 /// Most of one instruction file put in a prompt.
@@ -43,6 +51,8 @@ pub struct Snapshot {
     pub project: Option<String>,
     pub roadmap: Option<String>,
     pub journal: Option<String>,
+    /// where.md, as it is.
+    pub where_: Option<String>,
     /// (file name, text), each capped.
     pub instructions: Vec<(String, String)>,
 }
@@ -100,7 +110,7 @@ pub fn read(project: &Path) -> Snapshot {
             Some((rel.to_string(), capped))
         })
         .collect();
-    Snapshot { project: load(PROJECT), roadmap: load(ROADMAP), journal: load(JOURNAL), instructions }
+    Snapshot { project: load(PROJECT), roadmap: load(ROADMAP), journal: load(JOURNAL), where_: load(WHERE), instructions }
 }
 
 /// Pure — unit-tested. The roadmap without Done, which only grows and is
@@ -173,6 +183,168 @@ pub fn init_request(snapshot: &Snapshot) -> String {
     )
 }
 
+// MARK: - where.md
+
+/// Pure — unit-tested. The path a where.md line is about: the text after
+/// "- " up to the first ':', when it looks like a path (has '/' or '.').
+pub fn where_path(line: &str) -> Option<&str> {
+    let rest = line.trim().strip_prefix("- ")?;
+    let path = rest[..rest.find(':')?].trim().trim_matches('`');
+    (!path.is_empty() && !path.contains(' ') && (path.contains('/') || path.contains('.'))).then_some(path)
+}
+
+/// Pure — unit-tested. where.md's part of the system prompt: its lines,
+/// each whose path no longer exists marked so it isn't trusted.
+pub fn where_block(text: &str, exists: impl Fn(&str) -> bool) -> String {
+    let lines: Vec<String> = text
+        .lines()
+        .filter(|l| l.trim().starts_with("- "))
+        .map(|l| match where_path(l) {
+            Some(path) if !exists(path) => format!("{} (this path is gone: check before trusting it)", l.trim()),
+            _ => l.trim().to_string(),
+        })
+        .collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\n## rak/where.md — where things are in this project\nFound by earlier sessions. Use these before you \
+         search; if one turns out wrong, the notes update after this request fixes it.\n{}",
+        lines.join("\n")
+    )
+}
+
+/// One change to where.md.
+#[derive(Debug, Clone, PartialEq)]
+pub enum WhereEdit {
+    /// A line "- path: what is there"; one already about the same path is replaced.
+    Add(String),
+    /// Every line about this path goes.
+    Drop(String),
+}
+
+/// Pure — unit-tested. A line without "line 12", "(lines 40-52)", "around
+/// line 9": line numbers move, so where.md names functions instead.
+pub fn without_line_numbers(text: &str) -> String {
+    let words: Vec<&str> = text.split(' ').collect();
+    let number = |w: &str| {
+        let w = w.trim_matches(|c: char| matches!(c, '(' | ')' | ',' | '.' | ';'));
+        !w.is_empty() && w.chars().all(|c| c.is_ascii_digit() || c == '-' || c == '–')
+    };
+    let mut keep = vec![true; words.len()];
+    for i in 0..words.len() {
+        let word = words[i].trim_start_matches('(').to_lowercase();
+        if (word == "line" || word == "lines") && words.get(i + 1).is_some_and(|w| number(w)) {
+            keep[i] = false;
+            keep[i + 1] = false;
+            if i > 0 && ["at", "around", "on", "near", "from"].contains(&words[i - 1].to_lowercase().as_str()) {
+                keep[i - 1] = false;
+            }
+        }
+    }
+    let kept: Vec<&str> = words.iter().zip(&keep).filter(|(_, k)| **k).map(|(w, _)| *w).collect();
+    kept.join(" ").replace(" ,", ",").replace("  ", " ").trim().trim_end_matches(',').to_string()
+}
+
+/// Pure — unit-tested. A where.md edit from one line of the model's block.
+fn parse_where_edit(raw: &str) -> Option<WhereEdit> {
+    let line = raw.trim();
+    let upper = line.to_uppercase();
+    if let Some(rest) = upper.starts_with("ADD ").then(|| line[4..].trim()) {
+        let rest = rest.strip_prefix("- ").unwrap_or(rest);
+        let entry = format!("- {}", without_line_numbers(&crate::text::one_line(rest, 200)));
+        return where_path(&entry).is_some().then_some(WhereEdit::Add(entry));
+    }
+    if upper.starts_with("DROP ") {
+        let path = line[5..].trim().trim_matches('`');
+        return (!path.is_empty()).then(|| WhereEdit::Drop(path.to_string()));
+    }
+    None
+}
+
+/// Pure — unit-tested. The edits in a ```where block (none for NONE or no block).
+pub fn parse_where(reply: &str) -> Vec<WhereEdit> {
+    fenced(reply, "where").map(|b| b.lines().filter_map(parse_where_edit).collect()).unwrap_or_default()
+}
+
+/// Pure — unit-tested. where.md with the edits applied, the newest last and
+/// at most WHERE_CAP lines; how many lines were added and dropped.
+pub fn apply_where(edits: &[WhereEdit], old: Option<&str>) -> (String, usize, usize) {
+    let mut entries: Vec<String> = old.unwrap_or("").lines().map(str::trim).filter(|l| l.starts_with("- ")).map(String::from).collect();
+    let (mut added, mut dropped) = (0, 0);
+    for edit in edits {
+        match edit {
+            WhereEdit::Add(line) => {
+                if entries.iter().any(|e| norm(e) == norm(line)) {
+                    continue;
+                }
+                let path = where_path(line);
+                let before = entries.len();
+                entries.retain(|e| where_path(e) != path);
+                dropped += before - entries.len();
+                entries.push(line.clone());
+                added += 1;
+            }
+            WhereEdit::Drop(path) => {
+                let before = entries.len();
+                entries.retain(|e| where_path(e) != Some(path.as_str()));
+                dropped += before - entries.len();
+            }
+        }
+    }
+    let over = entries.len().saturating_sub(WHERE_CAP);
+    entries.drain(..over);
+    let text =
+        format!("# Where things are\n\nKept by rak: one line each, a path and what is there. Edit freely.\n\n{}\n", entries.join("\n"));
+    (text, added, dropped)
+}
+
+/// Pure — unit-tested. What the notes call is asked about where.md, given
+/// the looking calls of this request ("read_file src/a.rs").
+fn where_instructions(snapshot: &Snapshot, looked: &[String]) -> String {
+    let calls: Vec<String> = looked.iter().take(40).map(|c| format!("- {c}")).collect();
+    format!(
+        "## rak/where.md now\n{}\n\n## Reads and searches this request made\n{}\n\n\
+         rak/where.md tells later sessions where things are, so they don't search again. A ```where block lists its \
+         edits, one per line, or the single word NONE:\n  \
+         ADD - <path>: <what is there, in a few words>\n  \
+         DROP <path>   (a line that this request showed is wrong)\n\
+         Add a line only for something this request had to search for and found — a place a later request would \
+         need again, which the file names alone don't tell (where a check happens, where a value is set, how to run \
+         the tests). Use a path from the calls or the reply; never guess one. Name functions or \
+         sections, never line numbers (they move). At most 3 lines. Nothing obvious, \
+         nothing about this request's own changes.",
+        snapshot.where_.as_deref().unwrap_or("(empty)"),
+        calls.join("\n")
+    )
+}
+
+/// Pure — unit-tested. The prompt for a request that only looked (nothing
+/// changed) but searched enough to be worth keeping in where.md.
+pub fn where_prompt(snapshot: &Snapshot, request: &str, reply: &str, looked: &[String]) -> String {
+    format!(
+        "You keep a software project's notes current.\n\n## Last request\n{}\n\n## Final reply\n{}\n\n{}\n\n\
+         Reply with EXACTLY one fenced block, tagged ```where, and nothing else.",
+        request.chars().take(1_500).collect::<String>(),
+        reply.chars().take(3_000).collect::<String>(),
+        where_instructions(snapshot, looked)
+    )
+}
+
+/// Pure — unit-tested. Whether a call looks for something (a read or a
+/// search), and how to name it: "read_file src/a.rs".
+pub fn looking_call(name: &str, target: &str) -> Option<String> {
+    let looks = match name {
+        "read_file" | "search_files" | "list_dir" | "code_map" | "artifact_read" | "artifact_search" => true,
+        "run_shell" => {
+            let first = target.split_whitespace().next().unwrap_or("");
+            ["grep", "rg", "find", "ls", "cat", "head", "tail", "sed", "git"].contains(&first)
+        }
+        _ => false,
+    };
+    looks.then(|| format!("{name} {}", crate::text::one_line(target, 120)).trim().to_string())
+}
+
 // MARK: - After a request: the journal line and roadmap edits
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -211,6 +383,7 @@ pub enum Edit {
 pub struct Update {
     pub edits: Vec<Edit>,
     pub journal_line: String,
+    pub where_edits: Vec<WhereEdit>,
 }
 
 /// What a journal line records, from a fixed set so lines mean the same in
@@ -225,14 +398,19 @@ const KINDS: [(&str, &str); 6] = [
 ];
 
 /// Pure — unit-tested. The prompt for the small after-request call.
-pub fn update_prompt(snapshot: &Snapshot, request: &str, reply: &str, changed: &[String], now: &str) -> String {
+pub fn update_prompt(snapshot: &Snapshot, request: &str, reply: &str, changed: &[String], now: &str, looked: &[String]) -> String {
     let brief = snapshot.brief();
+    let (count, third) = if looked.len() >= LOOK_MIN {
+        ("three", format!("\n\n{}\nThe where block comes third.", where_instructions(snapshot, looked)))
+    } else {
+        ("two", String::new())
+    };
     let kinds: Vec<String> = KINDS.iter().map(|(k, m)| format!("{k} ({m})")).collect();
     format!(
         "You keep a software project's notes current. Below are the current notes, then what the person asked in the \
          last request and what the agent replied.\n\n{}\n\n## Last request\n{}\n\n## Final reply\n{}\n\n\
          ## Files this request wrote or edited (recorded by rak, not by the agent)\n{}\n\n\
-         Reply with EXACTLY two fenced blocks and nothing else. You do not rewrite the roadmap; you list edits and rak \
+         Reply with EXACTLY {count} fenced blocks and nothing else. You do not rewrite the roadmap; you list edits and rak \
          applies them. Nothing can be deleted.\n\
          First block, tagged ```edits — one edit per line, or the single word NONE:\n  \
          MOVE \"<a card's text, exactly as it appears in the roadmap>\" TO <Done|In progress|Next|Known issues>\n  \
@@ -243,7 +421,7 @@ pub fn update_prompt(snapshot: &Snapshot, request: &str, reply: &str, changed: &
          only what this request clearly revealed. Never invent details; if unsure, write NONE.\n\
          Second block, tagged ```journal: ONE line \"- {now} [<kind>] — <what was asked> → <what changed or was \
          decided>\", under 200 characters. If the request stopped early, say so plainly.\n\
-         <kind> is exactly one of: {}. Pick by what the request did, not its topic.",
+         <kind> is exactly one of: {}. Pick by what the request did, not its topic.{third}",
         if brief.is_empty() { "(no notes yet)".to_string() } else { brief },
         request.chars().take(1_500).collect::<String>(),
         reply.chars().take(3_000).collect::<String>(),
@@ -268,6 +446,7 @@ pub fn parse_update(reply: &str) -> Option<Update> {
     Some(Update {
         edits: edits.lines().filter_map(parse_edit).collect(),
         journal_line: normalized_kind(&line.chars().take(220).collect::<String>()),
+        where_edits: parse_where(reply),
     })
 }
 
@@ -326,6 +505,9 @@ fn norm(s: &str) -> String {
 pub struct Applied {
     pub moved: usize,
     pub added: usize,
+    /// Lines added to and dropped from where.md.
+    pub where_added: usize,
+    pub where_dropped: usize,
 }
 
 fn is_heading(line: &str) -> bool {
@@ -470,6 +652,7 @@ pub fn apply(update: &Update, project: &Path, day: &str) -> std::io::Result<Appl
             std::fs::write(&roadmap_file, new)?;
         }
     }
+    (applied.where_added, applied.where_dropped) = write_where(&update.where_edits, project)?;
     let journal_file = dir.join(JOURNAL);
     let text = std::fs::read_to_string(&journal_file).unwrap_or_else(|_| "# Journal\n".to_string());
     let mut lines: Vec<String> = text.lines().map(String::from).collect();
@@ -498,12 +681,51 @@ pub fn apply(update: &Update, project: &Path, day: &str) -> std::io::Result<Appl
     Ok(applied)
 }
 
+/// Pure — unit-tested. An edit as it may be kept: its path made relative to
+/// the project; an added line whose path is outside the project or doesn't
+/// exist is left out (a model may write a guess, or a note about a refusal).
+pub fn settled(edit: &WhereEdit, project: &Path, exists: impl Fn(&str) -> bool) -> Option<WhereEdit> {
+    let relative = |path: &str| -> Option<String> {
+        let path = Path::new(path);
+        let inside = if path.is_absolute() { path.strip_prefix(project).ok()? } else { path };
+        let text = inside.to_str()?.trim_start_matches("./").to_string();
+        (!text.is_empty() && !inside.components().any(|c| matches!(c, std::path::Component::ParentDir))).then_some(text)
+    };
+    match edit {
+        WhereEdit::Add(line) => {
+            let path = where_path(line)?;
+            let inside = relative(path)?;
+            exists(&inside).then(|| WhereEdit::Add(line.replacen(path, &inside, 1)))
+        }
+        WhereEdit::Drop(path) => relative(path).map(WhereEdit::Drop),
+    }
+}
+
+/// Writes where.md's edits, when there are any: (added, dropped).
+pub fn write_where(edits: &[WhereEdit], project: &Path) -> std::io::Result<(usize, usize)> {
+    let edits: Vec<WhereEdit> = edits.iter().filter_map(|e| settled(e, project, |p| project.join(p).exists())).collect();
+    if edits.is_empty() {
+        return Ok((0, 0));
+    }
+    let file = folder(project).join(WHERE);
+    let old = std::fs::read_to_string(&file).ok();
+    let (new, added, dropped) = apply_where(&edits, old.as_deref());
+    if added + dropped > 0 {
+        std::fs::create_dir_all(folder(project))?;
+        std::fs::write(&file, new)?;
+    }
+    Ok((added, dropped))
+}
+
 /// Pure — unit-tested. What an update did, for one line on screen: only
 /// what was applied, and what was proposed but not found.
 pub fn summary(update: &Update, applied: Applied) -> String {
     let mut parts = vec!["journal".to_string()];
     if applied.moved + applied.added > 0 {
         parts.push(format!("roadmap ({} moved, {} added)", applied.moved, applied.added));
+    }
+    if applied.where_added + applied.where_dropped > 0 {
+        parts.push(where_summary(applied.where_added, applied.where_dropped));
     }
     let skipped = update.edits.len() - applied.moved - applied.added;
     let skipped = if skipped > 0 {
@@ -512,6 +734,14 @@ pub fn summary(update: &Update, applied: Applied) -> String {
         String::new()
     };
     format!("notes updated: {}{skipped}", parts.join(", "))
+}
+
+/// Pure — unit-tested. "where.md (2 added, 1 dropped)".
+pub fn where_summary(added: usize, dropped: usize) -> String {
+    match dropped {
+        0 => format!("where.md ({added} added)"),
+        _ => format!("where.md ({added} added, {dropped} dropped)"),
+    }
 }
 
 // MARK: - Gate
@@ -628,7 +858,7 @@ mod tests {
     fn the_prompt_has_the_notes_without_done_or_says_how_to_start() {
         assert!(prompt_block(&Snapshot::default()).contains("/init"));
         assert!(init_request(&Snapshot::default()).starts_with("Set up this project's rak notes"));
-        let asked = update_prompt(&Snapshot::default(), "set up", "", &["rak/project.md".into()], "2026-11-13 21:47");
+        let asked = update_prompt(&Snapshot::default(), "set up", "", &["rak/project.md".into()], "2026-11-13 21:47", &[]);
         assert!(asked.contains("(recorded by rak, not by the agent)\n- rak/project.md") && asked.contains("(no notes yet)"), "{asked}");
         let snapshot = Snapshot { project: Some("A todo app.".into()), roadmap: Some(ROADMAP_TEXT.into()), ..Default::default() };
         assert!(init_request(&snapshot).starts_with("Bring this project's rak notes up to date"));
@@ -649,7 +879,7 @@ mod tests {
             Edit::Move { card: "No such card".into(), to: Section::Done },
         ];
         let (out, applied) = apply_edits(&edits, Some(ROADMAP_TEXT), "2026-11-13");
-        assert_eq!(applied, Applied { moved: 2, added: 1 }, "the missing card and the duplicate are not counted");
+        assert_eq!(applied, Applied { moved: 2, added: 1, ..Default::default() }, "the missing card and the duplicate are not counted");
         assert_eq!(
             out,
             "# Roadmap\n\n## Done\n- Login page\n- Export to CSV\n  - done-when: a file opens in Excel\n  - done: 2026-11-13\n\n\
@@ -679,9 +909,12 @@ mod tests {
         let update = parse_update(reply).unwrap();
         assert_eq!(update.edits.len(), 2);
         assert_eq!(update.journal_line, "- 2026-11-13 10:00 [fix] — fix export → done, tests pass");
-        assert_eq!(summary(&update, Applied { moved: 1, added: 1 }), "notes updated: journal, roadmap (1 moved, 1 added)");
         assert_eq!(
-            summary(&update, Applied { moved: 0, added: 1 }),
+            summary(&update, Applied { moved: 1, added: 1, ..Default::default() }),
+            "notes updated: journal, roadmap (1 moved, 1 added)"
+        );
+        assert_eq!(
+            summary(&update, Applied { moved: 0, added: 1, ..Default::default() }),
             "notes updated: journal, roadmap (0 moved, 1 added); 1 roadmap edit not applied (card not found or already there)"
         );
         assert!(parse_update("```edits\nNONE\n```").is_none(), "no journal: nothing touched");
@@ -694,7 +927,7 @@ mod tests {
         let dir = temp_dir("notes");
         for i in 0..32 {
             let line = format!("- 2026-11-13 10:{i:02} [build] — step {i} → ok");
-            apply(&Update { edits: vec![], journal_line: line }, &dir, "2026-11-13").unwrap();
+            apply(&Update { edits: vec![], journal_line: line, where_edits: vec![] }, &dir, "2026-11-13").unwrap();
         }
         let journal = std::fs::read_to_string(dir.join("rak/journal.md")).unwrap();
         let archive = std::fs::read_to_string(dir.join("rak/journal-archive.md")).unwrap();
@@ -734,5 +967,111 @@ mod tests {
         assert_eq!(snapshot.project.as_deref(), Some("A shop."));
         assert_eq!(snapshot.instructions_text().unwrap(), "### rak/rules.md\nBe brief.\n\n### AGENTS.md\nRun make.");
         assert!(now_local().len() == 16);
+    }
+
+    #[test]
+    fn where_lines_name_a_path_only_when_it_looks_like_one() {
+        assert_eq!(where_path("- src/http/auth.rs: the check"), Some("src/http/auth.rs"));
+        assert_eq!(where_path("- `Cargo.toml`: versions"), Some("Cargo.toml"));
+        assert_eq!(where_path("- tests: run with make test"), None);
+        assert_eq!(where_path("plain text"), None);
+    }
+
+    #[test]
+    fn a_gone_path_is_marked_in_the_prompt() {
+        let text = "# Where things are\n\n- src/a.rs: the check\n- src/old.rs: moved away\n- tests: make test";
+        let block = where_block(text, |p| p == "src/a.rs");
+        assert!(block.contains("- src/a.rs: the check\n"), "{block}");
+        assert!(block.contains("- src/old.rs: moved away (this path is gone"), "{block}");
+        assert!(block.contains("- tests: make test"), "{block}");
+        assert_eq!(where_block("# Where things are\n", |_| true), "");
+    }
+
+    #[test]
+    fn where_edits_add_replace_drop_and_cap() {
+        let reply = "```edits\nNONE\n```\n```journal\n- x\n```\n```where\nADD - src/auth.rs: login is checked here\n\
+            ADD no path here\nDROP src/old.rs\n```";
+        let edits = parse_where(reply);
+        assert_eq!(edits, vec![WhereEdit::Add("- src/auth.rs: login is checked here".into()), WhereEdit::Drop("src/old.rs".into())]);
+        assert!(parse_where("```where\nNONE\n```").is_empty());
+        assert!(parse_where("no block").is_empty());
+
+        let old = "# Where things are\n\n- src/old.rs: gone\n- src/auth.rs: the old note\n- src/db.rs: queries";
+        let (text, added, dropped) = apply_where(&edits, Some(old));
+        assert_eq!((added, dropped), (1, 2));
+        assert!(text.contains("- src/db.rs: queries\n- src/auth.rs: login is checked here\n"), "{text}");
+        assert!(!text.contains("old note") && !text.contains("src/old.rs"));
+        // The same line again changes nothing.
+        let (_, added, dropped) = apply_where(&edits[..1], Some(&text));
+        assert_eq!((added, dropped), (0, 0));
+
+        let many: Vec<WhereEdit> = (0..WHERE_CAP + 5).map(|i| WhereEdit::Add(format!("- src/f{i}.rs: file {i}"))).collect();
+        let (text, _, _) = apply_where(&many, None);
+        assert_eq!(text.lines().filter(|l| l.starts_with("- ")).count(), WHERE_CAP);
+        assert!(!text.contains("src/f0.rs") && text.contains(&format!("src/f{}.rs", WHERE_CAP + 4)));
+    }
+
+    #[test]
+    fn line_numbers_are_left_out_of_where_lines() {
+        assert_eq!(
+            without_line_numbers("src/cli/session.rs: run_one builds the JSON summary around line 1595-1600"),
+            "src/cli/session.rs: run_one builds the JSON summary"
+        );
+        assert_eq!(
+            without_line_numbers("src/compact.rs: checkpoint() (line 262) writes the summary"),
+            "src/compact.rs: checkpoint() writes the summary"
+        );
+        assert_eq!(without_line_numbers("src/a.rs: the line limit is set here"), "src/a.rs: the line limit is set here");
+        assert_eq!(
+            parse_where("```where\nADD - src/a.rs: the check, at lines 10-20\n```"),
+            vec![WhereEdit::Add("- src/a.rs: the check".into())]
+        );
+    }
+
+    #[test]
+    fn only_reads_and_searches_count_as_looking() {
+        assert_eq!(looking_call("read_file", "src/a.rs").as_deref(), Some("read_file src/a.rs"));
+        assert_eq!(looking_call("run_shell", "rg login src").as_deref(), Some("run_shell rg login src"));
+        assert_eq!(looking_call("run_shell", "cargo test"), None);
+        assert_eq!(looking_call("write_file", "a.rs"), None);
+    }
+
+    #[test]
+    fn the_update_asks_for_where_lines_only_after_searching() {
+        let snapshot = Snapshot { project: Some("A shop.".into()), ..Default::default() };
+        let few = update_prompt(&snapshot, "fix it", "fixed", &[], "2026-12-08 10:00", &["read_file a.rs".into()]);
+        assert!(few.contains("EXACTLY two") && !few.contains("```where"));
+        let looked: Vec<String> = ["search_files login", "read_file src/auth.rs", "read_file src/http.rs"].map(String::from).to_vec();
+        let many = update_prompt(&snapshot, "fix it", "fixed", &[], "2026-12-08 10:00", &looked);
+        assert!(many.contains("EXACTLY three") && many.contains("```where") && many.contains("- read_file src/auth.rs"));
+        let only = where_prompt(&snapshot, "where is login checked?", "in src/auth.rs", &looked);
+        assert!(only.contains("EXACTLY one fenced block, tagged ```where"));
+    }
+
+    #[test]
+    fn only_lines_about_real_paths_in_the_project_are_kept() {
+        let project = Path::new("/work/shop");
+        let there = |p: &str| p == "src/auth.rs";
+        let add = |l: &str| WhereEdit::Add(l.to_string());
+        assert_eq!(settled(&add("- /work/shop/src/auth.rs: the check"), project, there), Some(add("- src/auth.rs: the check")));
+        assert_eq!(settled(&add("- ./src/auth.rs: the check"), project, there), Some(add("- src/auth.rs: the check")));
+        assert_eq!(settled(&add("- /work/other: needs /add-dir"), project, there), None);
+        assert_eq!(settled(&add("- ../x/src/auth.rs: outside"), project, there), None);
+        assert_eq!(settled(&add("- src/guess.rs: maybe"), project, there), None);
+        assert_eq!(settled(&WhereEdit::Drop("/work/shop/src/old.rs".into()), project, there), Some(WhereEdit::Drop("src/old.rs".into())));
+    }
+
+    #[test]
+    fn where_md_is_written_only_when_something_changes() {
+        let dir = temp_dir("where");
+        assert_eq!(write_where(&[], &dir).unwrap(), (0, 0));
+        assert!(!dir.join("rak").join(WHERE).exists());
+        assert_eq!(write_where(&[WhereEdit::Add("- src/a.rs: the check".into())], &dir).unwrap(), (0, 0), "no such file");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/a.rs"), "").unwrap();
+        assert_eq!(write_where(&[WhereEdit::Add("- src/a.rs: the check".into())], &dir).unwrap(), (1, 0));
+        assert!(read(&dir).where_.unwrap().contains("- src/a.rs: the check"));
+        assert_eq!(where_summary(2, 0), "where.md (2 added)");
+        assert_eq!(where_summary(1, 1), "where.md (1 added, 1 dropped)");
     }
 }

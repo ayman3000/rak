@@ -30,6 +30,7 @@ rak keeps a project's notes in a visible `rak/` folder inside it: plain Markdown
 | `rak/journal.md` | One dated line per request that changed something: `- 2026-11-13 20:51 [fix] — asked → what changed`. Past 30 lines the oldest move to `journal-archive.md`. |
 | `rak/rules.md` | Your instructions for this project (read along with `AGENTS.md` and `CLAUDE.md`), with an optional `## Gate`. |
 | `rak/memory.md` | Notes kept with `remember`. |
+| `rak/where.md` | Where things are: `- src/auth.rs: login and token refresh (fn refresh)`. After a request that had to search, rak adds up to 3 lines; it keeps only paths that exist in the project, leaves out line numbers, and keeps at most 40 lines. A path that is gone is marked in the prompt. Edit it freely. |
 
 How it works:
 

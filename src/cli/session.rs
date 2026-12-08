@@ -550,6 +550,10 @@ pub fn run(mut o: Options) -> i32 {
     if chat || project_notes.exists() {
         config.system_prompt.push_str(&rak::notes::prompt_block(&project_notes));
     }
+    if let Some(text) = &project_notes.where_ {
+        let cwd = ctx.cwd.clone();
+        config.system_prompt.push_str(&rak::notes::where_block(text, |path| cwd.join(path).exists()));
+    }
     let instruction_files: Vec<String> = project_notes.instructions.iter().map(|(name, _)| name.clone()).collect();
     let has_notes = project_notes.exists();
     // Skills: the project's own (.rak/skills) win over the user's (~/.config/rak/skills).
@@ -998,10 +1002,12 @@ pub fn broad_folder_warning(cwd: &Path, home: &str, chat: bool) -> Option<String
 
 /// After a request that changed something in a project with notes: one small
 /// call writes the journal line and names roadmap edits (Naseem's after-run
-/// update). Never for a question, in read-only mode, or with --no-notes.
+/// update), and where.md lines when the request searched. A request that
+/// changed nothing but searched gets a smaller call for where.md alone. Never
+/// in read-only mode, unattended, or with --no-notes.
 fn update_notes(s: &mut Session, task: &str, answer: &str, outcome: &Outcome) {
     let unattended = s.o.yes && !s.ui.borrow().chat;
-    if s.o.no_notes || s.o.read_only || unattended || !s.agent.acted() || matches!(outcome, Outcome::Stopped) {
+    if s.o.no_notes || s.o.read_only || unattended || matches!(outcome, Outcome::Stopped) {
         return;
     }
     // Read now: the request may have just written the notes.
@@ -1009,23 +1015,65 @@ fn update_notes(s: &mut Session, task: &str, answer: &str, outcome: &Outcome) {
     if !snapshot.exists() {
         return;
     }
+    let looked = looked_calls(&s.agent.messages, task);
     let ended = match outcome {
         Outcome::Done => answer.to_string(),
         other => format!("(the request stopped early: {}) {answer}", outcome_name(other)),
     };
+    if !s.agent.acted() {
+        if looked.len() >= rak::notes::LOOK_MIN && matches!(outcome, Outcome::Done) {
+            update_where(s, &snapshot, task, &ended, &looked);
+        }
+        return;
+    }
     let now = rak::notes::now_local();
-    let prompt = rak::notes::update_prompt(&snapshot, task, &ended, s.agent.changed_files(), &now);
+    let prompt = rak::notes::update_prompt(&snapshot, task, &ended, s.agent.changed_files(), &now, &looked);
     let Some(update) = s.agent.aside(&prompt).as_deref().and_then(rak::notes::parse_update) else {
         s.ui.borrow_mut().progress(Some(Style::Dim), "  notes: no update written (the reply could not be used)");
         return;
     };
     match rak::notes::apply(&update, &s.cwd, &now[..10]) {
         Ok(applied) => {
-            s.log.write(json!({ "event": "notes", "journal": update.journal_line, "edits": update.edits.iter().map(|e| format!("{e:?}")).collect::<Vec<_>>(), "moved": applied.moved, "added": applied.added }));
+            s.log.write(json!({ "event": "notes", "journal": update.journal_line, "edits": update.edits.iter().map(|e| format!("{e:?}")).collect::<Vec<_>>(), "moved": applied.moved, "added": applied.added, "where": update.where_edits.iter().map(|e| format!("{e:?}")).collect::<Vec<_>>() }));
             s.ui.borrow_mut().progress(Some(Style::Dim), &format!("  {}", rak::notes::summary(&update, applied)));
         }
         Err(e) => s.ui.borrow_mut().progress(Some(Style::Yellow), &format!("  notes: could not write rak/: {e}")),
     }
+}
+
+/// where.md alone, after a request that only looked.
+fn update_where(s: &mut Session, snapshot: &rak::notes::Snapshot, task: &str, ended: &str, looked: &[String]) {
+    let prompt = rak::notes::where_prompt(snapshot, task, ended, looked);
+    let Some(reply) = s.agent.aside(&prompt) else { return };
+    let edits = rak::notes::parse_where(&reply);
+    match rak::notes::write_where(&edits, &s.cwd) {
+        Ok((0, 0)) => {}
+        Ok((added, dropped)) => {
+            s.log.write(json!({ "event": "notes", "where": edits.iter().map(|e| format!("{e:?}")).collect::<Vec<_>>() }));
+            s.ui.borrow_mut().progress(Some(Style::Dim), &format!("  notes updated: {}", rak::notes::where_summary(added, dropped)));
+        }
+        Err(e) => s.ui.borrow_mut().progress(Some(Style::Yellow), &format!("  notes: could not write rak/: {e}")),
+    }
+}
+
+/// Pure — unit-tested. The reads and searches of the latest request: the
+/// calls after the last message that holds the request.
+pub fn looked_calls(messages: &[serde_json::Value], task: &str) -> Vec<String> {
+    let start_of: String = task.chars().take(60).collect();
+    let start = messages
+        .iter()
+        .rposition(|m| m["role"] == "user" && m["content"].as_str().is_some_and(|c| c.contains(start_of.trim())))
+        .unwrap_or(0);
+    messages[start..]
+        .iter()
+        .filter_map(|m| m["tool_calls"].as_array())
+        .flatten()
+        .filter_map(|call| {
+            let name = call["function"]["name"].as_str()?;
+            let target = rak::compact::call_target(call["function"]["arguments"].as_str().unwrap_or("{}"));
+            rak::notes::looking_call(name, &target)
+        })
+        .collect()
 }
 
 /// delegate's side on the chat's thread: makes each helper on the chat's
@@ -1738,6 +1786,22 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn looked_calls_are_the_latest_request_s_reads_and_searches() {
+        let call = |name: &str, args: &str| json!({ "role": "assistant", "content": "", "tool_calls": [{ "id": "1", "type": "function", "function": { "name": name, "arguments": args } }] });
+        let messages = vec![
+            json!({ "role": "user", "content": "first request" }),
+            call("read_file", r#"{"path":"old.rs"}"#),
+            json!({ "role": "user", "content": "where is login checked?" }),
+            call("search_files", r#"{"pattern":"login"}"#),
+            call("read_file", r#"{"path":"src/auth.rs"}"#),
+            call("write_file", r#"{"path":"x.rs"}"#),
+        ];
+        let looked = looked_calls(&messages, "where is login checked?");
+        assert_eq!(looked.len(), 2, "{looked:?}");
+        assert!(looked[1] == "read_file src/auth.rs" && looked[0].starts_with("search_files"), "{looked:?}");
+    }
 
     #[test]
     fn a_sign_in_is_offered_in_a_chat_with_its_slash_command() {

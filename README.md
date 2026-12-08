@@ -30,7 +30,7 @@
 
 https://github.com/user-attachments/assets/f4240c81-fa2b-43c0-81f5-cdcfeb9a56ef
 
-📘 **New to rak?** Read [The rak Manual](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) (PDF, 85 pages, covers alpha.65): every feature step by step, from the first install to teams of agents.
+📘 **New to rak?** Read [The rak Manual](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) (PDF, 85 pages, covers alpha.66): every feature step by step, from the first install to teams of agents.
 
 rak is the cross-platform sibling of [sak](https://github.com/ayman3000/sak). sak is built on SwiftAgentKit and stays the Mac tool; rak carries the same prompt, the same tool designs and the same loop to Linux and macOS.
 
@@ -43,10 +43,12 @@ curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh | sh
 
 ## What's new
 
-**v0.1.0-alpha.65** (2026-12-08): some fixes and enhancements
+**v0.1.0-alpha.66** (2026-12-08): `rak/where.md` remembers where things are in your project, so the next session goes straight there instead of searching again.
 
 <details>
 <summary><b>Earlier releases</b></summary>
+
+- **alpha.65:** some fixes and enhancements.
 
 - **alpha.64:** llama.cpp and OpenRouter join the tested providers; OpenRouter models show their real context window; a `<thinking>` block at the start of an answer is left out; a wrong server address is explained.
 
@@ -258,7 +260,7 @@ Everything rak does, grouped by what it is for. The details are in the [docs](#d
 
 ### Learns as it goes
 
-- **Project notes** in `rak/`: what the project is, a roadmap and a journal kept current after each request that changed something.
+- **Project notes** in `rak/`: what the project is, a roadmap and a journal kept current after each request that changed something, and `where.md`, where things are, so the next session doesn't search again.
 - **Skills:** know-how in Markdown that the agent loads when a task matches, or that you run by name (`/sdd-plan …`: every skill is a chat command). It writes new ones with you, keeps lessons after you correct it, adds skills by name (`rak skills add pdf`, from Anthropic's skills), from a URL, or every skill in a GitHub repository (`rak skills add …`), and removes them (`/skills remove NAME`), in both SwiftAgentKit's and Claude's Agent Skills format.
 - **It knows who you are, if you want.** Once, rak offers five short questions (name, work, experience, how you like answers, language) and keeps your answers in `~/.config/rak/user.md`, so answers fit you. Say no and it never asks again; `/me` shows or changes it ([how](docs/memory-and-skills.md#your-profile-usermd)).
 - **`remember`** keeps one-line notes for later sessions; **routines** replay steps that worked, with no model calls between them.
@@ -310,7 +312,7 @@ The tasks are easy: a perfect score says the pipeline works, not how rak ranks. 
 
 | Guide | What's in it |
 |---|---|
-| [The rak Manual (PDF)](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) | The whole of rak step by step in 85 pages, for alpha.65: install, the chat, providers, project notes, your own tools, skills, MCP servers, helpers, talk mode and your phone |
+| [The rak Manual (PDF)](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) | The whole of rak step by step in 85 pages, for alpha.66: install, the chat, providers, project notes, your own tools, skills, MCP servers, helpers, talk mode and your phone |
 | [Using rak](docs/usage.md) | Setup, the chat and its commands, every command-line option, exit codes |
 | [Providers and models](docs/providers.md) | The providers (seven tested, more upcoming), signing in with ChatGPT, choosing a model, keys, fallback, prompt caching |
 | [Tools and large projects](docs/tools.md) | Every tool, tools of your own, the write check, working on big codebases |

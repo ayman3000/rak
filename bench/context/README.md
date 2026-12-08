@@ -49,3 +49,23 @@ Run it:
     python3 bench/context/run.py --provider anthropic -m claude-haiku-4-5 --runs 3
     python3 bench/context/run.py --provider anthropic -m claude-haiku-4-5 --runs 3 --late
     python3 bench/context/run.py --provider ollama -m gemma4:e4b --runs 3
+
+## where.md: does a later session find things faster? (`where.py`)
+
+On a copy of rak's own source, session 1 asks a question that needs searching, and rak may then write
+`rak/where.md`. A fresh session 2 asks a related question, once with that where.md and once without.
+Claude Haiku 4.5, 3 cases × 3 runs, 2026-12-08:
+
+| Session 2 | Right | Turns (average) | Input tokens (average) |
+|---|---|---|---|
+| with where.md | 9/9 | 8.0 | about 177k |
+| without | 7/9 | 13.7 | about 360k |
+
+- When session 1 found the right place, session 2 often answered in 2 turns and about 5k tokens, instead of
+  5–25 turns.
+- When session 1 found the wrong place (case 1 pointed at src/compact.rs), session 2 still got it right, but
+  spent more than it would have without the line.
+- Fixed along the way: rak keeps only lines about paths that exist inside the project (one run saved a note
+  about a refused path), and leaves line numbers out (they move).
+
+    python3 bench/context/where.py --provider anthropic -m claude-haiku-4-5 --runs 3
