@@ -57,13 +57,26 @@ impl Artifacts {
         self.items.iter().find(|(i, _, _)| i == id.trim().trim_matches(['[', ']']))
     }
 
+    /// Pure — unit-tested. What a call naming an id that isn't kept is told:
+    /// the ids that are, so it doesn't guess again.
+    fn missing(&self, id: &str) -> String {
+        let mut text = format!("No stored output {id}: it was not kept (or this chat was resumed). Run the tool that made it again");
+        if self.items.is_empty() {
+            return text + ".";
+        }
+        let kept: Vec<String> = self.items.iter().rev().take(30).map(|(i, label, _)| format!("{i} ({})", one_line(label, 80))).collect();
+        let more = if self.items.len() > 30 { format!(", and {} older", self.items.len() - 30) } else { String::new() };
+        text += &format!(". Kept now, newest first: {}{more}.", kept.join(", "));
+        text
+    }
+
     /// Runs `artifact_read` or `artifact_search`: (ok, text).
     pub fn run(&self, tool: &str, args: &Value) -> (bool, String) {
         let Some(id) = args["artifact_id"].as_str().filter(|s| !s.is_empty()) else {
             return (false, format!("{tool} requires an artifact_id (the out-N in a removed output's note)."));
         };
         let Some((id, label, text)) = self.get(id) else {
-            return (false, format!("No stored output {id}: it was not kept (or this chat was resumed). Run the tool again."));
+            return (false, self.missing(id));
         };
         if tool == READ {
             let offset = args["offset"].as_u64().unwrap_or(0) as usize;
@@ -170,7 +183,8 @@ mod tests {
         store.save("big", &"x".repeat(MAX_TOTAL_CHARS));
         assert!(!store.run(READ, &json!({ "artifact_id": "out-1" })).0, "let go past the cap");
         assert!(store.run(READ, &json!({ "artifact_id": "out-2" })).0, "the newest stays even when large");
-        assert!(store.run(READ, &json!({ "artifact_id": "out-9" })).1.contains("Run the tool again"));
+        let (ok, text) = store.run(READ, &json!({ "artifact_id": "out-9" }));
+        assert!(!ok && text.contains("Run the tool that made it again") && text.contains("Kept now, newest first: out-2"), "{text}");
     }
 
     #[test]

@@ -1145,8 +1145,11 @@ fn assistant_message(reply: &Reply) -> Value {
 /// how it began, so the model knows what it no longer has and can get it back.
 pub fn dropped_stub(call: Option<&(String, String)>, output: &str, kept_as: Option<&str>) -> String {
     let again = match kept_as {
-        Some(id) => format!("artifact_read {id} brings it back (artifact_search finds lines in it)"),
-        None => "Run it again if you need it".to_string(),
+        Some(id) => format!(
+            "What it held is not in your context now: before you use any of it, bring it back with artifact_read {id} \
+             (artifact_search finds lines in it) or by running the call again"
+        ),
+        None => "What it held is not in your context now: run it again before you use any of it".to_string(),
     };
     let Some((name, target)) = call else {
         return match kept_as {
@@ -1999,7 +2002,7 @@ mod tests {
         assert!(messages[2]["content"].as_str().unwrap().starts_with("Task list"), "the plan stays");
         assert_eq!(
             messages[4]["content"],
-            "[output of read_file src/main.rs removed to save context. It began: fn main() {}. Run it again if you need it.]"
+            "[output of read_file src/main.rs removed to save context. It began: fn main() {}. What it held is not in your context now: run it again before you use any of it.]"
         );
         assert_eq!(dropped_stub(None, "x", None), DROPPED);
     }
