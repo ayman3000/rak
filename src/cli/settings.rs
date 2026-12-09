@@ -346,6 +346,49 @@ pub fn key_source(name: &str) -> Option<String> {
     }
 }
 
+/// Where a set value comes from, strongest first: 0 this run or the
+/// environment, 1 the project's .env, 2 the global file.
+fn key_rank(name: &str) -> Option<u8> {
+    if given(name).is_some_and(|v| !v.is_empty()) || std::env::var(name).is_ok_and(|v| !v.is_empty()) {
+        return Some(0);
+    }
+    let (_, file) = KEYS.get()?.values.get(name).filter(|(v, _)| !v.is_empty())?;
+    Some(if global_key_file().as_ref() == Some(file) { 2 } else { 1 })
+}
+
+/// Pure — unit-tested. A model set in a weaker place than the provider (the
+/// global file under a project's provider) was set for another provider.
+pub fn model_fits(provider_rank: Option<u8>, model_rank: Option<u8>) -> bool {
+    match (provider_rank, model_rank) {
+        (Some(provider), Some(model)) => model <= provider,
+        _ => true,
+    }
+}
+
+/// RAK_MODEL, when it goes with RAK_PROVIDER; otherwise None and a note
+/// saying why it was left out.
+pub fn default_model() -> (Option<String>, Option<String>) {
+    let model = key("RAK_MODEL");
+    if model.is_none() || model_fits(key_rank("RAK_PROVIDER"), key_rank("RAK_MODEL")) {
+        return (model, None);
+    }
+    let place = |name: &str| {
+        let source = key_source(name).unwrap_or_default();
+        let home = home();
+        if home.is_empty() {
+            source
+        } else {
+            source.replacen(&home, "~", 1)
+        }
+    };
+    let note = format!(
+        "RAK_MODEL in {} is not used: RAK_PROVIDER comes from {}, which names no model of its own",
+        place("RAK_MODEL"),
+        place("RAK_PROVIDER")
+    );
+    (None, Some(note))
+}
+
 /// A setting or key; the environment alone until `load_keys` has run.
 pub fn key(name: &str) -> Option<String> {
     // Put back to its default in this run (/settings): unset, whatever the files say.
@@ -417,6 +460,20 @@ pub fn parse_env(text: &str) -> HashMap<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_from_a_weaker_place_than_its_provider_is_left_out() {
+        // 0 environment, 1 project .env, 2 global file.
+        // Project names the provider, the global file the model: not paired.
+        assert!(!model_fits(Some(1), Some(2)));
+        // The environment names the provider, a file the model: not paired.
+        assert!(!model_fits(Some(0), Some(1)));
+        // The project names only a model for the global file's provider: used.
+        assert!(model_fits(Some(2), Some(1)));
+        // Both from the same place, or only one set: used.
+        assert!(model_fits(Some(1), Some(1)) && model_fits(Some(2), Some(2)));
+        assert!(model_fits(None, Some(2)) && model_fits(Some(1), None));
+    }
 
     #[test]
     fn the_folders_pick_is_three_names_and_nothing_else() {

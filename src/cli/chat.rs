@@ -599,7 +599,7 @@ pub fn switch_provider(s: &mut Session, name: &str) {
         Ok(b) => b,
         Err(why) => return warn(&format!("Can't switch: {why}")),
     };
-    let remembered = last_model(&backend_now.memory_key()).or_else(|| if is_default { key("RAK_MODEL") } else { None });
+    let remembered = last_model(&backend_now.memory_key()).or_else(|| if is_default { super::settings::default_model().0 } else { None });
     let model = match remembered {
         Some(model) => model,
         None => {

@@ -446,7 +446,15 @@ pub fn run(mut o: Options) -> i32 {
         super::settings::keep_picks_in(&cwd);
     }
     // Defaults may also come from the .env files.
-    o.model = o.model.or_else(|| key("RAK_MODEL"));
+    // The model goes with the provider: one from the global file is not
+    // paired with a provider from the project's .env.
+    if o.model.is_none() {
+        let (model, note) = super::settings::default_model();
+        if let Some(note) = note {
+            eprintln!("rak: {note}");
+        }
+        o.model = model;
+    }
     o.provider = o.provider.or_else(|| key("RAK_PROVIDER"));
     o.base_url = o.base_url.or_else(|| key("RAK_BASE_URL"));
     o.no_suggest = o.no_suggest || super::settings_command::is_off(key("RAK_SUGGEST").as_deref());
