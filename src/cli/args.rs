@@ -12,6 +12,8 @@ USAGE
   echo \"what to do\" | rak         the request from a pipe
   rak setup                       pick a provider, give its key, pick a model (asked
                                   on the first chat too)
+  rak settings                    change any setting from a list, no file to open
+                                  (/settings in a chat; rak settings list prints them)
   rak keys                        create ~/.config/rak/.env and see which keys are set
   rak keys set NAME               give one key (pasted, not shown): a provider, tavily,
                                   or telegram (a bot's token, for --remote)

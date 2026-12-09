@@ -45,6 +45,7 @@ pub mod picker;
 pub mod remote;
 pub mod session;
 pub mod settings;
+pub mod settings_command;
 pub mod setup;
 pub mod signals;
 pub mod skills_command;

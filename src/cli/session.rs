@@ -449,6 +449,7 @@ pub fn run(mut o: Options) -> i32 {
     o.model = o.model.or_else(|| key("RAK_MODEL"));
     o.provider = o.provider.or_else(|| key("RAK_PROVIDER"));
     o.base_url = o.base_url.or_else(|| key("RAK_BASE_URL"));
+    o.no_suggest = o.no_suggest || super::settings_command::is_off(key("RAK_SUGGEST").as_deref());
     if let Some(pick) = pick.as_ref().filter(|_| !named) {
         let is_set = |name: &str| match name {
             providers::CHATGPT_SIGN_IN => rak::chatgpt::auth::status().is_some(),

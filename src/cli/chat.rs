@@ -769,11 +769,25 @@ fn set_effort(s: &mut Session, effort: Option<String>) {
     s.log.write(json!({ "event": "effort", "effort": effort }));
     super::settings::save_pick_effort(effort.as_deref());
     let kept = if super::settings::keeps_picks() {
-        "Chats in this folder start with it; RAK_EFFORT in ~/.config/rak/.env sets it everywhere."
+        "Chats in this folder start with it; /settings sets it for every folder."
     } else {
-        "To keep one, set RAK_EFFORT in ~/.config/rak/.env."
+        "To keep one for every chat: /settings."
     };
     println!("Effort: {}. {}", paint(color, Style::Bold, &effort_label(effort.as_deref())), paint(color, Style::Dim, kept));
+}
+
+/// /settings: the list of settings; what changed is used by this chat at once
+/// where it can be.
+fn settings_command(s: &mut Session) {
+    let color = s.ui.borrow().out_color;
+    for name in super::settings_command::menu(color) {
+        match name {
+            "RAK_SUGGEST" => s.o.no_suggest = super::settings_command::is_off(key("RAK_SUGGEST").as_deref()),
+            "RAK_VISION_MODEL" => s.o.vision_model = key("RAK_VISION_MODEL"),
+            "RAK_VISION_PROVIDER" => s.o.vision_provider = key("RAK_VISION_PROVIDER"),
+            _ => {}
+        }
+    }
 }
 
 /// Runs a slash command. False means leave the chat.
@@ -892,6 +906,7 @@ pub fn run_command(s: &mut Session, line: &str) -> bool {
         "model" | "m" if !args.is_empty() => switch_model(s, args),
         "provider" if !args.is_empty() => switch_provider(s, args),
         "key" | "keys" => key_command(s, args),
+        "settings" => settings_command(s),
         "add-dir" => add_dir(s, args),
         "effort" if !args.is_empty() => match args.to_lowercase().as_str() {
             "default" | "off" | "none" => set_effort(s, None),

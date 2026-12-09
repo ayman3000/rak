@@ -100,6 +100,12 @@ pub fn lines(
 /// Lets the person pick one of `choices`, starting on `start`. Without a
 /// terminal to draw on, falls back to a numbered list and a typed answer.
 pub fn pick(choices: &[Choice], start: Option<usize>, allow_typed: bool, color: bool) -> Picked {
+    pick_marked(choices, start, start, allow_typed, color)
+}
+
+/// `pick`, starting on `start` but marking `current` (if any) as the one in
+/// use: a list of things to change (the settings) has no current row.
+pub fn pick_marked(choices: &[Choice], start: Option<usize>, current: Option<usize>, allow_typed: bool, color: bool) -> Picked {
     let Some(raw) = term::Raw::enter() else { return pick_plain(choices, allow_typed) };
     let mut out = std::io::stdout();
     let mut filter = String::new();
@@ -112,7 +118,7 @@ pub fn pick(choices: &[Choice], start: Option<usize>, allow_typed: bool, color: 
         let (columns, rows) = term::size();
         let height = rows.saturating_sub(5).clamp(3, 15);
         offset = scrolled(selected, offset, height);
-        let frame = lines(choices, &shown, selected, offset, height, start, &filter, allow_typed, columns, color);
+        let frame = lines(choices, &shown, selected, offset, height, current, &filter, allow_typed, columns, color);
         // Back to where the last frame began, then draw over it.
         let mut bytes = if drawn > 0 { format!("\r\x1b[{drawn}A\x1b[J") } else { "\r\x1b[J".to_string() };
         bytes.push_str(&frame.join("\r\n"));

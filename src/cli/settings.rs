@@ -227,6 +227,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("RAK_PROVIDER", "the default provider"),
     ("RAK_MODEL", "the default model"),
     ("RAK_EFFORT", "the default reasoning effort"),
+    ("RAK_SUGGEST", "0 stops a chat from guessing your next request in the prompt"),
     ("RAK_BASE_URL", "the default provider's address, if not its usual one"),
     ("RAK_ALLOW_HOURS", "hours a continued chat keeps what you allowed (default 24; 0: never)"),
     ("RAK_UPDATE_CHECK", "0 stops a chat from looking for a newer release (once a day, behind the prompt)"),
@@ -249,6 +250,7 @@ pub fn shows_value(name: &str) -> bool {
         "RAK_PROVIDER"
             | "RAK_MODEL"
             | "RAK_EFFORT"
+            | "RAK_SUGGEST"
             | "RAK_BASE_URL"
             | "RAK_ALLOW_HOURS"
             | "RAK_UPDATE_CHECK"
@@ -346,8 +348,9 @@ pub fn key_source(name: &str) -> Option<String> {
 
 /// A setting or key; the environment alone until `load_keys` has run.
 pub fn key(name: &str) -> Option<String> {
+    // Put back to its default in this run (/settings): unset, whatever the files say.
     if let Some(value) = given(name) {
-        return Some(value);
+        return Some(value).filter(|v| !v.is_empty());
     }
     match KEYS.get() {
         Some(keys) => keys.get(name),

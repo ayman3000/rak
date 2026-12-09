@@ -258,6 +258,7 @@ mod tests {
                 "/models",
                 "/provider",
                 "/key",
+                "/settings",
                 "/resume",
                 "/notes",
                 "/me",
