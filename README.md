@@ -30,7 +30,7 @@
 
 https://github.com/user-attachments/assets/f4240c81-fa2b-43c0-81f5-cdcfeb9a56ef
 
-📘 **New to rak?** Read [The rak Manual](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) (PDF, 85 pages, covers alpha.70): every feature step by step, from the first install to teams of agents.
+📘 **New to rak?** Read [The rak Manual](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) (PDF, 85 pages, covers alpha.71): every feature step by step, from the first install to teams of agents.
 
 rak is the cross-platform sibling of [sak](https://github.com/ayman3000/sak). sak is built on SwiftAgentKit and stays the Mac tool; rak carries the same prompt, the same tool designs and the same loop to Linux and macOS.
 
@@ -43,11 +43,12 @@ curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh | sh
 
 ## What's new
 
-**v0.1.0-alpha.70** (2026-12-09): some fixes and enhancements.
+**v0.1.0-alpha.71** (2026-12-09): a model the server doesn't have is named as such, and a chat offers that provider's models to pick from right away.
 
 <details>
 <summary><b>Earlier releases</b></summary>
 
+- **alpha.70:** some fixes and enhancements.
 - **alpha.69:** `/settings` (or `rak settings`) changes any setting from a list, so you never open the settings file; the next-request guess can now be turned off for good.
 - **alpha.68:** rak guesses your next request and shows it dim in the prompt: Tab takes it, Enter sends it.
 - **alpha.67:** the prompt sits in a frame, with the mode under it; your phone following a chat is no longer experimental; some fixes and enhancements.
@@ -320,7 +321,7 @@ The tasks are easy: a perfect score says the pipeline works, not how rak ranks. 
 
 | Guide | What's in it |
 |---|---|
-| [The rak Manual (PDF)](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) | The whole of rak step by step in 85 pages, for alpha.70: install, the chat, providers, project notes, your own tools, skills, MCP servers, helpers, talk mode and your phone |
+| [The rak Manual (PDF)](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) | The whole of rak step by step in 85 pages, for alpha.71: install, the chat, providers, project notes, your own tools, skills, MCP servers, helpers, talk mode and your phone |
 | [Using rak](docs/usage.md) | Setup, the chat and its commands, every command-line option, exit codes |
 | [Providers and models](docs/providers.md) | The providers (seven tested, more upcoming), signing in with ChatGPT, choosing a model, keys, fallback, prompt caching |
 | [Tools and large projects](docs/tools.md) | Every tool, tools of your own, the write check, working on big codebases |

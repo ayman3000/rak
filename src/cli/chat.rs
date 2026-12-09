@@ -512,6 +512,33 @@ pub fn pick_from(mut models: Vec<String>, current: Option<&str>, color: bool) ->
     }
 }
 
+/// After the chosen provider fell back for a model it doesn't have: asks
+/// whether to pick one of its models now, and on a yes goes back to it with
+/// the one picked.
+pub fn offer_models(s: &mut Session, o: Options, chosen: Backend) {
+    use std::io::{BufRead, Write};
+    let color = s.ui.borrow().out_color;
+    let name = chosen.provider.clone().unwrap_or_else(|| provider_label(&chosen));
+    // Typed keys show, and Esc doesn't stop anything while this is asked.
+    let paused = super::esc::pause();
+    super::term::discard_typed_ahead();
+    print!("{}", paint(color, Style::Yellow, &format!("Pick another {name} model now? [y/n] › ")));
+    let _ = std::io::stdout().flush();
+    let mut typed = String::new();
+    let _ = std::io::stdin().lock().read_line(&mut typed);
+    drop(paused);
+    if !super::chain::is_yes(&typed) {
+        println!("{}", paint(color, Style::Dim, "Later: /provider goes back to it, and /model then lists its models."));
+        return;
+    }
+    let lister = make_provider(&o, &chosen, "", &s.stop);
+    let Some(model) = pick_model(lister.as_ref(), None, color) else { return };
+    match backend(&o, Some(&model)) {
+        Ok(picked) => use_backend(s, o, picked, &model, true),
+        Err(why) => println!("{}", paint(color, Style::Yellow, &format!("Can't switch: {why}"))),
+    }
+}
+
 pub fn switch_model(s: &mut Session, model: &str) {
     let color = s.ui.borrow().out_color;
     // A claude-* model may move the chat to Anthropic's API, and back.

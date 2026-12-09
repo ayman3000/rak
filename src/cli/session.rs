@@ -1248,17 +1248,22 @@ fn settle_fallback(s: &mut Session) {
     }
     let Some((o, backend, model, window)) = st.current.take() else { return };
     let chosen = chain::label(&s.backend, &s.model);
+    let before = (s.o.clone(), s.backend.clone());
     (s.o, s.backend, s.model, s.window) = (o, backend, model, window);
     s.window_source = "reported by the server";
     *s.helper_model.borrow_mut() = (s.backend.clone(), s.model.clone(), s.window);
     st.for_good = false;
     let mut ui = s.ui.borrow_mut();
-    let note = if ui.chat {
-        format!("Staying with {} for this chat: {chosen} needs its key or model fixed (rak keys).", st.current_label)
-    } else {
-        format!("{chosen} needs its key or model fixed (rak keys).")
-    };
+    let fix = chain::config_fix(&chosen, &st.why, ui.chat);
+    let note = if ui.chat { format!("Staying with {} for this chat. {fix}", st.current_label) } else { fix };
     ui.progress(Some(Style::Yellow), &note);
+    // A model the server doesn't have: offer its list now, rather than only say where it is.
+    let offer = ui.chat && chain::missing_model(&st.why);
+    drop(ui);
+    drop(st);
+    if offer {
+        super::chat::offer_models(s, before.0, before.1);
+    }
 }
 
 /// The images a request names (pasted with Ctrl+V, or dragged in as paths),

@@ -83,6 +83,30 @@ pub struct State {
     /// The provider chosen failed in a way that won't pass (a bad key, a
     /// missing model): the chat stays on the fallback.
     pub for_good: bool,
+    /// The error that made it for good, to say what to fix.
+    pub why: String,
+}
+
+/// Pure — unit-tested. Whether an error says the server has no such model.
+pub fn missing_model(why: &str) -> bool {
+    let lower = why.to_lowercase();
+    lower.contains("model")
+        && (lower.contains("not found")
+            || lower.contains("does not exist")
+            || lower.contains("no such model")
+            || lower.contains("answered 404"))
+}
+
+/// Pure — unit-tested. What to fix when the chosen provider can't work:
+/// a model the server doesn't have, or its key.
+pub fn config_fix(chosen: &str, why: &str, chat: bool) -> String {
+    match (missing_model(why), chat) {
+        (true, true) => format!("{chosen}: the server has no model by that name."),
+        (true, false) => {
+            format!("{chosen}: the server has no model by that name; pick one of its models with -m (a chat's /model lists them).")
+        }
+        (false, _) => format!("{chosen} needs its key fixed (rak keys)."),
+    }
 }
 
 /// What the hook needs besides the chain.
@@ -145,6 +169,7 @@ pub fn offer(asker: &Asker, st: &mut State, why: &str, failure: Failure) -> Offe
         let (window, _) = window_for(&o, model.as_ref());
         if failure == Failure::Config {
             st.for_good = true;
+            st.why = why.to_string();
         }
         st.current = Some((o, backend, link.model.clone(), window));
         st.current_label = to.clone();
@@ -155,6 +180,18 @@ pub fn offer(asker: &Asker, st: &mut State, why: &str, failure: Failure) -> Offe
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_missing_model_is_not_called_a_key_problem() {
+        let chosen = "ollama-cloud · no-such-model:cloud";
+        let missing = super::config_fix(chosen, "the model server answered 404: model 'no-such-model:cloud' not found", true);
+        assert!(missing.contains("no model by that name"), "{missing}");
+        assert!(!super::missing_model("the Anthropic API answered 401: invalid x-api-key"));
+        let missing = super::config_fix(chosen, "the model server reported an error: model \"x\" not found, try pulling it first", false);
+        assert!(missing.contains("-m"), "{missing}");
+        let key = super::config_fix(chosen, "the Anthropic API answered 401: invalid x-api-key", true);
+        assert_eq!(key, format!("{chosen} needs its key fixed (rak keys)."));
+    }
+
     use super::*;
 
     fn provider(name: &str, key: Option<&str>) -> Provider {

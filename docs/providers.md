@@ -101,7 +101,7 @@ rak carries on with another provider instead of stopping, with nothing to set up
 1. **The same model is asked again first**, twice, when that can help (network trouble, a busy or rate-limited server). Out of credit, a bad key or an unknown model move on at once.
 2. **Then the next provider:** each other provider whose key is set, in the order the key lines appear in your key file, then the servers on this machine, each with the model you last picked for it. A provider you have never used in rak is skipped, so a key sitting in the file is never spent on its own.
 3. **In a chat, rak asks first:** `ollama-cloud · kimi-k2.6 failed: … Continue with anthropic · claude-sonnet-5-5? [y/n]`. With `-y`, or in a script, it switches and says so.
-4. **The step is done again** on the new model with the conversation so far. Your next message goes back to the provider you chose, unless that one can't work at all (a bad key, a missing model).
+4. **The step is done again** on the new model with the conversation so far. Your next message goes back to the provider you chose, unless that one can't work at all (a bad key, a missing model). For a missing model, a chat asks `Pick another ollama-cloud model now? [y/n]` and, on a yes, lists that provider's models and goes back to it with the one you pick.
 
 **A silent server counts as a failure.** A streamed answer that sends nothing for too long is stopped and retried: 5 minutes for Anthropic, 10 for other cloud servers, 15 for a server on this machine, a minute or two more for a very long prompt (from SwiftAgentKit's `StreamStallPolicy`).
 
