@@ -413,10 +413,10 @@ impl Model for OpenAICompatible {
     }
 
     /// A server on no known cloud host may: Ollama, llama.cpp and others
-    /// keep the end of a prompt too long for their window. OpenRouter and
-    /// cloud services refuse one instead.
+    /// keep the end of a prompt too long for their window. OpenRouter, cloud
+    /// services and Ollama's cloud models refuse one instead.
     fn may_cut_silently(&self) -> bool {
-        !crate::providers::is_known_cloud(&self.base_url) && !self.base_url.contains("openrouter.ai")
+        !crate::providers::is_known_cloud(&self.base_url) && !self.base_url.contains("openrouter.ai") && !is_ollama_cloud_model(&self.model)
     }
 
     /// OpenRouter as before; a server on no known cloud host is asked what it
@@ -434,6 +434,11 @@ impl Model for OpenAICompatible {
         let maximum = self.ollama_window()?;
         if cloud {
             return Some((maximum, "reported by the server"));
+        }
+        // Ollama's cloud models run on ollama.com at their full window and
+        // never show in /api/ps.
+        if is_ollama_cloud_model(&self.model) {
+            return Some((maximum, "reported by Ollama"));
         }
         self.window_from_ollama.store(true, Ordering::Relaxed);
         Some((maximum, "the model's maximum; Ollama may run it smaller"))
@@ -520,6 +525,13 @@ pub fn smallest_window(endpoints: &Value) -> Option<usize> {
         .filter(|n| *n > 0)
         .min()
         .map(|n| n as usize)
+}
+
+/// Pure — unit-tested. Whether `model` is one of Ollama's cloud models,
+/// served through the local Ollama: tagged `:cloud` or `:…-cloud`
+/// ("deepseek-v4.1-flash:cloud", "gpt-oss:120b-cloud").
+pub fn is_ollama_cloud_model(model: &str) -> bool {
+    model.rsplit_once(':').is_some_and(|(_, tag)| tag == "cloud" || tag.ends_with("-cloud"))
 }
 
 /// Pure — unit-tested. The window Ollama runs a loaded model with
@@ -884,8 +896,26 @@ mod tests {
         assert!(unloaded.running_window().is_none(), "nothing loaded yet: /api/ps has no entry");
         assert!(unloaded.may_cut_silently(), "a local server");
 
+        // An Ollama cloud model through the local Ollama: never in /api/ps, run at its full window.
+        let show = json!({ "model_info": { "x.context_length": 1048576 } }).to_string();
+        let routes = vec![("/api/ps", json!({ "models": [] }).to_string()), ("/api/show", show)];
+        let cloud_model = OpenAICompatible::new(&json_server(routes), None, "x:cloud");
+        assert_eq!(cloud_model.window_and_source(), Some((1048576, "reported by Ollama")));
+        assert_eq!(cloud_model.running_window(), None, "not asked again: it never shows in /api/ps");
+        assert!(!cloud_model.may_cut_silently());
+
         let silent = OpenAICompatible::new(&json_server(vec![]), None, "m");
         assert_eq!(silent.window_and_source(), None);
+    }
+
+    #[test]
+    fn ollama_cloud_models_are_known_by_their_tag() {
+        for model in ["deepseek-v4.1-flash:cloud", "gpt-oss:120b-cloud", "qwen3-coder:480b-cloud"] {
+            assert!(is_ollama_cloud_model(model), "{model}");
+        }
+        for model in ["qwen3:0.6b", "cloud", "cloudy:latest", "my-cloud-model:8b", "x:cloudless"] {
+            assert!(!is_ollama_cloud_model(model), "{model}");
+        }
     }
 
     #[test]
@@ -894,6 +924,7 @@ mod tests {
         assert!(OpenAICompatible::new("http://gpu-box:8080/v1", None, "m").may_cut_silently());
         assert!(!OpenAICompatible::new("https://api.openai.com/v1", None, "gpt-5").may_cut_silently());
         assert!(!OpenAICompatible::new("https://openrouter.ai/api/v1", None, "a/b").may_cut_silently());
+        assert!(!OpenAICompatible::new("http://localhost:11434/v1", None, "gpt-oss:120b-cloud").may_cut_silently());
     }
 
     #[test]
