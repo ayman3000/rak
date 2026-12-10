@@ -401,6 +401,25 @@ pub fn window_for(o: &Options, provider: &dyn Model) -> (usize, &'static str) {
     }
 }
 
+/// Pure — unit-tested. The start note for a window of 16,384 tokens or
+/// fewer: where the number came from and how to get more room.
+pub fn small_window_note(window: usize, source: &str, model: &str) -> Option<String> {
+    if window > 16_384 {
+        return None;
+    }
+    let more = if source.contains("Ollama") {
+        " For more room, set OLLAMA_CONTEXT_LENGTH on the server."
+    } else if source.contains("llama.cpp") {
+        " For more room, start llama-server with a larger -c."
+    } else {
+        ""
+    };
+    Some(format!(
+        "{model} has a {}-token window ({source}), so rak trims and summarizes early.{more}",
+        super::welcome::grouped(window as u64)
+    ))
+}
+
 /// Sets up a run from the options and does it: a chat, or one request.
 /// Returns the exit code.
 pub fn run(mut o: Options) -> i32 {
@@ -791,6 +810,7 @@ pub fn run(mut o: Options) -> i32 {
     mcp_problems.extend(super::settings::key_notes());
     mcp_problems.extend(trust_note);
     mcp_problems.append(&mut own_tool_problems);
+    mcp_problems.extend(small_window_note(window, window_source, &model_name));
     let mcp_summary = connected.summary();
     let mut deferred = connected.to_defer();
     tools.append(&mut connected.tools);
@@ -1765,6 +1785,8 @@ pub fn outcome_name(outcome: &Outcome) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use super::small_window_note;
+
     #[test]
     fn only_openai_s_own_api_goes_by_the_responses_route() {
         let backend = |provider: &str, url: &str| super::Backend {
@@ -1984,5 +2006,17 @@ mod tests {
         // Anthropic's address alone means Anthropic.
         let o = options(None, false, Some("https://api.anthropic.com"), true);
         assert_eq!(route(&o, None, false).unwrap().key, required("ANTHROPIC_API_KEY"));
+    }
+
+    #[test]
+    fn a_small_window_is_said_with_how_to_get_more_room() {
+        let ollama = small_window_note(8_192, "running size reported by Ollama", "qwen3.6:35b").unwrap();
+        assert!(ollama.contains("qwen3.6:35b") && ollama.contains("8,192") && ollama.contains("OLLAMA_CONTEXT_LENGTH"), "{ollama}");
+        let llama = small_window_note(4_096, "reported by llama.cpp", "m").unwrap();
+        assert!(llama.contains("-c"), "{llama}");
+        let set = small_window_note(16_384, "set with --context", "m").unwrap();
+        assert!(!set.contains("OLLAMA") && set.contains("16,384"), "{set}");
+        assert_eq!(small_window_note(16_385, "running size reported by Ollama", "m"), None);
+        assert_eq!(small_window_note(128_000, "reported by the server", "m"), None);
     }
 }
