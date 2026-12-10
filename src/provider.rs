@@ -805,7 +805,7 @@ mod tests {
     /// the method), any other path 404. Runs until the tests end. Returns
     /// its address with /v1, as rak's base URLs have it.
     fn json_server(routes: Vec<(&'static str, String)>) -> String {
-        use std::io::{BufRead, BufReader, Write};
+        use std::io::{BufRead, BufReader, Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/v1", listener.local_addr().unwrap());
         std::thread::spawn(move || {
@@ -815,9 +815,17 @@ mod tests {
                 let mut first = String::new();
                 let _ = reader.read_line(&mut first);
                 let mut line = String::new();
+                let mut length = 0usize;
                 while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+                    if let Some((name, value)) = line.split_once(':') {
+                        if name.trim().eq_ignore_ascii_case("content-length") {
+                            length = value.trim().parse().unwrap_or(0);
+                        }
+                    }
                     line.clear();
                 }
+                // Read the request body too: closing a socket with unread data resets the connection.
+                let _ = reader.read_exact(&mut vec![0u8; length]);
                 let path = first.split_whitespace().nth(1).unwrap_or("").to_string();
                 let (status, body) = match routes.iter().find(|(p, _)| *p == path) {
                     Some((_, body)) => ("200 OK", body.clone()),
