@@ -209,6 +209,10 @@ pub struct Agent {
     /// The server was asked, after this model's first call, what window it
     /// really runs (`Model::running_window`).
     window_checked: bool,
+    /// The latest call: (tokens sent by rak's estimate, tokens the server counted).
+    last_sent: Option<(usize, u64)>,
+    /// A cut prompt was found and said this session; it is said once.
+    cut_warned: bool,
     /// What the model is told when the user says no to a tool call.
     /// `REFUSAL_NOTE` unless changed (rak adds a hint to keep the lesson).
     pub refusal_note: String,
@@ -272,6 +276,8 @@ impl Agent {
             stop: Stop::new(),
             last_prompt_tokens: 0,
             window_checked: false,
+            last_sent: None,
+            cut_warned: false,
             refusal_note: REFUSAL_NOTE.to_string(),
             finish_check: None,
             fallback: None,
@@ -540,6 +546,7 @@ impl Agent {
     pub fn set_model(&mut self, model: Box<dyn Model>) {
         self.model = model;
         self.window_checked = false;
+        self.last_sent = None;
     }
 
     /// The model's context window in tokens, once it is known.
@@ -559,6 +566,7 @@ impl Agent {
         self.loaded.clear();
         self.artifacts.clear();
         self.last_prompt_tokens = 0;
+        self.last_sent = None;
     }
 
     /// The conversation without its system prompt: what a saved chat keeps.
@@ -954,6 +962,8 @@ impl Agent {
         match hook(why, failure) {
             Next::Switch(switch) => {
                 self.model = switch.model;
+                self.window_checked = false;
+                self.last_sent = None;
                 self.config.context_window = switch.context_window;
                 self.last_prompt_tokens = 0;
                 self.switches.push(switch.label.clone());
@@ -985,6 +995,9 @@ impl Agent {
                     self.last_prompt_tokens = reply.usage.input;
                     self.usage.add(reply.usage);
                     (self.on_event)(&Event::ModelCalled { turn, usage: reply.usage, millis: started.elapsed().as_millis() });
+                    let definitions_chars: usize = definitions.iter().map(|d| d.to_string().len()).sum();
+                    let sent = (conversation_size(&self.messages) + definitions_chars) / CHARS_PER_TOKEN;
+                    self.check_cut(sent, reply.usage.input);
                     if !self.window_checked {
                         self.window_checked = true;
                         if let Some(running) = self.model.running_window().filter(|n| *n < self.config.context_window) {
@@ -1003,6 +1016,24 @@ impl Agent {
                 Err(e) => return Err(e),
             }
         }
+    }
+
+    /// The backstop for a server that cuts a prompt without saying: when
+    /// `prompt_was_cut`, keep within what it counted from the next call on,
+    /// and say so once.
+    fn check_cut(&mut self, sent: usize, counted: u64) {
+        let Some(before) = self.last_sent.replace((sent, counted)) else { return };
+        if self.cut_warned || !prompt_was_cut(before, (sent, counted)) {
+            return;
+        }
+        self.cut_warned = true;
+        let window = (counted as usize * 9 / 10).min(self.config.context_window);
+        self.config.context_window = window;
+        let note = format!(
+            "the server dropped part of the conversation: it seems to run a window of about {counted} tokens, and rak keeps \
+             within that now. Set --context {window}, or give the server a bigger window (OLLAMA_CONTEXT_LENGTH for Ollama)."
+        );
+        (self.on_event)(&Event::Note(&note));
     }
 
     /// Runs one tool call and returns (ok, text for the model, an image if it
@@ -1178,6 +1209,18 @@ pub fn dropped_stub(call: Option<&(String, String)>, output: &str, kept_as: Opti
     let first = output.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
     format!("[output of {name} {target} removed to save context. It began: {}. {again}.]", crate::text::one_line(first, 120))
         .replace("  ", " ")
+}
+
+/// Pure — unit-tested. Whether the server cut the prompt: since the last
+/// call rak sent at least 1,000 tokens more (its estimate), yet the server
+/// counted less than a tenth of that. A server that cuts stops counting at
+/// its window however much more is sent. Each pair is (sent by rak's
+/// estimate, counted by the server). Growth is compared, not sizes: rak's
+/// estimate can be far off for some text, a stalled count can't.
+pub fn prompt_was_cut(before: (usize, u64), now: (usize, u64)) -> bool {
+    let sent_more = now.0.saturating_sub(before.0);
+    let counted_more = now.1.saturating_sub(before.1) as usize;
+    before.1 >= 512 && now.1 > 0 && sent_more >= 1_000 && counted_more * 10 < sent_more
 }
 
 /// The conversation's size for the context budget, in characters.
@@ -1420,6 +1463,49 @@ mod tests {
             self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Some(8_192)
         }
+    }
+
+    #[test]
+    fn a_prompt_that_stopped_being_counted_was_cut() {
+        assert!(prompt_was_cut((6_000, 8_000), (9_000, 8_050)), "3,000 more sent, 50 more counted");
+        assert!(!prompt_was_cut((3_000, 2_900), (5_000, 4_800)), "normal growth");
+        assert!(!prompt_was_cut((9_000, 8_000), (5_000, 4_100)), "trimmed between calls: sent less");
+        assert!(!prompt_was_cut((6_000, 8_000), (6_500, 8_010)), "under 1,000 more sent");
+        assert!(!prompt_was_cut((6_000, 10), (9_000, 10)), "a count under 512 before: a stand-in or no usage");
+        assert!(!prompt_was_cut((6_000, 8_000), (9_000, 0)), "the server reported nothing");
+    }
+
+    /// Every reply counts the same 8,000 input tokens, as a server that cuts at 8,000 would.
+    struct CutsAt8000;
+
+    impl Model for CutsAt8000 {
+        fn chat(&mut self, messages: &[Value], _tools: &[Value]) -> Result<Reply, ModelError> {
+            let usage = Usage { input: 8_000, output: 2, ..Default::default() };
+            if messages.len() < 6 {
+                let args = json!({ "command": "printf '%.0s0123456789' $(seq 1 1500)" }).to_string();
+                let call = ToolCall { id: format!("c{}", messages.len()), name: "run_shell".into(), arguments: args };
+                return Ok(Reply { content: String::new(), tool_calls: vec![call], usage, native: None });
+            }
+            Ok(Reply { content: "done".into(), tool_calls: vec![], usage, native: None })
+        }
+    }
+
+    #[test]
+    fn a_cut_prompt_lowers_the_window_and_is_said_once() {
+        let mut s = setup("cut", vec![], 10);
+        s.agent.set_context_window(128_000);
+        s.agent.set_model(Box::new(CutsAt8000));
+        let notes = Rc::new(RefCell::new(Vec::<String>::new()));
+        let seen = notes.clone();
+        s.agent.on_event(move |e| {
+            if let Event::Note(n) = e {
+                seen.borrow_mut().push(n.to_string());
+            }
+        });
+        s.agent.run("go");
+        assert_eq!(s.agent.context_window(), 7_200, "nine tenths of what the server counted");
+        let cut: Vec<_> = notes.borrow().iter().filter(|n| n.contains("dropped part of the conversation")).cloned().collect();
+        assert_eq!(cut.len(), 1, "{:?}", notes.borrow());
     }
 
     #[test]
