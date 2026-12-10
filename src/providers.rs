@@ -47,6 +47,23 @@ pub fn names() -> String {
     all().iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")
 }
 
+/// Pure — unit-tested. Whether `base_url` is on the host of a provider in
+/// providers.json that isn't on this machine: a cloud service, whose window
+/// is never probed.
+pub fn is_known_cloud(base_url: &str) -> bool {
+    let Some(host) = host_of(base_url) else { return false };
+    if matches!(host, "localhost" | "127.0.0.1") {
+        return false;
+    }
+    all().iter().any(|p| host_of(&p.base_url) == Some(host))
+}
+
+/// The host part of a URL: "http://localhost:11434/v1" → "localhost".
+fn host_of(url: &str) -> Option<&str> {
+    let authority = url.split_once("://")?.1.split('/').next()?;
+    Some(authority.rsplit_once(':').map_or(authority, |(host, _)| host))
+}
+
 /// Pure — unit-tested.
 pub fn parse(text: &str) -> Result<Vec<Provider>, String> {
     let list: Vec<Value> = serde_json::from_str(text).map_err(|e| e.to_string())?;
@@ -73,6 +90,16 @@ pub fn parse(text: &str) -> Result<Vec<Provider>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cloud_hosts_are_known_and_local_ones_are_not() {
+        for url in ["https://api.openai.com/v1", "https://ollama.com/v1", "https://api.anthropic.com", "https://api.groq.com/openai/v1"] {
+            assert!(is_known_cloud(url), "{url}");
+        }
+        for url in ["http://localhost:11434/v1", "http://127.0.0.1:8080/v1", "http://gpu-box.tailnet.ts.net:11434/v1", "http://192.168.1.5:8000/v1", "nonsense"] {
+            assert!(!is_known_cloud(url), "{url}");
+        }
+    }
 
     #[test]
     fn the_list_parses_and_names_are_unique() {

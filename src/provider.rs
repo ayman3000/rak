@@ -429,6 +429,48 @@ pub fn smallest_window(endpoints: &Value) -> Option<usize> {
         .map(|n| n as usize)
 }
 
+/// Pure — unit-tested. The window Ollama runs a loaded model with
+/// (`GET /api/ps`): the `context_length` of `model`'s entry. A name without
+/// a tag matches its `:latest`. None when the model isn't loaded.
+pub fn ollama_running_window(ps: &Value, model: &str) -> Option<usize> {
+    let latest = format!("{model}:latest");
+    ps["models"]
+        .as_array()?
+        .iter()
+        .find(|m| [m["name"].as_str(), m["model"].as_str()].into_iter().flatten().any(|n| n == model || n == latest))
+        .and_then(|m| m["context_length"].as_u64())
+        .filter(|n| *n > 0)
+        .map(|n| n as usize)
+}
+
+/// Pure — unit-tested. llama.cpp's window for one request slot (`GET /props`).
+pub fn llamacpp_window(props: &Value) -> Option<usize> {
+    props
+        .pointer("/default_generation_settings/n_ctx")
+        .or_else(|| props.get("n_ctx"))
+        .and_then(Value::as_u64)
+        .filter(|n| *n > 0)
+        .map(|n| n as usize)
+}
+
+/// Pure — unit-tested. LM Studio's window for a model (`GET /api/v0/models/{id}`):
+/// the loaded size, or the maximum when it isn't loaded.
+pub fn lmstudio_window(model: &Value) -> Option<usize> {
+    let size = |key: &str| model[key].as_u64().filter(|n| *n > 0);
+    size("loaded_context_length").or_else(|| size("max_context_length")).map(|n| n as usize)
+}
+
+/// Pure — unit-tested. vLLM's window: `max_model_len` of the model in `GET /v1/models`.
+pub fn vllm_window(models: &Value, model: &str) -> Option<usize> {
+    models["data"]
+        .as_array()?
+        .iter()
+        .find(|m| m["id"] == model)
+        .and_then(|m| m["max_model_len"].as_u64())
+        .filter(|n| *n > 0)
+        .map(|n| n as usize)
+}
+
 /// The field DeepSeek, vLLM and many providers put a reasoning model's
 /// thinking in. Within one request (the tool calls of one task) it goes back
 /// with each assistant message, as DeepSeek asks; a new request drops it
@@ -680,6 +722,34 @@ pub fn openai_usage(usage: &Value) -> Usage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_server_kind_gives_its_running_window() {
+        let ps = json!({ "models": [
+            { "name": "other:1b", "model": "other:1b", "context_length": 2048 },
+            { "name": "qwen3:8b", "model": "qwen3:8b", "context_length": 8192 },
+            { "name": "llama3:latest", "model": "llama3:latest", "context_length": 4096 }
+        ] });
+        assert_eq!(ollama_running_window(&ps, "qwen3:8b"), Some(8192));
+        assert_eq!(ollama_running_window(&ps, "llama3"), Some(4096), "a name without a tag is its :latest");
+        assert_eq!(ollama_running_window(&ps, "absent"), None, "not loaded");
+        assert_eq!(ollama_running_window(&json!({ "models": [] }), "qwen3:8b"), None);
+        assert_eq!(ollama_running_window(&json!({ "error": "x" }), "qwen3:8b"), None);
+
+        assert_eq!(llamacpp_window(&json!({ "default_generation_settings": { "n_ctx": 8192 } })), Some(8192));
+        assert_eq!(llamacpp_window(&json!({ "n_ctx": 4096 })), Some(4096), "older servers put it at the top");
+        assert_eq!(llamacpp_window(&json!({ "default_generation_settings": { "n_ctx": 0 } })), None);
+        assert_eq!(llamacpp_window(&json!({ "models": [] })), None);
+
+        assert_eq!(lmstudio_window(&json!({ "loaded_context_length": 16384, "max_context_length": 131072 })), Some(16384));
+        assert_eq!(lmstudio_window(&json!({ "state": "not-loaded", "max_context_length": 131072 })), Some(131072));
+        assert_eq!(lmstudio_window(&json!({ "id": "m" })), None);
+
+        let models = json!({ "data": [{ "id": "a", "max_model_len": 4096 }, { "id": "m", "max_model_len": 32768 }] });
+        assert_eq!(vllm_window(&models, "m"), Some(32768));
+        assert_eq!(vllm_window(&models, "absent"), None);
+        assert_eq!(vllm_window(&json!({ "data": [{ "id": "m" }] }), "m"), None, "Ollama's list has no max_model_len");
+    }
 
     #[test]
     fn model_families_known_to_read_images_are_recognised() {
