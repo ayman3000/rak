@@ -101,6 +101,13 @@ pub trait Model {
         None
     }
 
+    /// Whether the server may cut a prompt that is too long without saying
+    /// (a local or self-hosted one): then rak watches for it. Cloud services
+    /// refuse a prompt that is too long instead.
+    fn may_cut_silently(&self) -> bool {
+        false
+    }
+
     /// Whether the model reads images: Some when the server says, None when it
     /// can't tell (then view_image is offered and the server decides).
     fn sees_images(&self) -> Option<bool> {
@@ -396,8 +403,7 @@ impl Model for OpenAICompatible {
         self.window_and_source().map(|(n, _)| n)
     }
 
-    /// OpenRouter as before; a server on no known cloud host is asked what it
-    /// runs; then Ollama's maximum (`/api/show`), as before.
+    /// Ollama's /api/ps again, only when the window came from Ollama.
     fn running_window(&self) -> Option<usize> {
         if !self.window_from_ollama.load(Ordering::Relaxed) {
             return None;
@@ -406,6 +412,15 @@ impl Model for OpenAICompatible {
         ollama_running_window(&ps, &self.model)
     }
 
+    /// A server on no known cloud host may: Ollama, llama.cpp and others
+    /// keep the end of a prompt too long for their window. OpenRouter and
+    /// cloud services refuse one instead.
+    fn may_cut_silently(&self) -> bool {
+        !crate::providers::is_known_cloud(&self.base_url) && !self.base_url.contains("openrouter.ai")
+    }
+
+    /// OpenRouter as before; a server on no known cloud host is asked what it
+    /// runs; then Ollama's maximum (`/api/show`), as before.
     fn window_and_source(&self) -> Option<(usize, &'static str)> {
         if self.base_url.contains("openrouter.ai") {
             return self.openrouter_window().map(|n| (n, "reported by OpenRouter"));
@@ -866,8 +881,19 @@ mod tests {
         let unloaded = OpenAICompatible::new(&json_server(routes), None, "qwen3:8b");
         assert_eq!(unloaded.window_and_source(), Some((40960, "the model's maximum; Ollama may run it smaller")));
 
+        assert!(unloaded.running_window().is_none(), "nothing loaded yet: /api/ps has no entry");
+        assert!(unloaded.may_cut_silently(), "a local server");
+
         let silent = OpenAICompatible::new(&json_server(vec![]), None, "m");
         assert_eq!(silent.window_and_source(), None);
+    }
+
+    #[test]
+    fn only_local_servers_may_cut_a_prompt_silently() {
+        assert!(OpenAICompatible::new("http://localhost:11434/v1", None, "qwen3:8b").may_cut_silently());
+        assert!(OpenAICompatible::new("http://gpu-box:8080/v1", None, "m").may_cut_silently());
+        assert!(!OpenAICompatible::new("https://api.openai.com/v1", None, "gpt-5").may_cut_silently());
+        assert!(!OpenAICompatible::new("https://openrouter.ai/api/v1", None, "a/b").may_cut_silently());
     }
 
     #[test]

@@ -1,5 +1,18 @@
 //! Small text helpers shared by the library's modules.
 
+/// Pure — unit-tested. 1234567 → "1,234,567"
+pub fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// `text` on one line, whitespace runs folded, cut to `max` characters with "…".
 /// Pure — unit-tested. A message's text: the string, or the text parts of a
 /// content list (a request with images), images left out.
@@ -74,6 +87,13 @@ pub fn base64(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbers_are_grouped_in_threes() {
+        for (n, text) in [(0, "0"), (999, "999"), (1_000, "1,000"), (12_345, "12,345"), (1_234_567, "1,234,567")] {
+            assert_eq!(grouped(n), text);
+        }
+    }
 
     #[test]
     fn a_request_with_images_still_has_its_text() {

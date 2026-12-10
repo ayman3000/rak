@@ -5,6 +5,7 @@ use crate::compact;
 use crate::fallback::{self, Failure, Next};
 use crate::interrupt::Stop;
 use crate::provider::{Model, ModelError, Reply, Usage};
+use crate::text::grouped;
 use crate::tools::{definition, Image, Tool};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -209,10 +210,19 @@ pub struct Agent {
     /// The server was asked, after this model's first call, what window it
     /// really runs (`Model::running_window`).
     window_checked: bool,
-    /// The latest call: (tokens sent by rak's estimate, tokens the server counted).
+    /// The call the next one is compared with for a cut prompt: (tokens
+    /// sent by rak's estimate, tokens the server counted).
     last_sent: Option<(usize, u64)>,
-    /// A cut prompt was found and said this session; it is said once.
+    /// How many messages there were at the latest call: what came after is new.
+    sent_len: usize,
+    /// Something was trimmed or summarized since the latest call: the next
+    /// call's count can't be compared with it.
+    trimmed_since_call: bool,
+    /// A cut prompt was found and said for this model; it is said once.
     cut_warned: bool,
+    /// Where the window in use came from when the agent changed it (the
+    /// re-check after a model's first call, a cut prompt). None: as set from outside.
+    pub window_source: Option<&'static str>,
     /// What the model is told when the user says no to a tool call.
     /// `REFUSAL_NOTE` unless changed (rak adds a hint to keep the lesson).
     pub refusal_note: String,
@@ -277,7 +287,10 @@ impl Agent {
             last_prompt_tokens: 0,
             window_checked: false,
             last_sent: None,
+            sent_len: 0,
+            trimmed_since_call: false,
             cut_warned: false,
+            window_source: None,
             refusal_note: REFUSAL_NOTE.to_string(),
             finish_check: None,
             fallback: None,
@@ -547,11 +560,13 @@ impl Agent {
         self.model = model;
         self.window_checked = false;
         self.last_sent = None;
+        self.cut_warned = false;
     }
 
     /// The model's context window in tokens, once it is known.
     pub fn set_context_window(&mut self, tokens: usize) {
         self.config.context_window = tokens;
+        self.window_source = None;
     }
 
     /// The context window in use now: it may have been lowered during the
@@ -674,6 +689,7 @@ impl Agent {
                     // Our estimate said it fits, so shrink by what is there, not by the budget.
                     let size = conversation_size(&self.messages);
                     if self.compact(size / 4) || trim_keeping(&mut self.messages, size / 2, 0, Some(&mut self.artifacts)) > 0 {
+                        self.trimmed_since_call = true;
                         continue;
                     }
                 }
@@ -906,6 +922,7 @@ impl Agent {
     fn fit(&mut self, budget: usize) {
         let dropped = trim_keeping(&mut self.messages, budget, KEEP_RECENT, Some(&mut self.artifacts));
         if dropped > 0 {
+            self.trimmed_since_call = true;
             (self.on_event)(&Event::Note(&format!("context is filling up: dropped {dropped} old tool outputs")));
         }
         if conversation_size(&self.messages) > budget {
@@ -914,6 +931,7 @@ impl Agent {
         if conversation_size(&self.messages) > budget {
             let dropped = trim_keeping(&mut self.messages, budget, 0, Some(&mut self.artifacts));
             if dropped > 0 {
+                self.trimmed_since_call = true;
                 (self.on_event)(&Event::Note(&format!("context is still full: dropped {dropped} recent tool outputs")));
             }
         }
@@ -952,6 +970,7 @@ impl Agent {
         self.messages.truncate(1);
         self.messages.extend(compact::assemble(&checkpoint, tail));
         self.last_prompt_tokens = 0;
+        self.trimmed_since_call = true;
         true
     }
 
@@ -964,7 +983,9 @@ impl Agent {
                 self.model = switch.model;
                 self.window_checked = false;
                 self.last_sent = None;
+                self.cut_warned = false;
                 self.config.context_window = switch.context_window;
+                self.window_source = None;
                 self.last_prompt_tokens = 0;
                 self.switches.push(switch.label.clone());
                 (self.on_event)(&Event::FellBack { to: &switch.label, why, failure });
@@ -1000,11 +1021,7 @@ impl Agent {
                     self.check_cut(sent, reply.usage.input);
                     if !self.window_checked {
                         self.window_checked = true;
-                        if let Some(running) = self.model.running_window().filter(|n| *n < self.config.context_window) {
-                            self.config.context_window = running;
-                            let note = format!("the server runs this model with a {running}-token window; rak keeps within it from now on");
-                            (self.on_event)(&Event::Note(&note));
-                        }
+                        self.recheck_window();
                     }
                     return Ok(reply);
                 }
@@ -1018,21 +1035,79 @@ impl Agent {
         }
     }
 
-    /// The backstop for a server that cuts a prompt without saying: when
-    /// `prompt_was_cut`, keep within what it counted from the next call on,
-    /// and say so once.
+    /// After a model's first call, the window its server runs now (Ollama
+    /// loads a model at its own default size on rak's first request, whatever
+    /// another client loaded it at): rak plans for that, up or down.
+    fn recheck_window(&mut self) {
+        let was = self.config.context_window;
+        let Some(running) = self.model.running_window().filter(|n| *n != was) else { return };
+        self.config.context_window = running;
+        self.window_source = Some("running size reported by Ollama after rak's first request");
+        let more = if running <= SMALL_WINDOW { " For more room, set OLLAMA_CONTEXT_LENGTH on the server." } else { "" };
+        let note = format!(
+            "Ollama runs this model with a window of {} tokens, not the {} rak first saw; rak plans for {} from now on.{more}",
+            grouped(running as u64),
+            grouped(was as u64),
+            grouped(running as u64)
+        );
+        (self.on_event)(&Event::Note(&note));
+    }
+
+    /// The backstop for a local server that cuts a prompt without saying:
+    /// when `prompt_was_cut`, keep within its window from the next call on,
+    /// and say so once per model. A step that added an image or trimmed is
+    /// not judged (rak's estimate of what left or came is rough there): it
+    /// starts a new baseline. Small steps add up until they can be judged.
     fn check_cut(&mut self, sent: usize, counted: u64) {
-        let Some(before) = self.last_sent.replace((sent, counted)) else { return };
-        if self.cut_warned || !prompt_was_cut(before, (sent, counted)) {
+        let now = (sent, counted);
+        let new_from = self.sent_len.min(self.messages.len());
+        let added_image = self.messages[new_from..].iter().any(has_image);
+        self.sent_len = self.messages.len();
+        let trimmed = std::mem::take(&mut self.trimmed_since_call);
+        if !self.model.may_cut_silently() {
+            return;
+        }
+        let before = match self.last_sent {
+            Some(before) if !added_image && !trimmed => before,
+            _ => {
+                self.last_sent = Some(now);
+                return;
+            }
+        };
+        // Too little more sent to judge: keep the older baseline, so small
+        // steps add up.
+        if now.0 >= before.0 && now.0 < before.0 + 1_000 {
+            return;
+        }
+        self.last_sent = Some(now);
+        if self.cut_warned || !prompt_was_cut(before, now) {
             return;
         }
         self.cut_warned = true;
-        let window = (counted as usize * 9 / 10).min(self.config.context_window);
-        self.config.context_window = window;
-        let note = format!(
-            "the server dropped part of the conversation: it seems to run a window of about {counted} tokens, and rak keeps \
-             within that now. Set --context {window}, or give the server a bigger window (OLLAMA_CONTEXT_LENGTH for Ollama)."
-        );
+        let current = self.config.context_window;
+        self.window_source = Some("lowered after the server cut a prompt");
+        let note = match self.model.running_window() {
+            Some(running) => {
+                let window = running.min(current);
+                self.config.context_window = window;
+                format!(
+                    "the server dropped part of the conversation: it runs this model with a window of {} tokens; rak keeps \
+                     within it now. For more room, give the server a bigger window (OLLAMA_CONTEXT_LENGTH for Ollama).",
+                    grouped(window as u64)
+                )
+            }
+            None => {
+                let window = (counted as usize * 9 / 10).min(current);
+                self.config.context_window = window;
+                format!(
+                    "the server kept only about {} tokens of the prompt, so it runs a smaller window than rak was told; rak \
+                     now keeps within about {}. Set --context to the server's real window, or give the server a bigger one \
+                     (OLLAMA_CONTEXT_LENGTH for Ollama).",
+                    grouped(counted),
+                    grouped(window as u64)
+                )
+            }
+        };
         (self.on_event)(&Event::Note(&note));
     }
 
@@ -1158,6 +1233,14 @@ pub fn image_message(images: &[Image]) -> Value {
     json!({ "role": "user", "content": parts })
 }
 
+/// A window this small or smaller is said at the start, with how to get more room.
+pub const SMALL_WINDOW: usize = 16_384;
+
+/// Whether a message carries an image.
+fn has_image(message: &Value) -> bool {
+    message["content"].as_array().is_some_and(|parts| parts.iter().any(|p| p["type"] == "image_url"))
+}
+
 /// About what an image costs in context, counted in characters like text
 /// (roughly 1,600 tokens), not by the size of its base64.
 const IMAGE_CHARS: usize = 5_000;
@@ -1264,7 +1347,7 @@ pub fn trim_keeping(
         let is_big_tool_output = message["role"] == "tool"
             && !is_plan
             && message["content"].as_str().is_some_and(|c| c.len() > DROPPED.len() * 3 && !c.starts_with("[output of "));
-        let has_image = message["content"].as_array().is_some_and(|parts| parts.iter().any(|p| p["type"] == "image_url"));
+        let has_image = has_image(message);
         let replacement = if is_big_tool_output {
             let output = message["content"].as_str().unwrap_or("");
             let label =
@@ -1488,6 +1571,40 @@ mod tests {
             }
             Ok(Reply { content: "done".into(), tool_calls: vec![], usage, native: None })
         }
+        fn may_cut_silently(&self) -> bool {
+            true
+        }
+    }
+
+    /// A local server that may cut a prompt, and says it runs `0` tokens when asked.
+    struct CutsAndSays(Option<usize>);
+
+    impl Model for CutsAndSays {
+        fn chat(&mut self, _messages: &[Value], _tools: &[Value]) -> Result<Reply, ModelError> {
+            Ok(text("done"))
+        }
+        fn running_window(&self) -> Option<usize> {
+            self.0
+        }
+        fn may_cut_silently(&self) -> bool {
+            true
+        }
+    }
+
+    /// The notes an agent gives, collected.
+    fn notes_of(agent: &mut Agent) -> Rc<RefCell<Vec<String>>> {
+        let notes = Rc::new(RefCell::new(Vec::<String>::new()));
+        let seen = notes.clone();
+        agent.on_event(move |e| {
+            if let Event::Note(n) = e {
+                seen.borrow_mut().push(n.to_string());
+            }
+        });
+        notes
+    }
+
+    fn cut_notes(notes: &Rc<RefCell<Vec<String>>>) -> usize {
+        notes.borrow().iter().filter(|n| n.contains("kept only") || n.contains("dropped part of the conversation")).count()
     }
 
     #[test]
@@ -1495,17 +1612,118 @@ mod tests {
         let mut s = setup("cut", vec![], 10);
         s.agent.set_context_window(128_000);
         s.agent.set_model(Box::new(CutsAt8000));
-        let notes = Rc::new(RefCell::new(Vec::<String>::new()));
-        let seen = notes.clone();
-        s.agent.on_event(move |e| {
-            if let Event::Note(n) = e {
-                seen.borrow_mut().push(n.to_string());
-            }
-        });
+        let notes = notes_of(&mut s.agent);
         s.agent.run("go");
         assert_eq!(s.agent.context_window(), 7_200, "nine tenths of what the server counted");
-        let cut: Vec<_> = notes.borrow().iter().filter(|n| n.contains("dropped part of the conversation")).cloned().collect();
-        assert_eq!(cut.len(), 1, "{:?}", notes.borrow());
+        assert_eq!(cut_notes(&notes), 1, "{:?}", notes.borrow());
+        let note = notes.borrow().iter().find(|n| n.contains("kept only")).cloned().unwrap();
+        assert!(note.contains("8,000") && note.contains("7,200") && note.contains("OLLAMA_CONTEXT_LENGTH"), "{note}");
+        assert!(!note.contains("--context 7"), "no --context number made from a count: {note}");
+        assert_eq!(s.agent.window_source, Some("lowered after the server cut a prompt"));
+    }
+
+    #[test]
+    fn a_cut_uses_the_window_the_server_says_it_runs() {
+        let mut s = setup("cut-running", vec![], 10);
+        s.agent.set_model(Box::new(CutsAndSays(Some(4_096))));
+        s.agent.set_context_window(128_000);
+        let notes = notes_of(&mut s.agent);
+        s.agent.check_cut(6_000, 1_026);
+        s.agent.check_cut(9_000, 1_030);
+        assert_eq!(s.agent.context_window(), 4_096, "the running window, not nine tenths of the 1,026 kept");
+        let note = notes.borrow().join("\n");
+        assert!(note.contains("4,096") && !note.contains("--context 9"), "{note}");
+    }
+
+    #[test]
+    fn a_server_that_cannot_cut_silently_is_not_flagged() {
+        let mut s = setup("cut-cloud", vec![], 10);
+        s.agent.set_context_window(128_000);
+        let notes = notes_of(&mut s.agent);
+        s.agent.check_cut(6_000, 8_000);
+        s.agent.check_cut(9_000, 8_050);
+        s.agent.check_cut(12_000, 8_050);
+        assert_eq!(s.agent.context_window(), 128_000);
+        assert_eq!(cut_notes(&notes), 0, "{:?}", notes.borrow());
+    }
+
+    #[test]
+    fn a_step_that_added_an_image_is_not_flagged() {
+        let mut s = setup("cut-image", vec![], 10);
+        s.agent.set_model(Box::new(CutsAndSays(None)));
+        s.agent.set_context_window(128_000);
+        let notes = notes_of(&mut s.agent);
+        s.agent.check_cut(6_000, 8_000);
+        let image = Image { media_type: "image/png".into(), data: "AAAA".into() };
+        s.agent.messages.push(image_message(&[image]));
+        s.agent.check_cut(9_000, 8_050);
+        assert_eq!(s.agent.context_window(), 128_000, "an image is counted far smaller by servers than by rak");
+        assert_eq!(cut_notes(&notes), 0);
+        // The image's step started a new baseline: a later stalled count is still caught.
+        s.agent.check_cut(12_000, 8_060);
+        assert_eq!(cut_notes(&notes), 1, "{:?}", notes.borrow());
+    }
+
+    #[test]
+    fn a_step_that_trimmed_is_not_flagged() {
+        let mut s = setup("cut-trim", vec![], 10);
+        s.agent.set_model(Box::new(CutsAndSays(None)));
+        s.agent.set_context_window(128_000);
+        let notes = notes_of(&mut s.agent);
+        s.agent.check_cut(6_000, 8_000);
+        s.agent.messages.push(json!({ "role": "assistant", "content": "", "tool_calls": [
+            { "id": "c1", "type": "function", "function": { "name": "run_shell", "arguments": "{}" } }
+        ] }));
+        s.agent.messages.push(json!({ "role": "tool", "tool_call_id": "c1", "content": "x".repeat(40_000) }));
+        s.agent.fit(2_000);
+        assert!(s.agent.messages.iter().all(|m| m.to_string().len() < 10_000), "the output was stubbed");
+        s.agent.check_cut(9_000, 8_050);
+        assert_eq!(s.agent.context_window(), 128_000);
+        assert_eq!(cut_notes(&notes), 0, "{:?}", notes.borrow());
+    }
+
+    #[test]
+    fn small_steps_add_up_to_a_cut() {
+        let mut s = setup("cut-small", vec![], 10);
+        s.agent.set_model(Box::new(CutsAndSays(None)));
+        s.agent.set_context_window(128_000);
+        let notes = notes_of(&mut s.agent);
+        s.agent.check_cut(6_000, 8_000);
+        s.agent.check_cut(6_400, 8_000);
+        s.agent.check_cut(6_800, 8_000);
+        assert_eq!(cut_notes(&notes), 0, "800 more sent is too little to tell");
+        s.agent.check_cut(7_200, 8_000);
+        assert_eq!(cut_notes(&notes), 1, "1,200 more sent over three calls, none counted: {:?}", notes.borrow());
+        assert_eq!(s.agent.context_window(), 7_200);
+    }
+
+    #[test]
+    fn a_second_model_that_cuts_is_adapted_to_too() {
+        let mut s = setup("cut-twice", vec![], 10);
+        s.agent.set_model(Box::new(CutsAndSays(None)));
+        s.agent.set_context_window(128_000);
+        let notes = notes_of(&mut s.agent);
+        s.agent.check_cut(6_000, 8_000);
+        s.agent.check_cut(9_000, 8_000);
+        assert_eq!(s.agent.context_window(), 7_200);
+        s.agent.set_model(Box::new(CutsAndSays(None)));
+        s.agent.set_context_window(128_000);
+        assert_eq!(s.agent.window_source, None, "a window set from outside has the caller's source");
+        s.agent.check_cut(3_000, 2_000);
+        s.agent.check_cut(6_000, 2_000);
+        assert_eq!(s.agent.context_window(), 1_800, "the second model is adapted to as well");
+        assert_eq!(cut_notes(&notes), 2, "{:?}", notes.borrow());
+        assert!(s.agent.window_source.is_some());
+        // A fallback model is a new model too.
+        s.agent.fallback = Some(Box::new(|_, _| {
+            Next::Switch(fallback::Switch { model: Box::new(CutsAndSays(None)), context_window: 128_000, label: "next".into() })
+        }));
+        assert_eq!(s.agent.fall_back("down", Failure::Transient), Some(true));
+        assert_eq!((s.agent.context_window(), s.agent.window_source), (128_000, None), "the fallback's window, with its own source");
+        s.agent.check_cut(3_000, 2_000);
+        s.agent.check_cut(6_000, 2_000);
+        assert_eq!(s.agent.context_window(), 1_800);
+        assert_eq!(cut_notes(&notes), 3, "{:?}", notes.borrow());
     }
 
     #[test]
@@ -1514,19 +1732,62 @@ mod tests {
         let mut s = setup("running-window", vec![], 10);
         s.agent.set_context_window(128_000);
         s.agent.set_model(Box::new(RunsSmaller(asked.clone())));
+        let notes = notes_of(&mut s.agent);
         assert_eq!(s.agent.run("hi").outcome, Outcome::Done);
         assert_eq!(s.agent.context_window(), 8_192);
         assert_eq!(s.agent.run("again").outcome, Outcome::Done);
         assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1, "asked once per model");
+        let note = notes.borrow().join("\n");
+        assert!(note.contains("8,192") && note.contains("128,000") && note.contains("OLLAMA_CONTEXT_LENGTH"), "{note}");
+        assert_eq!(s.agent.window_source, Some("running size reported by Ollama after rak's first request"));
     }
 
     #[test]
-    fn a_larger_running_window_changes_nothing() {
+    fn a_larger_running_window_is_used() {
         let mut s = setup("running-window-larger", vec![], 10);
         s.agent.set_context_window(4_096);
         s.agent.set_model(Box::new(RunsSmaller(Default::default())));
+        let notes = notes_of(&mut s.agent);
         assert_eq!(s.agent.run("hi").outcome, Outcome::Done);
-        assert_eq!(s.agent.context_window(), 4_096, "only ever lowered");
+        assert_eq!(s.agent.context_window(), 8_192, "rak's requests get what Ollama runs, either way");
+        let note = notes.borrow().join("\n");
+        assert!(note.contains("8,192") && note.contains("4,096"), "{note}");
+    }
+
+    /// Runs a big command first, then answers; its server says it runs 2,000 tokens.
+    struct RunsTiny(Rc<RefCell<Vec<Vec<Value>>>>);
+
+    impl Model for RunsTiny {
+        fn chat(&mut self, messages: &[Value], _tools: &[Value]) -> Result<Reply, ModelError> {
+            self.0.borrow_mut().push(messages.to_vec());
+            if self.0.borrow().len() == 1 {
+                let args = json!({ "command": "printf '%.0s0123456789' $(seq 1 3000)" }).to_string();
+                return Ok(call_reply(ToolCall { id: "c1".into(), name: "run_shell".into(), arguments: args }));
+            }
+            Ok(text("done"))
+        }
+        fn running_window(&self) -> Option<usize> {
+            Some(2_000)
+        }
+    }
+
+    fn call_reply(call: ToolCall) -> Reply {
+        Reply { content: String::new(), tool_calls: vec![call], usage: Usage { input: 10, output: 2, ..Default::default() }, native: None }
+    }
+
+    #[test]
+    fn a_lowered_window_trims_the_next_call() {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let mut s = setup("running-window-trims", vec![], 10);
+        s.agent.set_context_window(128_000);
+        s.agent.set_model(Box::new(RunsTiny(seen.clone())));
+        assert_eq!(s.agent.run("go").outcome, Outcome::Done);
+        assert_eq!(s.agent.context_window(), 2_000);
+        let seen = seen.borrow();
+        assert_eq!(seen.len(), 2);
+        let output = seen[1].iter().find(|m| m["role"] == "tool").expect("the tool's output went back");
+        let content = output["content"].as_str().unwrap();
+        assert!(content.len() < 1_000, "the 30,000-character output was stubbed for the 2,000-token window: {}", content.len());
     }
 
     fn text(content: &str) -> Reply {

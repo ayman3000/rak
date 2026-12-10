@@ -221,18 +221,7 @@ pub fn short(n: usize) -> String {
     }
 }
 
-/// 1234567 → "1,234,567"
-pub fn grouped(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
+pub use rak::text::grouped;
 
 /// Names joined with ", " into rows no wider than `width`; past `max_lines`
 /// the rest become "+N more".
@@ -484,12 +473,5 @@ mod tests {
         assert_eq!(short_path("/opt/x", "/Users/me", 40), "/opt/x");
         assert_eq!(server_name("http://localhost:11434/v1"), "localhost:11434");
         assert_eq!(server_name("https://openrouter.ai/api/v1"), "openrouter.ai");
-    }
-
-    #[test]
-    fn numbers_are_grouped_in_threes() {
-        for (n, text) in [(0, "0"), (999, "999"), (1_000, "1,000"), (12_345, "12,345"), (1_234_567, "1,234,567")] {
-            assert_eq!(grouped(n), text);
-        }
     }
 }

@@ -96,6 +96,9 @@ impl Model for Recording {
     fn running_window(&self) -> Option<usize> {
         self.inner.running_window()
     }
+    fn may_cut_silently(&self) -> bool {
+        self.inner.may_cut_silently()
+    }
     fn sees_images(&self) -> Option<bool> {
         self.inner.sees_images()
     }
