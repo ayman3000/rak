@@ -6,6 +6,7 @@ use crate::interrupt::Stop;
 use crate::text::one_line;
 use serde_json::{json, Value};
 use std::io::BufRead;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -85,6 +86,12 @@ pub trait Model {
     /// The model's context window in tokens, when the server says.
     fn context_window(&self) -> Option<usize> {
         None
+    }
+
+    /// The window and where the number came from, for /usage and the start
+    /// note. By default what `context_window` says.
+    fn window_and_source(&self) -> Option<(usize, &'static str)> {
+        self.context_window().map(|n| (n, "reported by the server"))
     }
 
     /// Whether the model reads images: Some when the server says, None when it
@@ -177,6 +184,9 @@ pub struct OpenAICompatible {
     /// For short requests (model lists, Ollama's model details).
     http: ureq::Agent,
     clients: crate::stall::Clients,
+    /// The window in use came from Ollama (running or maximum): it is asked
+    /// again after the first request (`running_window`).
+    window_from_ollama: AtomicBool,
 }
 
 impl OpenAICompatible {
@@ -185,6 +195,7 @@ impl OpenAICompatible {
         OpenAICompatible {
             stall_base: crate::stall::base_for(base_url, false),
             clients: Default::default(),
+            window_from_ollama: AtomicBool::new(false),
             base_url: base_url.trim_end_matches('/').to_string(),
             api_key,
             model: model.to_string(),
@@ -304,6 +315,41 @@ impl OpenAICompatible {
         request.send_json(json!({ "model": self.model })).ok()?.into_json().ok()
     }
 
+    /// The server's address without `/v1`: where Ollama's, llama.cpp's and
+    /// LM Studio's own endpoints are.
+    fn root(&self) -> &str {
+        self.base_url.strip_suffix("/v1").unwrap_or(&self.base_url)
+    }
+
+    /// GET `url` with a short timeout; None on any failure.
+    fn probe(&self, url: &str) -> Option<Value> {
+        let mut request = self.http.get(url).timeout(Duration::from_secs(2));
+        if let Some(key) = &self.api_key {
+            request = request.set("Authorization", &format!("Bearer {key}"));
+        }
+        request.call().ok()?.into_json().ok()
+    }
+
+    /// The window a local or self-hosted server runs, and which kind of
+    /// server said: recognised by how it answers, not by the provider name.
+    fn running_window_and_source(&self) -> Option<(usize, &'static str)> {
+        let root = self.root();
+        if let Some(n) = self.probe(&format!("{root}/api/ps")).and_then(|ps| ollama_running_window(&ps, &self.model)) {
+            self.window_from_ollama.store(true, Ordering::Relaxed);
+            return Some((n, "running size reported by Ollama"));
+        }
+        if let Some(n) = self.probe(&format!("{root}/props")).and_then(|props| llamacpp_window(&props)) {
+            return Some((n, "reported by llama.cpp"));
+        }
+        if let Some(n) = self.probe(&format!("{root}/api/v0/models/{}", self.model)).and_then(|m| lmstudio_window(&m)) {
+            return Some((n, "reported by LM Studio"));
+        }
+        if let Some(n) = self.probe(&format!("{}/models", self.base_url)).and_then(|m| vllm_window(&m, &self.model)) {
+            return Some((n, "reported by vLLM"));
+        }
+        None
+    }
+
     /// OpenRouter's window for the model: the smallest of the endpoints it
     /// may send the request to (`GET /models/{id}/endpoints`).
     fn openrouter_window(&self) -> Option<usize> {
@@ -340,10 +386,27 @@ impl Model for OpenAICompatible {
     }
 
     fn context_window(&self) -> Option<usize> {
+        self.window_and_source().map(|(n, _)| n)
+    }
+
+    /// OpenRouter as before; a server on no known cloud host is asked what it
+    /// runs; then Ollama's maximum (`/api/show`), as before.
+    fn window_and_source(&self) -> Option<(usize, &'static str)> {
         if self.base_url.contains("openrouter.ai") {
-            return self.openrouter_window();
+            return self.openrouter_window().map(|n| (n, "reported by OpenRouter"));
         }
-        self.ollama_window()
+        let cloud = crate::providers::is_known_cloud(&self.base_url);
+        if !cloud {
+            if let Some(found) = self.running_window_and_source() {
+                return Some(found);
+            }
+        }
+        let maximum = self.ollama_window()?;
+        if cloud {
+            return Some((maximum, "reported by the server"));
+        }
+        self.window_from_ollama.store(true, Ordering::Relaxed);
+        Some((maximum, "the model's maximum; Ollama may run it smaller"))
     }
 
     /// Ollama lists a model's capabilities ("vision" means it reads images);
@@ -722,6 +785,67 @@ pub fn openai_usage(usage: &Value) -> Usage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A stand-in server: each path in `routes` answers its JSON (whatever
+    /// the method), any other path 404. Runs until the tests end. Returns
+    /// its address with /v1, as rak's base URLs have it.
+    fn json_server(routes: Vec<(&'static str, String)>) -> String {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut first = String::new();
+                let _ = reader.read_line(&mut first);
+                let mut line = String::new();
+                while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+                    line.clear();
+                }
+                let path = first.split_whitespace().nth(1).unwrap_or("").to_string();
+                let (status, body) = match routes.iter().find(|(p, _)| *p == path) {
+                    Some((_, body)) => ("200 OK", body.clone()),
+                    None => ("404 Not Found", "{}".to_string()),
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        url
+    }
+
+    #[test]
+    fn the_window_comes_from_the_kind_of_server_that_answers() {
+        let ps = json!({ "models": [{ "name": "qwen3:8b", "model": "qwen3:8b", "context_length": 8192 }] }).to_string();
+        let ollama = OpenAICompatible::new(&json_server(vec![("/api/ps", ps)]), None, "qwen3:8b");
+        assert_eq!(ollama.window_and_source(), Some((8192, "running size reported by Ollama")));
+        assert_eq!(ollama.context_window(), Some(8192));
+
+        let props = json!({ "default_generation_settings": { "n_ctx": 4096 } }).to_string();
+        let llama = OpenAICompatible::new(&json_server(vec![("/props", props)]), None, "any");
+        assert_eq!(llama.window_and_source(), Some((4096, "reported by llama.cpp")));
+
+        let lm = json!({ "id": "m", "loaded_context_length": 16384, "max_context_length": 131072 }).to_string();
+        let lmstudio = OpenAICompatible::new(&json_server(vec![("/api/v0/models/m", lm)]), None, "m");
+        assert_eq!(lmstudio.window_and_source(), Some((16384, "reported by LM Studio")));
+
+        let models = json!({ "data": [{ "id": "m", "max_model_len": 32768 }] }).to_string();
+        let vllm = OpenAICompatible::new(&json_server(vec![("/v1/models", models)]), None, "m");
+        assert_eq!(vllm.window_and_source(), Some((32768, "reported by vLLM")));
+
+        // Ollama with the model not loaded yet: its maximum, said to be one.
+        let show = json!({ "model_info": { "qwen3.context_length": 40960 } }).to_string();
+        let routes = vec![("/api/ps", json!({ "models": [] }).to_string()), ("/api/show", show)];
+        let unloaded = OpenAICompatible::new(&json_server(routes), None, "qwen3:8b");
+        assert_eq!(unloaded.window_and_source(), Some((40960, "the model's maximum; Ollama may run it smaller")));
+
+        let silent = OpenAICompatible::new(&json_server(vec![]), None, "m");
+        assert_eq!(silent.window_and_source(), None);
+    }
 
     #[test]
     fn each_server_kind_gives_its_running_window() {

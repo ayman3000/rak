@@ -90,6 +90,9 @@ impl Model for Recording {
     fn context_window(&self) -> Option<usize> {
         self.inner.context_window()
     }
+    fn window_and_source(&self) -> Option<(usize, &'static str)> {
+        self.inner.window_and_source()
+    }
     fn sees_images(&self) -> Option<bool> {
         self.inner.sees_images()
     }

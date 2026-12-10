@@ -397,10 +397,7 @@ pub fn window_for(o: &Options, provider: &dyn Model) -> (usize, &'static str) {
     // Asking the server is a request: only when --context didn't say.
     match o.context {
         Some(n) => (n, "set with --context"),
-        None => match provider.context_window() {
-            Some(n) => (n, "reported by the server"),
-            None => (128_000, "assumed — the server didn't say; set it with --context"),
-        },
+        None => provider.window_and_source().unwrap_or((128_000, "assumed — the server didn't say; set it with --context")),
     }
 }
 
