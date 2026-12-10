@@ -1085,19 +1085,25 @@ impl Agent {
         }
         self.cut_warned = true;
         let current = self.config.context_window;
-        self.window_source = Some("lowered after the server cut a prompt");
         let note = match self.model.running_window() {
             Some(running) => {
                 let window = running.min(current);
+                if window < current {
+                    self.window_source = Some("lowered after the server cut a prompt");
+                }
                 self.config.context_window = window;
                 format!(
                     "the server dropped part of the conversation: it runs this model with a window of {} tokens; rak keeps \
-                     within it now. For more room, give the server a bigger window (OLLAMA_CONTEXT_LENGTH for Ollama).",
+                     within {} now. For more room, give the server a bigger window (OLLAMA_CONTEXT_LENGTH for Ollama).",
+                    grouped(running as u64),
                     grouped(window as u64)
                 )
             }
             None => {
                 let window = (counted as usize * 9 / 10).min(current);
+                if window < current {
+                    self.window_source = Some("lowered after the server cut a prompt");
+                }
                 self.config.context_window = window;
                 format!(
                     "the server kept only about {} tokens of the prompt, so it runs a smaller window than rak was told; rak \
@@ -1633,6 +1639,20 @@ mod tests {
         assert_eq!(s.agent.context_window(), 4_096, "the running window, not nine tenths of the 1,026 kept");
         let note = notes.borrow().join("\n");
         assert!(note.contains("4,096") && !note.contains("--context 9"), "{note}");
+    }
+
+    #[test]
+    fn a_cut_when_the_server_runs_more_than_rak_assumed_names_that_size_and_keeps_the_source() {
+        let mut s = setup("cut-running-bigger", vec![], 10);
+        s.agent.set_model(Box::new(CutsAndSays(Some(32_768))));
+        s.agent.set_context_window(8_000);
+        let notes = notes_of(&mut s.agent);
+        s.agent.check_cut(6_000, 1_026);
+        s.agent.check_cut(9_000, 1_030);
+        assert_eq!(s.agent.context_window(), 8_000, "not raised by a cut");
+        assert_eq!(s.agent.window_source, None, "the window was not lowered");
+        let note = notes.borrow().join("\n");
+        assert!(note.contains("a window of 32,768 tokens"), "{note}");
     }
 
     #[test]

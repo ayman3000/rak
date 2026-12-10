@@ -1244,7 +1244,12 @@ fn prepare_fallback(s: &mut Session) {
     let state = s.chain.clone();
     let mut st = state.borrow_mut();
     if st.current.take().is_some() {
-        s.agent.set_model(make_provider(&s.o, &s.backend, &s.model, &s.stop));
+        let model = make_provider(&s.o, &s.backend, &s.model, &s.stop);
+        if s.o.context.is_none() {
+            // Arms the re-check after the first call (see `running_window`); the answer isn't needed.
+            let _ = model.window_and_source();
+        }
+        s.agent.set_model(model);
         s.agent.set_context_window(s.window);
         s.ui.borrow_mut().progress(Some(Style::Dim), &format!("(back on {})", chain::label(&s.backend, &s.model)));
     }
