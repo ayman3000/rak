@@ -77,8 +77,9 @@ pub fn label(backend: &Backend, model: &str) -> String {
 pub struct State {
     pub links: Vec<Link>,
     pub next: usize,
-    /// What the agent is using now, when that is a fallback.
-    pub current: Option<(Options, Backend, String, usize)>,
+    /// What the agent is using now, when that is a fallback: its options,
+    /// backend, model, window and where the window's number came from.
+    pub current: Option<(Options, Backend, String, usize, &'static str)>,
     pub current_label: String,
     /// The provider chosen failed in a way that won't pass (a bad key, a
     /// missing model): the chat stays on the fallback.
@@ -166,12 +167,12 @@ pub fn offer(asker: &Asker, st: &mut State, why: &str, failure: Failure) -> Offe
             }
         }
         let model = make_provider(&o, &backend, &link.model, &asker.stop);
-        let (window, _) = window_for(&o, model.as_ref());
+        let (window, window_source) = window_for(&o, model.as_ref());
         if failure == Failure::Config {
             st.for_good = true;
             st.why = why.to_string();
         }
-        st.current = Some((o, backend, link.model.clone(), window));
+        st.current = Some((o, backend, link.model.clone(), window, window_source));
         st.current_label = to.clone();
         return Offer::Switch { model, context_window: window, label: to };
     }

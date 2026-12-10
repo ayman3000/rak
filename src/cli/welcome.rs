@@ -221,8 +221,6 @@ pub fn short(n: usize) -> String {
     }
 }
 
-pub use rak::text::grouped;
-
 /// Names joined with ", " into rows no wider than `width`; past `max_lines`
 /// the rest become "+N more".
 pub fn wrap(names: &[String], width: usize, max_lines: usize) -> Vec<String> {

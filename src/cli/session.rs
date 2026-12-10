@@ -14,6 +14,7 @@ use rak::interrupt::Stop;
 use rak::mcp;
 use rak::provider::{Model, OpenAICompatible};
 use rak::providers::{self, Provider};
+use rak::text::grouped;
 use rak::tools::web::WebSearch;
 use rak::tools::{core_tools, Ctx};
 use serde_json::json;
@@ -57,6 +58,9 @@ pub struct Session {
     pub mcp_servers: Vec<(String, usize)>,
     pub mcp_summary: Option<String>,
     pub mcp_problems: Vec<String>,
+    /// The start note for a small window (`small_window_note`): shown with
+    /// the start warnings, not under /mcp.
+    pub window_note: Option<String>,
     pub server_of: Rc<RefCell<std::collections::HashMap<String, String>>>,
     /// What the next prompt starts with: a skill picked from /skills, waiting for its request.
     pub next_line: Option<String>,
@@ -404,7 +408,7 @@ pub fn window_for(o: &Options, provider: &dyn Model) -> (usize, &'static str) {
 /// Pure — unit-tested. The start note for a window of 16,384 tokens or
 /// fewer: where the number came from and how to get more room.
 pub fn small_window_note(window: usize, source: &str, model: &str) -> Option<String> {
-    if window > 16_384 {
+    if window > rak::agent::SMALL_WINDOW {
         return None;
     }
     let more = if source.contains("Ollama") {
@@ -414,10 +418,7 @@ pub fn small_window_note(window: usize, source: &str, model: &str) -> Option<Str
     } else {
         ""
     };
-    Some(format!(
-        "{model} has a {}-token window ({source}), so rak trims and summarizes early.{more}",
-        super::welcome::grouped(window as u64)
-    ))
+    Some(format!("The window for {model} is {} tokens ({source}), so rak trims and summarizes early.{more}", grouped(window as u64)))
 }
 
 /// Sets up a run from the options and does it: a chat, or one request.
@@ -810,7 +811,6 @@ pub fn run(mut o: Options) -> i32 {
     mcp_problems.extend(super::settings::key_notes());
     mcp_problems.extend(trust_note);
     mcp_problems.append(&mut own_tool_problems);
-    mcp_problems.extend(small_window_note(window, window_source, &model_name));
     let mcp_summary = connected.summary();
     let mut deferred = connected.to_defer();
     tools.append(&mut connected.tools);
@@ -902,6 +902,7 @@ pub fn run(mut o: Options) -> i32 {
     log.write(json!({ "event": "start", "version": VERSION, "model": model_name, "base_url": backend.base_url, "provider": backend.provider.as_deref().unwrap_or("custom"), "cwd": ctx.cwd,
         "effort": o.effort, "auto_approve": o.yes, "read_only": o.read_only, "tools": agent.tool_names() }));
 
+    let window_note = small_window_note(window, window_source, &model_name);
     let mut session = Session {
         agent,
         o,
@@ -927,6 +928,7 @@ pub fn run(mut o: Options) -> i32 {
         mcp_servers: connected.servers,
         mcp_summary,
         mcp_problems,
+        window_note,
         server_of,
         continued_note: None,
         undo_note: None,
@@ -998,7 +1000,7 @@ pub fn run(mut o: Options) -> i32 {
         if let Some(member) = &session.talk {
             ui.progress(Some(Style::Dim), &super::talk_command::room_line(member));
         }
-        for problem in &session.mcp_problems {
+        for problem in session.mcp_problems.iter().chain(&session.window_note) {
             ui.progress(Some(Style::Yellow), problem);
         }
         if let Some(warning) = broad_folder_warning(&session.cwd, &super::settings::home(), false) {
@@ -1263,11 +1265,11 @@ fn settle_fallback(s: &mut Session) {
     if !st.for_good {
         return;
     }
-    let Some((o, backend, model, window)) = st.current.take() else { return };
+    let Some((o, backend, model, window, window_source)) = st.current.take() else { return };
     let chosen = chain::label(&s.backend, &s.model);
     let before = (s.o.clone(), s.backend.clone());
     (s.o, s.backend, s.model, s.window) = (o, backend, model, window);
-    s.window_source = "reported by the server";
+    s.window_source = window_source;
     *s.helper_model.borrow_mut() = (s.backend.clone(), s.model.clone(), s.window);
     st.for_good = false;
     let mut ui = s.ui.borrow_mut();
@@ -1281,6 +1283,32 @@ fn settle_fallback(s: &mut Session) {
     if offer {
         super::chat::offer_models(s, before.0, before.1);
     }
+}
+
+/// After a request on the chat's own model: a window the agent learned
+/// (Ollama's running size, a cut prompt) is the chat's from now on, so going
+/// back on this model after a fallback, and helpers, plan with it.
+fn keep_learned_window(s: &mut Session) {
+    let on_fallback = s.chain.borrow().current.is_some();
+    let learned = learned_window(on_fallback, (s.agent.context_window(), s.agent.window_source), (s.window, s.window_source));
+    if let Some((window, source)) = learned {
+        (s.window, s.window_source) = (window, source);
+        s.helper_model.borrow_mut().2 = window;
+    }
+}
+
+/// Pure — unit-tested. The chat's window and its source after a request,
+/// when the agent's (`agent`) differs from the chat's (`chat`) on the chat's
+/// own model; None to leave them.
+pub fn learned_window(
+    on_fallback: bool,
+    agent: (usize, Option<&'static str>),
+    chat: (usize, &'static str),
+) -> Option<(usize, &'static str)> {
+    if on_fallback || agent.0 == chat.0 {
+        return None;
+    }
+    Some((agent.0, agent.1.unwrap_or(chat.1)))
 }
 
 /// The images a request names (pasted with Ctrl+V, or dragged in as paths),
@@ -1615,6 +1643,7 @@ pub fn run_one(s: &mut Session, task: &str) -> Outcome {
     };
     let fell_back_to: Vec<String> = s.agent.switches[switches_before..].to_vec();
     settle_fallback(s);
+    keep_learned_window(s);
     update_notes(s, task, &answer, &outcome);
     if matches!(outcome, Outcome::Done) {
         start_suggestion(s, task, &answer);
@@ -2011,12 +2040,28 @@ mod tests {
     #[test]
     fn a_small_window_is_said_with_how_to_get_more_room() {
         let ollama = small_window_note(8_192, "running size reported by Ollama", "qwen3.6:35b").unwrap();
-        assert!(ollama.contains("qwen3.6:35b") && ollama.contains("8,192") && ollama.contains("OLLAMA_CONTEXT_LENGTH"), "{ollama}");
+        assert_eq!(
+            ollama,
+            "The window for qwen3.6:35b is 8,192 tokens (running size reported by Ollama), so rak trims and summarizes early. \
+             For more room, set OLLAMA_CONTEXT_LENGTH on the server."
+        );
+        assert!(!ollama.starts_with("qwen3.6:35b: "), "not taken for an MCP server's problem and dropped");
         let llama = small_window_note(4_096, "reported by llama.cpp", "m").unwrap();
         assert!(llama.contains("-c"), "{llama}");
         let set = small_window_note(16_384, "set with --context", "m").unwrap();
         assert!(!set.contains("OLLAMA") && set.contains("16,384"), "{set}");
         assert_eq!(small_window_note(16_385, "running size reported by Ollama", "m"), None);
         assert_eq!(small_window_note(128_000, "reported by the server", "m"), None);
+    }
+
+    #[test]
+    fn a_window_learned_on_the_chat_s_own_model_is_kept() {
+        use super::learned_window;
+        let chat = (4_096, "the model's maximum; Ollama may run it smaller");
+        let ollama = "running size reported by Ollama after rak's first request";
+        assert_eq!(learned_window(false, (40_960, Some(ollama)), chat), Some((40_960, ollama)));
+        assert_eq!(learned_window(false, (4_096, Some(ollama)), chat), None, "nothing learned");
+        assert_eq!(learned_window(true, (8_000, None), chat), None, "a fallback's window is the fallback's");
+        assert_eq!(learned_window(false, (2_000, None), chat), Some((2_000, chat.1)), "no source said: the chat's stays");
     }
 }

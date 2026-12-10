@@ -7,7 +7,7 @@ use super::picker::{self, Choice, Picked};
 use super::session::{backend, make_provider, provider_label, run_one, window_for, Backend, Session};
 use super::settings::{give_key, home, key, key_files, key_source, last_model, remember_model};
 use super::style::{cut, pad, paint, Style};
-use super::welcome::grouped;
+use rak::text::grouped;
 use super::{commands, menu, skills_command, term, welcome, VERSION};
 use rak::provider::Model;
 use rak::text::one_line;
@@ -115,7 +115,7 @@ pub fn banner(s: &Session) {
             &s.mcp_pending.as_ref().map(|pending| pending.names()).unwrap_or_default(),
         ),
         tool_count: s.agent.tool_names().len(),
-        warnings: s.mcp_problems.clone(),
+        warnings: s.mcp_problems.iter().chain(&s.window_note).cloned().collect(),
     };
     for line in welcome::panel(&info, term::size().0, s.ui.borrow().out_color) {
         println!("{line}");
@@ -1134,7 +1134,8 @@ pub fn run_command(s: &mut Session, line: &str) -> bool {
             println!("  tool calls     {}", output::calls(s.agent.tool_calls, s.helper_calls_total));
             println!("  context        ~{} tokens in the last request", grouped(s.agent.last_prompt_tokens));
             let window = s.agent.context_window();
-            let source = if window < s.window { "lowered: the server runs less than it first said" } else { s.window_source };
+            let fallback_source = s.chain.borrow().current.as_ref().map(|current| current.4);
+            let source = s.agent.window_source.or(fallback_source).unwrap_or(s.window_source);
             println!("  window         {} tokens ({})", grouped(window as u64), source);
             if !s.agent.switches.is_empty() {
                 println!("  fallbacks      {} this chat, last to {}", s.agent.switches.len(), s.agent.switches.last().unwrap());
