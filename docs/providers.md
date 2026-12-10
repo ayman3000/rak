@@ -78,6 +78,27 @@ rak -m claude-haiku-5-5 "summarize the README"
 rak --base-url https://example.com/v1 -m some-model "…"
 ```
 
+## The context window
+
+rak keeps each request within the model's context window: it drops old tool output and summarizes
+before the window fills. It finds the window this way:
+
+1. `--context N`, when you give it.
+2. A local or self-hosted server is asked what it runs: Ollama (`/api/ps`), llama.cpp (`/props`),
+   LM Studio and vLLM. Ollama is asked again after the first answer, because it loads a model at its own
+   default size.
+3. Otherwise what the provider says for the model, or 128,000 when it says nothing.
+
+`/usage` shows the window and where the number came from. When it is 16,384 tokens or fewer, rak says so
+at the start.
+
+A server that cuts a long prompt without saying (Ollama does) would leave the model without the start of
+the conversation, its instructions included. rak notices when its prompts stop being counted, keeps within
+the size the server counted from then on, and says so once.
+
+For more room with Ollama, set `OLLAMA_CONTEXT_LENGTH` where the Ollama server runs. For llama.cpp,
+start `llama-server` with a larger `-c`.
+
 ## Keys and settings
 
 rak reads the environment first, then `./.env` in the project, then `~/.config/rak/.env`; the first one with a value wins. Within one file, the last line set wins, and an empty line erases nothing. `rak keys` and the chat's welcome panel show what is set and where it came from, never a key itself, and say what was set more than once.
