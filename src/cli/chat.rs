@@ -1133,7 +1133,9 @@ pub fn run_command(s: &mut Session, line: &str) -> bool {
             println!("  output tokens  {}", grouped(s.agent.usage.output));
             println!("  tool calls     {}", output::calls(s.agent.tool_calls, s.helper_calls_total));
             println!("  context        ~{} tokens in the last request", grouped(s.agent.last_prompt_tokens));
-            println!("  window         {} tokens ({})", grouped(s.window as u64), s.window_source);
+            let window = s.agent.context_window();
+            let source = if window < s.window { "lowered: the server runs less than it first said" } else { s.window_source };
+            println!("  window         {} tokens ({})", grouped(window as u64), source);
             if !s.agent.switches.is_empty() {
                 println!("  fallbacks      {} this chat, last to {}", s.agent.switches.len(), s.agent.switches.last().unwrap());
             }

@@ -94,6 +94,13 @@ pub trait Model {
         self.context_window().map(|n| (n, "reported by the server"))
     }
 
+    /// The window the server runs now, asked again after a request: Ollama
+    /// loads a model at its own default size on rak's first request. None
+    /// where the server can't say.
+    fn running_window(&self) -> Option<usize> {
+        None
+    }
+
     /// Whether the model reads images: Some when the server says, None when it
     /// can't tell (then view_image is offered and the server decides).
     fn sees_images(&self) -> Option<bool> {
@@ -391,6 +398,14 @@ impl Model for OpenAICompatible {
 
     /// OpenRouter as before; a server on no known cloud host is asked what it
     /// runs; then Ollama's maximum (`/api/show`), as before.
+    fn running_window(&self) -> Option<usize> {
+        if !self.window_from_ollama.load(Ordering::Relaxed) {
+            return None;
+        }
+        let ps = self.probe(&format!("{}/api/ps", self.root()))?;
+        ollama_running_window(&ps, &self.model)
+    }
+
     fn window_and_source(&self) -> Option<(usize, &'static str)> {
         if self.base_url.contains("openrouter.ai") {
             return self.openrouter_window().map(|n| (n, "reported by OpenRouter"));

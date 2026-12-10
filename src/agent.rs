@@ -206,6 +206,9 @@ pub struct Agent {
     pub stop: Stop,
     /// Input tokens of the latest model call: how full the context is.
     pub last_prompt_tokens: u64,
+    /// The server was asked, after this model's first call, what window it
+    /// really runs (`Model::running_window`).
+    window_checked: bool,
     /// What the model is told when the user says no to a tool call.
     /// `REFUSAL_NOTE` unless changed (rak adds a hint to keep the lesson).
     pub refusal_note: String,
@@ -268,6 +271,7 @@ impl Agent {
             stream: false,
             stop: Stop::new(),
             last_prompt_tokens: 0,
+            window_checked: false,
             refusal_note: REFUSAL_NOTE.to_string(),
             finish_check: None,
             fallback: None,
@@ -535,11 +539,18 @@ impl Agent {
     /// Another model from here on; the conversation so far comes along.
     pub fn set_model(&mut self, model: Box<dyn Model>) {
         self.model = model;
+        self.window_checked = false;
     }
 
     /// The model's context window in tokens, once it is known.
     pub fn set_context_window(&mut self, tokens: usize) {
         self.config.context_window = tokens;
+    }
+
+    /// The context window in use now: it may have been lowered during the
+    /// session (`running_window`, a cut prompt).
+    pub fn context_window(&self) -> usize {
+        self.config.context_window
     }
 
     /// Forget the conversation; the standing instructions stay.
@@ -626,15 +637,15 @@ impl Agent {
         let mut definitions_size = size_of(&definitions);
         let budget_for =
             |window: usize, definitions_size: usize| window.saturating_mul(CHARS_PER_TOKEN).saturating_sub(definitions_size).max(1);
-        let mut budget = budget_for(self.config.context_window, definitions_size);
+        let mut budget: usize;
 
         for turn in 1..=self.config.max_turns {
+            budget = budget_for(self.config.context_window, definitions_size);
             self.fit(budget);
             // The first output kept aside brings the tools that read it back.
             if !self.artifacts.is_empty() && !definitions.iter().any(|d| d["function"]["name"] == crate::artifacts::READ) {
                 definitions = self.definitions();
                 definitions_size = size_of(&definitions);
-                budget = budget_for(self.config.context_window, definitions_size);
             }
             if self.stop.requested() {
                 return self.stopped(turn);
@@ -820,7 +831,6 @@ impl Agent {
             if self.loaded.len() != loaded_before {
                 definitions = self.definitions();
                 definitions_size = size_of(&definitions);
-                budget = budget_for(self.config.context_window, definitions_size);
             }
             if let Some(tool) = refused {
                 return RunResult { outcome: Outcome::Refused { tool }, answer: String::new(), turns: turn };
@@ -975,6 +985,14 @@ impl Agent {
                     self.last_prompt_tokens = reply.usage.input;
                     self.usage.add(reply.usage);
                     (self.on_event)(&Event::ModelCalled { turn, usage: reply.usage, millis: started.elapsed().as_millis() });
+                    if !self.window_checked {
+                        self.window_checked = true;
+                        if let Some(running) = self.model.running_window().filter(|n| *n < self.config.context_window) {
+                            self.config.context_window = running;
+                            let note = format!("the server runs this model with a {running}-token window; rak keeps within it from now on");
+                            (self.on_event)(&Event::Note(&note));
+                        }
+                    }
                     return Ok(reply);
                 }
                 Err(e) if attempt < retries && fallback::classify(&e).retries() && !self.stop.requested() => {
@@ -1388,6 +1406,41 @@ mod tests {
             }
             self.replies.remove(0)
         }
+    }
+
+    /// Answers "done"; its server says it runs 8,192 tokens, and counts how
+    /// often it was asked.
+    struct RunsSmaller(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+    impl Model for RunsSmaller {
+        fn chat(&mut self, _messages: &[Value], _tools: &[Value]) -> Result<Reply, ModelError> {
+            Ok(text("done"))
+        }
+        fn running_window(&self) -> Option<usize> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(8_192)
+        }
+    }
+
+    #[test]
+    fn a_smaller_running_window_found_after_the_first_call_is_used() {
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut s = setup("running-window", vec![], 10);
+        s.agent.set_context_window(128_000);
+        s.agent.set_model(Box::new(RunsSmaller(asked.clone())));
+        assert_eq!(s.agent.run("hi").outcome, Outcome::Done);
+        assert_eq!(s.agent.context_window(), 8_192);
+        assert_eq!(s.agent.run("again").outcome, Outcome::Done);
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1, "asked once per model");
+    }
+
+    #[test]
+    fn a_larger_running_window_changes_nothing() {
+        let mut s = setup("running-window-larger", vec![], 10);
+        s.agent.set_context_window(4_096);
+        s.agent.set_model(Box::new(RunsSmaller(Default::default())));
+        assert_eq!(s.agent.run("hi").outcome, Outcome::Done);
+        assert_eq!(s.agent.context_window(), 4_096, "only ever lowered");
     }
 
     fn text(content: &str) -> Reply {
