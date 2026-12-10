@@ -85,16 +85,20 @@ before the window fills. It finds the window this way:
 
 1. `--context N`, when you give it.
 2. A local or self-hosted server is asked what it runs: Ollama (`/api/ps`), llama.cpp (`/props`),
-   LM Studio and vLLM. Ollama is asked again after the first answer, because it loads a model at its own
-   default size.
+   LM Studio and vLLM. Ollama is asked again after the model's first answer, because it loads a model at
+   its own default size whatever size it was loaded at before: rak then plans for what Ollama runs, which
+   can raise the window or lower it, and says so. Ollama's cloud models (tagged `:cloud` or `:…-cloud`)
+   run at their full window, which Ollama reports.
 3. Otherwise what the provider says for the model, or 128,000 when it says nothing.
 
-`/usage` shows the window and where the number came from. When it is 16,384 tokens or fewer, rak says so
-at the start.
+`/usage` shows the window in use and where the number came from. When it is 16,384 tokens or fewer, rak
+says so at the start.
 
-A server that cuts a long prompt without saying (Ollama does) would leave the model without the start of
-the conversation, its instructions included. rak notices when its prompts stop being counted, keeps within
-the size the server counted from then on, and says so once.
+A local or self-hosted server that cuts a long prompt without saying (Ollama does) would leave the model
+without the start of the conversation, its instructions included. rak notices when its prompts stop being
+counted, keeps within the window the server runs (or about what it counted, when it can't say) from then
+on, and says so once per model. This applies to local and self-hosted servers, also when `--context` is
+set; cloud providers and OpenRouter refuse a prompt that is too long instead, so it doesn't apply there.
 
 For more room with Ollama, set `OLLAMA_CONTEXT_LENGTH` where the Ollama server runs. For llama.cpp,
 start `llama-server` with a larger `-c`.

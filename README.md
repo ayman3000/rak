@@ -344,7 +344,7 @@ rak is an early alpha. Compared with sak it doesn't have yet:
 Known limits:
 
 - Ctrl-C takes effect when the model next sends something; while it is silent (thinking), a second Ctrl-C quits rak.
-- rak asks a local server for the window it really runs (Ollama, llama.cpp, LM Studio, vLLM), and notices when a server cuts a prompt without saying. A server that says nothing gets an assumed 128,000; set `--context` for it.
+- rak asks a local server for the window it really runs (Ollama, llama.cpp, LM Studio, vLLM), and notices when a local server cuts a prompt without saying. Only Ollama's answer has been tried live; the llama.cpp, LM Studio and vLLM windows are read from their documented answers and haven't been tried against a real server yet. A server that says nothing gets an assumed 128,000; set `--context` for it.
 - On Anthropic's API, trimming or summarizing near a full window ends the cache from that point; the next call writes it again.
 - Claude Pro and Max plans can't be used: Anthropic allows that sign-in only in its own apps, so Claude in rak takes an API key.
 - Only Ollama, Ollama's cloud, Anthropic, OpenAI, Gemini, llama.cpp and OpenRouter have been tried for real. The chat was driven by hand on macOS only (on Linux it builds and its tests pass). `-y` has only run inside containers. More in [docs/field-notes.md](docs/field-notes.md).
