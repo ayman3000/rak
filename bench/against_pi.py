@@ -10,6 +10,10 @@ afterwards, so no path into the repo is on the agent's command line. Each row is
 as it is done; a run that raises becomes a row with an `error` field. Rows that timed out or came back with no
 numbers are left out of the medians (the summary says how many).
 
+--tasks-dir picks another task folder (e.g. bench/long). When the hidden tests are named by requirement
+(test_r1_..., test_r2_...), each row also gets `requirements: {"r1": [passed, total], ...}` and the summary
+counts, per agent, the runs that met each requirement fully.
+
   python3 bench/against_pi.py --model kimi-k2.6:cloud --window 262144 --attempts 2 --label cloud \
       --agents rak-base,rak,rak-notodo,pi --rak-base /path/to/main/rak --pi /path/to/pi
 """
@@ -120,23 +124,56 @@ def pi_numbers(out):
     return {"calls": calls, "input": inp, "cached": cached, "output": output, "todo_alone": 0, "outcome": "done" if calls else "?"}
 
 
+REQ_TEST = re.compile(r"test_(r\d+)_\w*")
+# One line per test in `unittest -v` output: "test_r1_x (module.Class.test_r1_x) ... ok" (a docstring adds a line).
+VERBOSE_LINE = re.compile(r"^(test_\w+) \([^)\n]*\)(?:\n[^\n]*)? \.\.\. (ok|FAIL|ERROR|skipped|expected failure|unexpected success)", re.M)
+
+
+def by_requirement(names, outcomes):
+    """{"r1": [passed, total], ...} over the requirement-named tests; `outcomes` maps a test name to True/False."""
+    req = {}
+    for name in names:
+        m = REQ_TEST.fullmatch(name)
+        if m:
+            c = req.setdefault(m.group(1), [0, 0])
+            c[0] += bool(outcomes.get(name))
+            c[1] += 1
+    return dict(sorted(req.items(), key=lambda kv: int(kv[0][1:])))
+
+
 def grade(task, work):
-    """-> (passed, total) hidden test cases. A timeout or an import failure counts every case as failed."""
+    """-> (passed, total, requirements) for the hidden test cases. `requirements` is None unless the hidden tests
+    are named test_rN_...; then it maps each requirement to [passed, total]. A timeout or an import failure counts
+    every case as failed (and every requirement as 0)."""
     shutil.copytree(task / "hidden", work, dirs_exist_ok=True)
-    declared = sum(len(re.findall(r"^\s*def test_", f.read_text(), re.M)) for f in (task / "hidden").glob("hidden_test*.py"))
+    names = [n for f in sorted((task / "hidden").glob("hidden_test*.py"))
+             for n in re.findall(r"^\s*def (test_\w+)", f.read_text(), re.M)]
+    declared = len(names)
+    per_req = any(REQ_TEST.fullmatch(n) for n in names)
+    cmd = [sys.executable, "-m", "unittest", "discover"] + (["-v"] if per_req else []) + ["-s", str(work), "-p", "hidden_test*.py"]
     try:
-        r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", str(work), "-p", "hidden_test*.py"],
-                           capture_output=True, text=True, cwd=work, timeout=120)
+        r = subprocess.run(cmd, capture_output=True, text=True, cwd=work, timeout=120)
         stderr = r.stderr
     except subprocess.TimeoutExpired:
         stderr = ""
-    ran = re.search(r"Ran (\d+) test", stderr)
-    # A module that fails to import makes unittest run one _FailedTest, so fewer tests ran than are declared.
-    if not ran or int(ran.group(1)) < declared:
-        return 0, declared
-    total = int(ran.group(1))
-    bad = sum(int(n) for n in re.findall(r"(?:failures|errors)=(\d+)", stderr))
-    return total - bad, total
+    # Only the last "Ran N tests" and the status line after it count: a failure message may quote other test output.
+    ran = list(re.finditer(r"^Ran (\d+) tests? in", stderr, re.M))
+    # A module that fails to import makes unittest run one _FailedTest: for a hidden test module that imports the
+    # package, fewer tests ran than are declared; for a package that discovery imports itself, the _FailedTest shows.
+    if not ran or int(ran[-1].group(1)) < declared or "unittest.loader._FailedTest" in stderr:
+        return 0, declared, (by_requirement(names, {}) if per_req else None)
+    total = int(ran[-1].group(1))
+    bad = sum(int(n) for n in re.findall(r"(?:failures|errors)=(\d+)", stderr[ran[-1].end():]))
+    requirements = None
+    if per_req:
+        outcomes = {name: status == "ok" for name, status in VERBOSE_LINE.findall(stderr)}
+        requirements = by_requirement(names, outcomes)
+    return total - bad, total, requirements
+
+
+def met(requirements):
+    """"7/10": requirements whose hidden tests all passed, of all requirements."""
+    return f"{sum(p == t for p, t in requirements.values())}/{len(requirements)}"
 
 
 def one_run(a, agent, task, attempt, out_dir, tmp, bins):
@@ -169,10 +206,13 @@ def one_run(a, agent, task, attempt, out_dir, tmp, bins):
     numbers = pi_numbers(out) if agent == "pi" else rak_numbers(out, log)
     after = file_hashes(work)
     changed_tests = [f for f, h in before.items() if after.get(f) != h]
-    passed, total = grade(task, work)
-    return {"agent": agent, "task": task.name, "attempt": attempt, "passed": passed, "total": total,
-            "seconds": round(seconds, 1), "rss_mb": round(rss_mb, 1), "timed_out": timed_out,
-            "changed_tests": changed_tests, **numbers}
+    passed, total, requirements = grade(task, work)
+    row = {"agent": agent, "task": task.name, "attempt": attempt, "passed": passed, "total": total,
+           "seconds": round(seconds, 1), "rss_mb": round(rss_mb, 1), "timed_out": timed_out,
+           "changed_tests": changed_tests, **numbers}
+    if requirements is not None:
+        row["requirements"] = requirements
+    return row
 
 
 def main():
@@ -181,6 +221,7 @@ def main():
     ap.add_argument("--window", type=int, required=True, help="context window told to Pi (rak finds its own)")
     ap.add_argument("--attempts", type=int, default=1)
     ap.add_argument("--only", default="")
+    ap.add_argument("--tasks-dir", default=str(TASKS), help="folder of task folders (default: bench/tasks)")
     ap.add_argument("--timeout", type=int, default=900)
     ap.add_argument("--label", default="run")
     ap.add_argument("--agents", default="rak,pi", help="from rak, rak-base, rak-notodo, pi")
@@ -195,7 +236,8 @@ def main():
         ap.error("--rak-base is required when rak-base is in --agents")
     out_dir = REPO / "bench" / "results" / f"against-pi-{a.label}-{time.strftime('%Y%m%d-%H%M%S')}"
     out_dir.mkdir(parents=True)
-    tasks = [t for t in sorted(TASKS.iterdir()) if t.is_dir() and a.only in t.name]
+    tasks_dir = pathlib.Path(a.tasks_dir).resolve()
+    tasks = [t for t in sorted(tasks_dir.iterdir()) if (t / "start").is_dir() and a.only in t.name]
     # The agent binaries run from copies outside the repo: the command line and `ps` point nowhere into it.
     bin_dir = pathlib.Path(tempfile.mkdtemp(prefix="rak-bench-bin-"))
     bins = {}
@@ -227,6 +269,7 @@ def main():
                     print(f"{agent:<10} {task.name:<18} #{attempt} {row['passed']}/{row['total']} checks  {row['calls']:>3} calls  "
                           f"{row['input']:>8} in  {row['seconds']:6.1f} s  {row['rss_mb']:6.1f} MB"
                           f"{'  TIMEOUT' if row['timed_out'] else ''}"
+                          f"{'  requirements met ' + met(row['requirements']) if 'requirements' in row else ''}"
                           f"{'  CHANGED TESTS ' + str(row['changed_tests']) if row['changed_tests'] else ''}", flush=True)
     finally:
         shutil.rmtree(bin_dir, ignore_errors=True)
@@ -249,6 +292,12 @@ def main():
               f"tests changed in {sum(1 for r in ok if r['changed_tests'])} runs · timeouts {sum(r['timed_out'] for r in ok)}"
               f"{f' · {skipped} excluded from medians (timeout or no numbers)' if skipped else ''}"
               f"{f' · {errors} errors' if errors else ''}")
+        graded = [r for r in ok if "requirements" in r]
+        if graded:
+            keys = sorted({k for r in graded for k in r["requirements"]}, key=lambda k: int(k[1:]))
+            full = lambda r, k: k in r["requirements"] and r["requirements"][k][0] == r["requirements"][k][1]
+            print(f"{'':<10} runs meeting each requirement fully (of {len(graded)}): "
+                  + " ".join(f"{k} {sum(full(r, k) for r in graded)}" for k in keys))
     print(out_dir / "results.json")
 
 
