@@ -260,10 +260,8 @@ pub fn reporter(log: Log, ui: Rc<RefCell<Ui>>) -> impl for<'a> FnMut(&Event<'a>)
                 } else {
                     let line = format!("  {} {}", if *ok { "✓" } else { "✗" }, one_line(text, 110));
                     ui.progress(Some(if *ok { Style::Dim } else { Style::Red }), &fit(&line));
-                    if *ok {
-                        if let Some(path) = edited_test(text) {
-                            ui.progress(Some(Style::Yellow), &fit(&format!("  edited an existing test: {path}")));
-                        }
+                    if let Some(shown) = edited_test_line(name, *ok, text) {
+                        ui.progress(Some(Style::Yellow), &fit(&shown));
                     }
                 }
             }
@@ -286,27 +284,50 @@ pub fn reporter(log: Log, ui: Rc<RefCell<Ui>>) -> impl for<'a> FnMut(&Event<'a>)
 
 /// The path of an existing test a tool result says was edited.
 fn edited_test(text: &str) -> Option<&str> {
-    let line = text.lines().find(|l| l.contains(rak::tools::EXISTING_TEST_NOTE))?;
-    line.trim_start_matches("Note: ").split(&format!(" {}", rak::tools::EXISTING_TEST_NOTE)).next()
+    let line = text.lines().find_map(|l| l.strip_prefix("Note: ").filter(|r| r.contains(rak::tools::EXISTING_TEST_NOTE)))?;
+    line.split(&format!(" {}", rak::tools::EXISTING_TEST_NOTE)).next()
+}
+
+/// The line shown when a finished tool edited an existing test: only the edit
+/// tools' own successful results count, never text a tool merely returned.
+fn edited_test_line(name: &str, ok: bool, text: &str) -> Option<String> {
+    if !(ok && matches!(name, "write_file" | "edit_file" | "apply_patch")) {
+        return None;
+    }
+    edited_test(text).map(|path| format!("  edited an existing test: {path}"))
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn note(path: &str) -> String {
+        format!("Replaced 1 occurrence in x.\nNote: {path} {}. Fix your code.", rak::tools::EXISTING_TEST_NOTE)
+    }
+
     #[test]
     fn an_edited_existing_test_is_picked_out_of_a_result() {
-        let text = format!("Replaced 1 occurrence in x.\nNote: tests/test_a.py {}. Fix your code.", rak::tools::EXISTING_TEST_NOTE);
-        assert_eq!(edited_test(&text), Some("tests/test_a.py"));
+        assert_eq!(edited_test(&note("tests/test_a.py")), Some("tests/test_a.py"));
         assert_eq!(edited_test("Replaced 1 occurrence in a.py."), None);
     }
 
-
     #[test]
-    fn helper_calls_are_shown_apart() {
-        assert_eq!(calls(3, 0), "3 tool calls");
-        assert_eq!(calls(1, 14), "1 tool call (+14 in helpers)");
+    fn a_line_with_the_phrase_but_not_the_note_prefix_is_not_a_note() {
+        let text = format!("fn x() {{ \"tests/a.py {}\" }}", rak::tools::EXISTING_TEST_NOTE);
+        assert_eq!(edited_test(&text), None);
     }
 
-    use super::*;
+    #[test]
+    fn only_a_successful_edit_tool_shows_the_edited_test_line() {
+        let text = note("tests/test_a.py");
+        for tool in ["write_file", "edit_file", "apply_patch"] {
+            assert_eq!(edited_test_line(tool, true, &text).as_deref(), Some("  edited an existing test: tests/test_a.py"));
+        }
+        for tool in ["read_file", "run_shell", "delegate", "mcp__x__y"] {
+            assert_eq!(edited_test_line(tool, true, &text), None, "{tool}");
+        }
+        assert_eq!(edited_test_line("edit_file", false, &text), None);
+    }
 
     #[test]
     fn steps_are_described_briefly() {

@@ -439,6 +439,8 @@ impl Tool for ApplyPatch {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::tools::testing::temp_dir;
 
     #[test]
     fn patching_an_existing_test_adds_the_note() {
@@ -449,8 +451,6 @@ mod tests {
         let r = ApplyPatch(ctx).run(&json!({ "path": "tests/test_a.py", "patch": "@@ -1,2 +1,2 @@\n a\n-b\n+B\n" }));
         assert!(r.ok && r.text.contains("is a test that existed before this request"), "{}", r.text);
     }
-    use super::*;
-    use crate::tools::testing::temp_dir;
 
     fn setup(label: &str) -> (std::path::PathBuf, Arc<Ctx>) {
         let dir = temp_dir(label);

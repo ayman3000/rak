@@ -502,6 +502,7 @@ impl Tool for SearchFiles {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
 
     #[test]
     fn editing_an_existing_test_adds_the_note_and_still_edits() {
@@ -523,7 +524,42 @@ mod tests {
         let overwritten = write.run(&json!({ "path": "tests/test_a.py", "content": "pass\n" }));
         assert!(overwritten.text.contains("existed before"), "{}", overwritten.text);
     }
-    use super::*;
+
+    #[test]
+    fn an_edits_list_on_an_existing_test_adds_the_note() {
+        let dir = crate::tools::testing::temp_dir("note-edits");
+        std::fs::create_dir_all(dir.join("tests")).unwrap();
+        std::fs::write(dir.join("tests/test_a.py"), "a = 1\nb = 2\n").unwrap();
+        let ctx = Ctx::new(&dir, false);
+        ctx.undo.lock().unwrap().begin("req");
+        let r = EditFile(ctx).run(&json!({ "path": "tests/test_a.py", "edits": [
+            { "old_text": "a = 1", "new_text": "a = 10" }, { "old_text": "b = 2", "new_text": "b = 20" }] }));
+        assert!(r.ok && r.text.contains("Applied 2 edits") && r.text.contains("existed before this request"), "{}", r.text);
+    }
+
+    #[test]
+    fn appending_to_an_existing_test_adds_the_note() {
+        let dir = crate::tools::testing::temp_dir("note-append");
+        std::fs::create_dir_all(dir.join("tests")).unwrap();
+        std::fs::write(dir.join("tests/test_a.py"), "a = 1\n").unwrap();
+        let ctx = Ctx::new(&dir, false);
+        ctx.undo.lock().unwrap().begin("req");
+        let r = WriteFile(ctx).run(&json!({ "path": "tests/test_a.py", "content": "b = 2\n", "append": true }));
+        assert!(r.ok && r.text.contains("Appended") && r.text.contains("existed before this request"), "{}", r.text);
+        assert_eq!(std::fs::read_to_string(dir.join("tests/test_a.py")).unwrap(), "a = 1\nb = 2\n");
+    }
+
+    #[test]
+    fn a_failing_edit_on_an_existing_test_has_no_note_and_changes_nothing() {
+        let dir = crate::tools::testing::temp_dir("note-fail");
+        std::fs::create_dir_all(dir.join("tests")).unwrap();
+        std::fs::write(dir.join("tests/test_a.py"), "a = 1\n").unwrap();
+        let ctx = Ctx::new(&dir, false);
+        ctx.undo.lock().unwrap().begin("req");
+        let r = EditFile(ctx).run(&json!({ "path": "tests/test_a.py", "old_text": "zzz", "new_text": "y" }));
+        assert!(!r.ok && !r.text.contains("existed before"), "{}", r.text);
+        assert_eq!(std::fs::read_to_string(dir.join("tests/test_a.py")).unwrap(), "a = 1\n");
+    }
 
     #[test]
     fn a_range_of_lines_is_read_with_where_it_is() {

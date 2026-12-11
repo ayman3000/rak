@@ -19,7 +19,6 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-/// The phrase the CLI looks for in a tool's result to tell the person.
 /// A tool's success text, with a note after it when there is one.
 pub fn with_note(done: String, note: Option<String>) -> String {
     match note {
@@ -28,6 +27,7 @@ pub fn with_note(done: String, note: Option<String>) -> String {
     }
 }
 
+/// The phrase the CLI looks for in a tool's result to tell the person.
 pub const EXISTING_TEST_NOTE: &str = "is a test that existed before this request";
 
 /// Pure — unit-tested. Whether a path (relative to the project) is a test
