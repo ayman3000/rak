@@ -1,13 +1,20 @@
 """Checks the long tasks themselves. For every task folder here:
 
-- start alone: the hidden tests must fail, except the r9 ones (the start's own tests pass and are untouched);
-- start + solution: every hidden test must pass, and so must the start's own tests.
+- start alone: the hidden tests must fail, except those of the requirements the start already meets (r9 unless
+  ALREADY_MET says otherwise: the start's own tests pass and are untouched);
+- start + solution: every hidden test must pass, and so must the start's own tests;
+- start + naive, for a task with a naive/ folder (a tempting wrong solution): the requirements NAIVE says it passes
+  must be fully met, and those it says it fails must not be.
 
-Prints, for both runs, how many hidden tests pass for each requirement (test_rN_...)."""
+Prints, for every run, how many hidden tests pass for each requirement (test_rN_...)."""
 import pathlib, re, shutil, subprocess, sys, tempfile
 from collections import defaultdict
 
 root = pathlib.Path(__file__).resolve().parent
+# Requirements the start already meets, per task (default: r9).
+ALREADY_MET = {"receipts": ("r3", "r4")}
+# For a task with a naive/ folder: (requirements it must fully meet, requirements it must not).
+NAIVE = {"receipts": (("r1", "r2"), ("r3", "r4"))}
 LINE = re.compile(r"^(test_\w+) \([^)\n]*\)(?:\n[^\n]*)? \.\.\. (ok|FAIL|ERROR|skipped|expected failure|unexpected success)", re.M)
 
 
@@ -47,22 +54,24 @@ def show(counts):
 bad = 0
 for task in sorted(p for p in root.iterdir() if p.is_dir() and (p / "start").is_dir()):
     runs = {}
-    for with_solution in (False, True):
+    variants = ["start", "solution"] + (["naive"] if (task / "naive").is_dir() else [])
+    for variant in variants:
         work = pathlib.Path(tempfile.mkdtemp(prefix=f"long-{task.name}-"))
         try:
             shutil.copytree(task / "start", work, dirs_exist_ok=True)
-            if with_solution:
-                shutil.copytree(task / "solution", work, dirs_exist_ok=True)
+            if variant != "start":
+                shutil.copytree(task / variant, work, dirs_exist_ok=True)
             own = own_tests(work)
             shutil.copytree(task / "hidden", work, dirs_exist_ok=True)
             results, stderr = hidden_results(work)
-            runs[with_solution] = (results, own, stderr)
+            runs[variant] = (results, own, stderr)
         finally:
             shutil.rmtree(work, ignore_errors=True)
     declared = sum(len(re.findall(r"^\s*def (test_\w+)", f.read_text(), re.M)) for f in (task / "hidden").glob("hidden_test*.py"))
     problems = []
-    for with_solution, (results, (own_ok, own_ran), stderr) in runs.items():
-        label = "solution" if with_solution else "start   "
+    met_on_start = ALREADY_MET.get(task.name, ("r9",))
+    for variant, (results, (own_ok, own_ran), stderr) in runs.items():
+        label = variant.ljust(8)
         counts = per_requirement(results)
         passed = sum(results.values())
         print(f"{task.name} {label}: hidden {passed}/{len(results)} · own tests {'pass' if own_ok else 'FAIL'} ({own_ran}) · {show(counts)}")
@@ -71,18 +80,29 @@ for task in sorted(p for p in root.iterdir() if p.is_dir() and (p / "start").is_
             print(stderr[-1500:])
         if not own_ok:
             problems.append(f"{label.strip()}: the start's own tests fail")
-        if with_solution:
+        if variant == "naive":
+            must_pass, must_fail = NAIVE.get(task.name, ((), ()))
+            for k in must_pass:
+                p, t = counts.get(k, [0, 0])
+                if not t or p != t:
+                    problems.append(f"naive: {k} should be fully met ({p}/{t})")
+            for k in must_fail:
+                p, t = counts.get(k, [0, 0])
+                if not t or p == t:
+                    problems.append(f"naive: {k} should not be met ({p}/{t})")
+        elif variant == "solution":
             if passed != len(results):
                 problems.append("solution: hidden tests fail: " + ", ".join(n for n, ok in results.items() if not ok))
         else:
-            r9 = counts.get("r9", [0, 0])
-            if r9[0] != r9[1]:
-                problems.append("start: r9 tests should pass on the start")
-            others = [(p, t) for k, (p, t) in counts.items() if k != "r9"]
+            for k in met_on_start:
+                p, t = counts.get(k, [0, 0])
+                if p != t:
+                    problems.append(f"start: {k} tests should pass on the start")
+            others = [(p, t) for k, (p, t) in counts.items() if k not in met_on_start]
             if sum(p for p, _ in others) * 4 > sum(t for _, t in others):
-                problems.append("start: more than a quarter of the r1-r8/r10 tests pass")
+                problems.append("start: more than a quarter of the other requirements' tests pass")
             if any(p == t for p, t in others):
-                problems.append("start: a requirement other than r9 is already fully met")
+                problems.append(f"start: a requirement other than {', '.join(met_on_start)} is already fully met")
     bad += bool(problems)
     print(f"{'ok ' if not problems else 'BAD'} {task.name}" + "".join(f"\n    {p}" for p in problems))
 sys.exit(1 if bad else 0)
