@@ -251,7 +251,7 @@ pub fn reporter(log: Log, ui: Rc<RefCell<Ui>>) -> impl for<'a> FnMut(&Event<'a>)
                     ui.progress(Some(Style::Yellow), "  ✗ not allowed");
                 } else if *name == "todo" && *ok {
                     // The task list is shown whole: it is the plan the person follows.
-                    for line in text.lines().skip(1) {
+                    for line in text.lines().skip(1).filter(|l| !l.starts_with("Mark progress with")) {
                         ui.progress(Some(Style::Dim), &fit(&format!("    {line}")));
                     }
                 } else {

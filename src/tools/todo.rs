@@ -19,6 +19,8 @@ struct State {
     steps: Vec<Step>,
     /// Updated during the current request.
     touched: bool,
+    /// The model was told this request which step numbers exist.
+    told_numbers: bool,
 }
 
 /// The list, shared by the tool and whoever checks it.
@@ -32,7 +34,42 @@ impl TodoList {
 
     /// A new request starts: the finish check only looks at a list it updates.
     pub fn begin_request(&self) {
-        self.0.lock().unwrap().touched = false;
+        let mut state = self.0.lock().unwrap();
+        state.touched = false;
+        state.told_numbers = false;
+    }
+
+    /// Ticks the steps a reply's text marks with `[done: n]`. Only the
+    /// model's own text comes here, never tool output. A number that isn't a
+    /// step is ignored, and once per request the model is told which exist.
+    pub fn mark_from_text(&self, text: &str) -> Marked {
+        let numbers = done_markers(text);
+        let mut state = self.0.lock().unwrap();
+        if numbers.is_empty() || state.steps.is_empty() {
+            return Marked::default();
+        }
+        let count = state.steps.len();
+        let mut ticked = Vec::new();
+        let mut unknown = false;
+        for n in numbers {
+            match state.steps.get_mut(n.wrapping_sub(1)) {
+                Some(step) if n >= 1 => {
+                    if step.status != "done" {
+                        step.status = "done".to_string();
+                        ticked.push(step.text.clone());
+                    }
+                }
+                _ => unknown = true,
+            }
+        }
+        if !ticked.is_empty() {
+            state.touched = true;
+        }
+        let note = (unknown && !state.told_numbers).then(|| {
+            state.told_numbers = true;
+            format!("[task list] The steps are numbered 1 to {count}; other numbers in [done: n] were ignored.")
+        });
+        Marked { ticked, note }
     }
 
     /// Pure given the state — unit-tested. What to tell a model that finished
@@ -43,15 +80,55 @@ impl TodoList {
             return None;
         }
         state.touched = false; // once
-        let open: Vec<String> = state.steps.iter().filter(|s| s.status != "done").map(|s| format!("- {}", s.text)).collect();
+        let open: Vec<String> = state
+            .steps
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.status != "done")
+            .map(|(i, s)| format!("{}. {}", i + 1, s.text))
+            .collect();
         (!open.is_empty()).then(|| {
             format!(
-                "[task list] These steps are not marked done:\n{}\nFinish them now, or mark them done in `todo` if they \
-                 are, or say plainly which you are leaving and why. Then give your final summary.",
+                "[task list] These steps are not marked done:\n{}\nFinish what is really left. For steps that are \
+                 done, write [done: n] in your answer (no todo call needed). Say plainly which you are leaving and \
+                 why. Then give your final summary.",
                 open.join("\n")
             )
         })
     }
+}
+
+/// What a reply's markers did: the steps ticked, and a note for the model
+/// when it named numbers that aren't steps (once per request).
+#[derive(Debug, Default)]
+pub struct Marked {
+    pub ticked: Vec<String>,
+    pub note: Option<String>,
+}
+
+/// Pure — unit-tested. The step numbers in `[done: 2]` / `[DONE: 1, 3]`
+/// markers, in order, each once. Case and spaces don't matter.
+pub fn done_markers(text: &str) -> Vec<usize> {
+    let lower = text.to_lowercase();
+    let mut out: Vec<usize> = Vec::new();
+    let mut rest = lower.as_str();
+    while let Some(at) = rest.find('[') {
+        rest = &rest[at + 1..];
+        let Some(end) = rest.find(']') else { break };
+        let inside = &rest[..end];
+        if let Some((word, numbers)) = inside.split_once(':') {
+            if word.trim() == "done" {
+                let parsed: Option<Vec<usize>> = numbers.split(',').map(|n| n.trim().parse().ok()).collect();
+                for n in parsed.unwrap_or_default() {
+                    if !out.contains(&n) {
+                        out.push(n);
+                    }
+                }
+            }
+        }
+        rest = &rest[end..];
+    }
+    out
 }
 
 /// Pure — unit-tested. The list as the model and the person see it.
@@ -59,13 +136,14 @@ pub fn render(steps: &[Step]) -> String {
     let done = steps.iter().filter(|s| s.status == "done").count();
     let lines: Vec<String> = steps
         .iter()
-        .map(|s| {
+        .enumerate()
+        .map(|(i, s)| {
             let mark = match s.status.as_str() {
                 "done" => "[x]",
                 "in_progress" => "[>]",
                 _ => "[ ]",
             };
-            format!("{mark} {}", s.text)
+            format!("{}. {mark} {}", i + 1, s.text)
         })
         .collect();
     format!("Task list ({done}/{} done):\n{}", steps.len(), lines.join("\n"))
@@ -79,9 +157,10 @@ impl Tool for Todo {
     }
     fn description(&self) -> &str {
         "Your plan, for work with three or more steps: 3-7 steps, each naming something the request asks for that \
-         can be checked (\"output sorted newest first\", not \"write the code\"). Send the whole list each time: at the \
-         start, and when steps start or finish, in the same reply as your other tool calls, not on its own. One step \
-         in_progress at a time. Skip it for small tasks."
+         can be checked (\"output sorted newest first\", not \"write the code\"). Send it once, in the same reply as \
+         your first reads. Mark progress by writing [done: n] (or [done: 1, 3]) in your reply text, next to your \
+         tool calls or in your answer: no todo call needed. Call todo again only to change the plan. Skip it for \
+         small tasks."
     }
     fn parameters(&self) -> Value {
         json!({
@@ -132,7 +211,7 @@ impl Tool for Todo {
         let mut state = self.0 .0.lock().unwrap();
         state.steps = steps;
         state.touched = true;
-        ToolResult::ok(shown)
+        ToolResult::ok(format!("{shown}\nMark progress with [done: n] in your reply text; call todo again only to change the plan."))
     }
 }
 
@@ -152,11 +231,17 @@ mod tests {
             { "text": "  ", "status": "pending" }
         ] }));
         assert!(shown.ok);
-        assert_eq!(shown.text, "Task list (1/3 done):\n[x] Read the code\n[>] Fix the bug\n[ ] Run the tests");
+        assert!(
+            shown.text.starts_with("Task list (1/3 done):\n1. [x] Read the code\n2. [>] Fix the bug\n3. [ ] Run the tests\n"),
+            "{}",
+            shown.text
+        );
+        assert!(shown.text.contains("[done: n]"));
         assert_eq!(list.steps().len(), 3);
 
         let note = list.open_note().unwrap();
-        assert!(note.contains("- Fix the bug\n- Run the tests") && !note.contains("Read the code"), "{note}");
+        assert!(note.contains("2. Fix the bug\n3. Run the tests") && !note.contains("Read the code"), "{note}");
+        assert!(note.contains("[done: n]"), "{note}");
         assert!(list.open_note().is_none(), "only once");
 
         // A new request that never touches the list is not checked.
@@ -168,6 +253,51 @@ mod tests {
         assert!(!tool.run(&json!({ "steps": [] })).ok);
         // Other names for the text, and plain strings, are taken as they are meant.
         let other = tool.run(&json!({ "steps": [{ "name": "Explore", "status": "not_started" }, "Write tests"] }));
-        assert_eq!(other.text, "Task list (0/2 done):\n[ ] Explore\n[ ] Write tests");
+        assert!(other.text.starts_with("Task list (0/2 done):\n1. [ ] Explore\n2. [ ] Write tests\n"), "{}", other.text);
+    }
+
+    #[test]
+    fn markers_are_read_in_any_case_and_spacing() {
+        assert_eq!(done_markers("ok [done: 2] then"), [2]);
+        assert_eq!(done_markers("[DONE:1, 3] and [Done : 4]"), [1, 3, 4]);
+        assert_eq!(done_markers("[done:2,2]"), [2], "each number once");
+        assert!(done_markers("done: 2, [don: 3], [done: x], [done:]").is_empty());
+    }
+
+    #[test]
+    fn markers_tick_steps_and_unknown_numbers_are_said_once() {
+        let list = TodoList::default();
+        let tool = Todo(list.clone());
+        tool.run(&json!({ "steps": [
+            { "text": "Parse the codes", "status": "in_progress" },
+            { "text": "Merge cart lines", "status": "pending" },
+            { "text": "Run the tests", "status": "pending" }
+        ] }));
+        let marked = list.mark_from_text("Codes parse now. [done: 1] [done: 7]");
+        assert_eq!(marked.ticked, ["Parse the codes"]);
+        assert!(marked.note.as_deref().unwrap().contains("1 to 3"), "{:?}", marked.note);
+        assert_eq!(list.steps()[0].status, "done");
+        let again = list.mark_from_text("[done: 9]");
+        assert!(again.ticked.is_empty() && again.note.is_none(), "the numbers are said once per request");
+        assert!(list.mark_from_text("[done: 1]").ticked.is_empty(), "a step already done isn't ticked again");
+        // A new request may say it again.
+        list.begin_request();
+        assert!(list.mark_from_text("[done: 9]").note.is_some());
+    }
+
+    #[test]
+    fn markers_without_a_list_do_nothing() {
+        let list = TodoList::default();
+        let marked = list.mark_from_text("[done: 1]");
+        assert!(marked.ticked.is_empty() && marked.note.is_none());
+    }
+
+    #[test]
+    fn steps_marked_in_the_answer_satisfy_the_end_check() {
+        let list = TodoList::default();
+        let tool = Todo(list.clone());
+        tool.run(&json!({ "steps": [{ "text": "A", "status": "pending" }, { "text": "B", "status": "pending" }] }));
+        list.mark_from_text("All done. [done: 1, 2]");
+        assert!(list.open_note().is_none());
     }
 }
