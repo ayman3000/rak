@@ -1517,10 +1517,13 @@ pub fn system_prompt(cwd: &Path, read_only: bool, project_notes: Option<&str>) -
     let mut prompt = format!(
         "You are rak, a coding agent working in a terminal on {os}.\n\
          The project folder is {}. Relative paths resolve there.\n\
-         Look before you change: list and read files first. Make focused edits.\n\
-         For a task with several steps, start with a short plan in the todo tool (when you have it): each step a \
-         requirement of the request you can check. Keep thinking short; the plan is where it goes. Tick steps off as \
-         you go; when all are done and checked, answer.\n\
+         Read the files the request names. List or map the project only when you need to find something, and do \
+         it in the same reply as your first reads. Look before you change: never edit a file you haven't read. \
+         Make focused edits.\n\
+         For a task with several steps, make a short plan with the todo tool (when you have it), in the same reply \
+         as your first reads: each step a requirement of the request you can check. Keep thinking short; the plan \
+         is where it goes. Mark steps done by writing [done: n] in your reply text as you go; when all are done and \
+         checked, answer.\n\
          After changing code, build or test it with run_shell when that makes sense.\n\
          Save steps: make independent tool calls together in one reply, and put related shell commands in one \
          run_shell call (a && b) instead of one call each.\n\
@@ -1557,6 +1560,15 @@ pub fn system_prompt(cwd: &Path, read_only: bool, project_notes: Option<&str>) -
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_prompt_reads_named_files_first_and_plans_with_the_first_reads() {
+        let p = system_prompt(std::path::Path::new("/tmp/x"), false, None);
+        assert!(p.contains("Read the files the request names."), "{p}");
+        assert!(p.contains("never edit a file you haven't read"), "{p}");
+        assert!(!p.contains("list and read files first"), "{p}");
+        assert!(p.contains("[done: n]"), "{p}");
+    }
+
     use super::*;
     use crate::provider::ToolCall;
     use crate::tools::{core_tools, testing::temp_dir, Ctx};

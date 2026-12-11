@@ -39,10 +39,6 @@ pub fn recorder(mac: bool, own: Option<&str>, found: &dyn Fn(&str) -> bool, out:
     None
 }
 
-fn on_path(program: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
-}
-
 enum Ended {
     Done,
     Dropped,
@@ -70,7 +66,7 @@ pub fn command(s: &mut Session) {
     }
     let wav = std::env::temp_dir().join(format!("rak-mic-{}.wav", std::process::id()));
     let wav_text = wav.to_string_lossy().to_string();
-    let Some(argv) = recorder(cfg!(target_os = "macos"), own.as_deref(), &on_path, &wav_text) else {
+    let Some(argv) = recorder(cfg!(target_os = "macos"), own.as_deref(), &super::term::on_path, &wav_text) else {
         let install = if cfg!(target_os = "macos") { "brew install ffmpeg" } else { "ffmpeg, sox or alsa-utils from your package manager" };
         return warn(&format!("No recorder found. Install one ({install}), or set RAK_MIC_COMMAND to your own."));
     };

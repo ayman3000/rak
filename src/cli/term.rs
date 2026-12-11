@@ -1,5 +1,10 @@
 //! The terminal itself: its size, raw mode, and reading keys a byte at a time.
 
+/// Whether `program` is a file in one of PATH's folders (no process is run).
+pub fn on_path(program: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
+}
+
 /// (columns, rows); 80 × 24 when stdout isn't a terminal.
 #[cfg(unix)]
 pub fn size() -> (usize, usize) {

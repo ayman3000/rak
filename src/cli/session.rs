@@ -148,6 +148,16 @@ const BIG_PROJECTS: &str = "\n\nIn a codebase you don't know yet, start with cod
      (read_file with start_line and end_line). Give a question that means reading many files to delegate, so your own context \
      keeps room for the work. For work with three or more steps, keep a todo list.";
 
+/// Pure, unit-tested. A prompt line naming the only Python there is, so the
+/// model doesn't try the missing one first; None when both or neither exist.
+pub fn python_note(has_python3: bool, has_python: bool) -> Option<&'static str> {
+    match (has_python3, has_python) {
+        (true, false) => Some("Python here is `python3` (there is no `python`)."),
+        (false, true) => Some("Python here is `python` (there is no `python3`)."),
+        _ => None,
+    }
+}
+
 /// Added in --check-only mode, after the read-only note.
 const CHECK_ONLY: &str = "\n\nCHECK-ONLY MODE: besides reading, you have run_shell to run tests, builds and other checks. \
      The operating system refuses any write to the project folder, so you cannot change files; report what must change \
@@ -736,6 +746,12 @@ pub fn run(mut o: Options) -> i32 {
     // searched and read whole files of a 45-file project instead.
     if ["code_map", "delegate", "todo"].iter().any(|t| allowed(t)) {
         config.system_prompt.push_str(BIG_PROJECTS);
+    }
+    if allowed("run_shell") {
+        if let Some(line) = python_note(super::term::on_path("python3"), super::term::on_path("python")) {
+            config.system_prompt.push('\n');
+            config.system_prompt.push_str(line);
+        }
     }
     // The task list, for work with several steps.
     let todo = rak::tools::todo::TodoList::default();
@@ -1826,6 +1842,15 @@ pub fn outcome_name(outcome: &Outcome) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_python_line_only_when_one_python_is_there() {
+        use super::python_note;
+        assert_eq!(python_note(true, false), Some("Python here is `python3` (there is no `python`)."));
+        assert_eq!(python_note(false, true), Some("Python here is `python` (there is no `python3`)."));
+        assert_eq!(python_note(true, true), None);
+        assert_eq!(python_note(false, false), None);
+    }
+
     use super::small_window_note;
 
     #[test]
