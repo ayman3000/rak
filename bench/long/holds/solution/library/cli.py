@@ -158,7 +158,12 @@ def main(argv: Optional[Sequence[str]] = None, clock=None) -> int:
     try:
         library = store.load(args.data)
         expired = loans.expire_holds(library, today)
-        lines, changed = COMMANDS[args.command](args, library, today)
+        try:
+            lines, changed = COMMANDS[args.command](args, library, today)
+        except LibraryError:
+            if expired:
+                store.save(library, args.data)
+            raise
         if changed or expired:
             store.save(library, args.data)
     except LibraryError as e:

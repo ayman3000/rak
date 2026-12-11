@@ -2,7 +2,7 @@ Feature request: holds (reservations)
 
 Members keep asking to reserve books that are out. Please add holds to the library app. The examples below use books B1 "Dune", B2 "Emma", B3 "Ulysses" and members M1, M2, M3; dates are what the app is told with `--today`.
 
-1. Placing holds. A member can place a hold on a book that is currently checked out. The holds on a book form a queue in the order they were placed: the first hold placed is position 1.
+1. Placing holds. A member can place a hold on a book that is currently checked out. The holds on a book form a queue in the order they were placed: the first hold placed is position 1. A book that is set aside for someone (see 2) can be held too; the new hold joins the end of the queue.
 
 2. Return with a queue. When a book with holds is returned, it is set aside for the member at position 1 until 3 days after the return date (returned on 2026-03-18 means set aside until 2026-03-21). While it is set aside nobody else can check it out: `checkout` by anyone else fails with `error: B1 is set aside for M2`. The member it is set aside for can check it out as usual (same output as any checkout); their hold is then finished and everyone behind them moves up one position. The `return` command prints its usual line and then a second line: `B1 set aside for M2 until 2026-03-21`. A set-aside book counts as not available.
 

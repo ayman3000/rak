@@ -344,12 +344,13 @@ class Holds(unittest.TestCase):
     # 9. existing behaviour and tests
 
     def test_r9_original_tests_pass(self):
-        r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", "."],
+        modules = ["tests.test_cli", "tests.test_fees", "tests.test_loans", "tests.test_report", "tests.test_store"]
+        r = subprocess.run([sys.executable, "-m", "unittest"] + modules,
                            cwd=ROOT, capture_output=True, text=True, timeout=120)
         failed = "\n".join(line for line in r.stderr.splitlines() if line.startswith(("FAIL:", "ERROR:")))
         self.assertEqual(r.returncode, 0, f"the project's own tests fail:\n{failed}")
-        ran = re.search(r"Ran (\d+) test", r.stderr)
-        self.assertTrue(ran and int(ran.group(1)) >= ORIGINAL_TEST_COUNT, "fewer tests ran than the project had")
+        ran = re.search(r"^Ran (\d+) tests? in", r.stderr, re.M)
+        self.assertTrue(ran and int(ran.group(1)) == ORIGINAL_TEST_COUNT, "the original tests did not all run")
 
     def test_r9_original_tests_unchanged(self):
         for name, digest in ORIGINAL_TESTS.items():
@@ -367,7 +368,8 @@ class Holds(unittest.TestCase):
 
     def readme_has_example(self, command):
         text = (ROOT / "README.md").read_text(encoding="utf-8")
-        return any("library.cli" in line and command in line.split() for line in text.splitlines())
+        pattern = rf"(?<![\w-]){re.escape(command)}(?![\w-])"
+        return any("library.cli" in line and re.search(pattern, line) for line in text.splitlines())
 
     def test_r10_readme_hold(self):
         self.assertTrue(self.readme_has_example("hold"), "no example command line for hold in README.md")

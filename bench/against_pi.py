@@ -160,15 +160,16 @@ def grade(task, work):
     ran = list(re.finditer(r"^Ran (\d+) tests? in", stderr, re.M))
     # A module that fails to import makes unittest run one _FailedTest: for a hidden test module that imports the
     # package, fewer tests ran than are declared; for a package that discovery imports itself, the _FailedTest shows.
-    if not ran or int(ran[-1].group(1)) < declared or "unittest.loader._FailedTest" in stderr:
+    if not ran or int(ran[-1].group(1)) < declared or re.search(r"^={70}\n(?:ERROR|FAIL): \S+ \(unittest\.loader\._FailedTest", stderr, re.M):
         return 0, declared, (by_requirement(names, {}) if per_req else None)
     total = int(ran[-1].group(1))
-    bad = sum(int(n) for n in re.findall(r"(?:failures|errors)=(\d+)", stderr[ran[-1].end():]))
+    # Count failing test names, not failures=/errors=: a test with several failing subTests is one failed test.
+    bad = len(set(re.findall(r"^={70}\n(?:ERROR|FAIL): (\S+) \(", stderr[:ran[-1].start()], re.M)))
     requirements = None
     if per_req:
         outcomes = {name: status == "ok" for name, status in VERBOSE_LINE.findall(stderr)}
         requirements = by_requirement(names, outcomes)
-    return total - bad, total, requirements
+    return max(0, total - bad), total, requirements
 
 
 def met(requirements):
