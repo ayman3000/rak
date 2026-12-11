@@ -97,7 +97,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         name: "RAK_UPDATE_CHECK",
         label: "Update check",
-        about: "once a day a chat looks for a newer rak",
+        about: "every few hours a chat looks for a newer rak",
         default: "on",
         now: true,
         kind: Kind::OnOff,

@@ -150,7 +150,7 @@ pub fn run(s: &mut Session, editor: &mut Editor) {
     }
     let color = s.ui.borrow().out_color;
     tip_notes(s, color);
-    // A newer release, as the last check saw it; then a new look behind the prompt, once a day.
+    // A newer release, as the last check saw it; then a new look behind the prompt, every 6 hours (1 hour while nothing newer is known).
     if let Some(newer) = super::update::notice() {
         println!("{}", paint(color, Style::Yellow, &newer));
     }

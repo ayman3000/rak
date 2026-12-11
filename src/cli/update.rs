@@ -141,7 +141,7 @@ fn release_tags() -> Result<Vec<String>, String> {
 }
 
 /// The newest `count` release tags (GitHub lists the newest first), plus the
-/// one GitHub marks Latest. The daily check asks for a few: the whole list is
+/// one GitHub marks Latest. The background check asks for a few: the whole list is
 /// hundreds of kilobytes. GitHub's list can leave out a release for many
 /// minutes after it is published while Latest already names it, so both are
 /// asked; a failed Latest is ignored.
@@ -252,12 +252,17 @@ fn compare(a: &str, b: &str) -> Ordering {
 //
 // A chat never waits for the network to start. So the two halves are apart
 // in time: the notice is read from a small file the last check left, and a
-// new check runs on a thread once the prompt is up, at most once a day,
-// leaving its answer for the next chat. Nothing is installed: the person
+// new check runs on a thread once the prompt is up, at most every 6 hours
+// (every hour while nothing newer is known), leaving its answer for the next chat. Nothing is installed: the person
 // runs `rak update`.
 
-/// Hours between two looks at GitHub.
-const CHECK_EVERY_HOURS: u64 = 24;
+/// Hours between two looks at GitHub once the last look found a newer release.
+const CHECK_EVERY_HOURS: u64 = 6;
+
+/// Hours before looking again when the last look found nothing newer: a
+/// release made just after a look (or still being built during it) is then
+/// noticed within the hour, not hours later.
+const RECHECK_HOURS: u64 = 1;
 
 fn check_file() -> Option<PathBuf> {
     super::settings::config_dir().map(|dir| dir.join("update-check"))
@@ -275,9 +280,12 @@ pub fn check_off(setting: Option<&str>) -> bool {
     matches!(setting.map(|s| s.trim().to_lowercase()).as_deref(), Some("0" | "off" | "no" | "false" | "never"))
 }
 
-/// Pure — unit-tested. Whether it is time to look again.
-pub fn check_due(checked: u64, now: u64) -> bool {
-    now.saturating_sub(checked) >= CHECK_EVERY_HOURS * 3600
+/// Pure — unit-tested. Whether it is time to look again: after
+/// `CHECK_EVERY_HOURS` when the last look found a newer release, after
+/// `RECHECK_HOURS` when it did not.
+pub fn check_due(checked: u64, now: u64, found_newer: bool) -> bool {
+    let hours = if found_newer { CHECK_EVERY_HOURS } else { RECHECK_HOURS };
+    now.saturating_sub(checked) >= hours * 3600
 }
 
 /// Pure — unit-tested. The line a chat shows when the saved check saw a
@@ -299,7 +307,7 @@ pub fn notice() -> Option<String> {
 }
 
 /// Looks for a newer release on a thread of its own, when the last look was
-/// a day ago or more, and saves what it saw for the next chat. Any failure
+/// due (see `check_due`), and saves what it saw for the next chat. Any failure
 /// (no network, GitHub busy) saves nothing and says nothing.
 pub fn check_in_background() {
     if check_off(super::settings::key("RAK_UPDATE_CHECK").as_deref()) {
@@ -307,8 +315,10 @@ pub fn check_in_background() {
     }
     let Some(file) = check_file() else { return };
     let now = rak::sessions::now_seconds();
-    let (checked, _) = parse_check(&std::fs::read_to_string(&file).unwrap_or_default());
-    if !check_due(checked, now) {
+    let (checked, saved) = parse_check(&std::fs::read_to_string(&file).unwrap_or_default());
+    let current = format!("v{}", env!("CARGO_PKG_VERSION"));
+    let found_newer = saved.is_some_and(|newest| compare(&newest, &current) == Ordering::Greater);
+    if !check_due(checked, now, found_newer) {
         return;
     }
     std::thread::spawn(move || {
@@ -340,14 +350,27 @@ mod tests {
         assert_eq!(notice_for(Some("v0.1.0-alpha.9"), "v0.1.0-alpha.45"), None, "alpha.9 is older than alpha.45");
         assert!(notice_for(Some("v0.1.0"), "v0.1.0-alpha.45").is_some(), "the release after its alphas");
         assert_eq!(notice_for(None, "v0.1.0-alpha.45"), None);
-        // Once a day; and the setting turns it off.
-        let day = 24 * 3600;
-        assert!(check_due(0, 1_700_000_000) && check_due(1_700_000_000 - day, 1_700_000_000));
-        assert!(!check_due(1_700_000_000 - day + 1, 1_700_000_000) && !check_due(1_700_000_100, 1_700_000_000));
+        // The setting turns the check off.
         for off in ["0", "off", "No", " false ", "never"] {
             assert!(check_off(Some(off)), "{off}");
         }
         assert!(!check_off(None) && !check_off(Some("")) && !check_off(Some("1")) && !check_off(Some("yes")));
+    }
+
+    #[test]
+    fn the_check_comes_again_after_an_hour_when_nothing_newer_was_found_and_after_six_when_something_was() {
+        let now = 1_700_000_000;
+        let (hour, six) = (3600, 6 * 3600);
+        // Nothing newer found: look again after an hour, not at 59 minutes.
+        assert!(check_due(now - hour, now, false));
+        assert!(!check_due(now - hour + 1, now, false));
+        // Something newer found: nothing more to learn soon; six hours.
+        assert!(check_due(now - six, now, true));
+        assert!(!check_due(now - six + 1, now, true));
+        assert!(!check_due(now - hour, now, true));
+        // Never checked is due either way; a clock gone backwards is not.
+        assert!(check_due(0, now, true) && check_due(0, now, false));
+        assert!(!check_due(now + 100, now, false));
     }
 
     fn tags(list: &[&str]) -> Vec<String> {
