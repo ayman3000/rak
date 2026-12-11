@@ -53,6 +53,10 @@ def run(command, cwd, env, timeout):
             out, err = p.communicate(timeout=10)
         except subprocess.TimeoutExpired:
             out, err = "", ""
+    try:
+        os.killpg(p.pid, 9)  # also after a normal exit: nothing the agent left running may hold a lock during grading
+    except ProcessLookupError:
+        pass
     stop.set()
     t.join()
     return out, err, time.time() - started, box[0] / 1024, timed_out
@@ -192,7 +196,7 @@ def one_run(a, agent, attempt, out_dir, tmp, bins, task):
     env = {"PATH": f"{node}:{os.environ['PATH']}", "HOME": str(home), "NO_COLOR": "1", "TERM": "dumb",
            "CARGO_TARGET_DIR": str(target), "RUSTUP_HOME": os.environ.get("RUSTUP_HOME", str(pathlib.Path.home() / ".rustup")),
            "CARGO_HOME": os.environ.get("CARGO_HOME", str(pathlib.Path.home() / ".cargo"))}
-    log = out_dir / f"{attempt}-{agent}.jsonl"
+    log = tmp / "agent-log.jsonl"  # inside the run's temp folder, copied to the results afterwards
     if agent in ("rak", "rak-base", "rak-notodo"):
         cmd = [bins["rak-base" if agent == "rak-base" else "rak"], "-y", "--json", "--log", str(log), "--provider", "ollama", "-m", a.model]
         if agent == "rak-notodo":
@@ -207,6 +211,8 @@ def one_run(a, agent, attempt, out_dir, tmp, bins, task):
         cmd = [a.pi, "--mode", "json", "--no-session", "--agent-dir", str(agent_dir), "--model", f"ollama/{a.model}", task]
     out, err, seconds, rss, timed_out = run(cmd, work, env, a.timeout)
     (out_dir / f"{attempt}-{agent}.out").write_text(out)
+    if log.exists():
+        shutil.copy2(log, out_dir / f"{attempt}-{agent}.jsonl")
     numbers = pi_numbers(out) if agent == "pi" else rak_numbers(out, log)
     subprocess.run(["git", "add", "-A", "-N"], cwd=work)  # files the agent created count in the diff
     diff = subprocess.run(["git", "diff", "HEAD"], cwd=work, capture_output=True, text=True).stdout
@@ -281,12 +287,18 @@ def main():
         if not ok:
             print(f"{agent:<11} no finished runs ({errors} errors)")
             continue
-        med = lambda k: statistics.median(r[k] for r in ok)
+        good = [r for r in ok if not r["timed_out"] and r["calls"] > 0]  # medians skip timeouts and empty numbers
+        skipped = len(ok) - len(good)
+        if not good:
+            print(f"{agent:<11} no usable runs ({skipped} timed out or empty, {errors} errors)")
+            continue
+        med = lambda k: statistics.median(r[k] for r in good)
         print(f"{agent:<11} hidden {sum(r['hidden_passed'] for r in ok)}/{sum(r['hidden_total'] for r in ok)} · "
               f"suite clean in {sum(1 for r in ok if r['suite_failed'] == 0)}/{len(mine)} · median {med('calls')} calls · "
-              f"median input {med('input')} (uncached {statistics.median(r['input'] - r['cached'] for r in ok)}) · "
+              f"median input {med('input')} (uncached {statistics.median(r['input'] - r['cached'] for r in good)}) · "
               f"todo alone {sum(r['todo_alone'] for r in ok)} · median {med('seconds')} s · "
               f"changed existing tests in {sum(1 for r in ok if r['existing_tests_changed'])}/{len(ok)}"
+              f"{f' · {skipped} excluded from medians (timeout or no numbers)' if skipped else ''}"
               f"{f' · {errors} errors' if errors else ''}")
     print(out_dir / "results.json")
 
