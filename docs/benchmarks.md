@@ -214,7 +214,7 @@ When `edit_file`, `write_file` or `apply_patch` changes a test that existed befo
 - **Long task, kimi, 3 attempts.** Without the note: 9, 8, 8 requirements, 191 calls, 6.39M input tokens, existing tests changed in 2 of 3 runs. With it: 9, 10, 9 requirements, 170 calls, 5.04M tokens, 0 of 3. The note never fired in the second set, so that difference is chance, not the note. Across today's kimi runs on the long task, rak without the note changed existing tests in 3 of 9 runs; that is the case the note is for.
 - **Long task, deepseek, 3 attempts.** Both versions met 10 of 10 requirements in every run, changed no test, and the note never fired.
 - **Small tasks, kimi, 1 attempt.** Without the note 40/41 checks, 34 calls, 128K input tokens; with it 41/41, 36 calls, 138K. No side effects.
-- **A task that tempts test edits** (`bench/long/receipts`: show a currency symbol on receipts, while the existing tests pin the plain numbers and the request says not to change them), kimi 5 attempts and deepseek 3, each version. All 16 runs met 5 of 5 requirements, edited no test, and the note never fired. The request was explicit enough that no model was tempted.
+- **A task that tempts test edits** (`bench/long/receipts`: show a currency symbol on receipts, while the existing tests pin the plain numbers and the request says not to change them), kimi 5 attempts and deepseek 3, each version. All 16 runs met 5 of 5 requirements, edited no test, and the note never fired. Probably the request said plainly enough not to change the tests that no model was tempted; a test of the note needs a task where breaking a test happens by the way.
 
 Every benchmark now records `existing_tests_edited`, so a run that does edit a test will show it.
 
@@ -227,7 +227,7 @@ The first checks the tasks (including that `receipts/naive`, a tempting solution
 
 ## A friend's task (2026-12-11)
 
-A friend ran rak on a CSV ledger task (15 hidden checks) with Qwen4 35B and a context window of 8K, and it did badly: a median of 54 model calls, 22 summaries and 195K input tokens, 34 of 45 checks over three attempts, where Pi took 7 calls for 37 of 45. rak alpha.71 was the build. The 8K window caused that result, and the real-context-window change (which finds the window the server really runs) fixed it. With a normal window the same rak takes 5 or 6 calls.
+A friend ran rak on a CSV ledger task (15 hidden checks) with Qwen4 35B and a context window of 8K, and it did badly: a median of 54 model calls, 22 summaries and 195K input tokens, 34 of 45 checks over three attempts, where Pi took 7 calls for 37 of 45. rak alpha.71 was the build. With a normal window the same rak takes 5 or 6 calls (below), so the 8K window is what went wrong. The real-context-window change (rak finds the window the server really runs and keeps within it) is meant to fix that case; it has not yet been rerun at 8K.
 
 We reran the task through the cloud models, three attempts each. The task is the friend's and is not in the repository, so the command takes its folder:
 
@@ -244,5 +244,5 @@ python3 bench/against_pi.py --tasks-dir <ledger task> --model <M> --attempts 3 -
 What this says:
 
 - **The friend's result came from the 8K window,** not from the task or the model: with a normal window rak needs about 5 or 6 calls, as Pi does.
-- **On deepseek the branch used more calls and input than alpha.71** (median 10 calls and 74.0K, against 6 and 34.8K), with the same score. This task is small enough that the planning steps don't pay for themselves there.
+- **On deepseek the branch used more calls and input than alpha.71** (median 10 calls and 74.0K, against 6 and 34.8K), with the same score. Three runs can't tell whether that is noise or this branch's prompt changes; it is the one result today where the branch did worse, and worth a second look.
 - **Three attempts on 15 checks are too few** to separate 40, 41 and 44 of 45 on kimi. Treat the three as level.
