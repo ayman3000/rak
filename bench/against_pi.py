@@ -123,6 +123,7 @@ def pi_numbers(out):
 def grade(task, work):
     """-> (passed, total) hidden test cases. A timeout or an import failure counts every case as failed."""
     shutil.copytree(task / "hidden", work, dirs_exist_ok=True)
+    declared = sum(len(re.findall(r"^\s*def test_", f.read_text(), re.M)) for f in (task / "hidden").glob("hidden_test*.py"))
     try:
         r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", str(work), "-p", "hidden_test*.py"],
                            capture_output=True, text=True, cwd=work, timeout=120)
@@ -130,11 +131,11 @@ def grade(task, work):
     except subprocess.TimeoutExpired:
         stderr = ""
     ran = re.search(r"Ran (\d+) test", stderr)
-    total = int(ran.group(1)) if ran else 0
+    # A module that fails to import makes unittest run one _FailedTest, so fewer tests ran than are declared.
+    if not ran or int(ran.group(1)) < declared:
+        return 0, declared
+    total = int(ran.group(1))
     bad = sum(int(n) for n in re.findall(r"(?:failures|errors)=(\d+)", stderr))
-    if total == 0:
-        total = sum(len(re.findall(r"^\s*def test_", f.read_text(), re.M)) for f in (task / "hidden").glob("hidden_test*.py"))
-        bad = total
     return total - bad, total
 
 
