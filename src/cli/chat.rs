@@ -7,9 +7,9 @@ use super::picker::{self, Choice, Picked};
 use super::session::{backend, make_provider, provider_label, run_one, window_for, Backend, Session};
 use super::settings::{give_key, home, key, key_files, key_source, last_model, remember_model};
 use super::style::{cut, pad, paint, Style};
-use rak::text::grouped;
 use super::{commands, menu, skills_command, term, welcome, VERSION};
 use rak::provider::Model;
+use rak::text::grouped;
 use rak::text::one_line;
 use serde_json::json;
 

@@ -96,7 +96,13 @@ mod tests {
         for url in ["https://api.openai.com/v1", "https://ollama.com/v1", "https://api.anthropic.com", "https://api.groq.com/openai/v1"] {
             assert!(is_known_cloud(url), "{url}");
         }
-        for url in ["http://localhost:11434/v1", "http://127.0.0.1:8080/v1", "http://gpu-box.tailnet.ts.net:11434/v1", "http://192.168.1.5:8000/v1", "nonsense"] {
+        for url in [
+            "http://localhost:11434/v1",
+            "http://127.0.0.1:8080/v1",
+            "http://gpu-box.tailnet.ts.net:11434/v1",
+            "http://192.168.1.5:8000/v1",
+            "nonsense",
+        ] {
             assert!(!is_known_cloud(url), "{url}");
         }
     }

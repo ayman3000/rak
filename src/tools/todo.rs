@@ -86,13 +86,8 @@ impl TodoList {
             return None;
         }
         state.touched = false; // once
-        let open: Vec<String> = state
-            .steps
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| s.status != "done")
-            .map(|(i, s)| format!("{}. {}", i + 1, s.text))
-            .collect();
+        let open: Vec<String> =
+            state.steps.iter().enumerate().filter(|(_, s)| s.status != "done").map(|(i, s)| format!("{}. {}", i + 1, s.text)).collect();
         (!open.is_empty()).then(|| {
             format!(
                 "[task list] These steps are not marked done:\n{}\nFinish what is really left. For steps that are \

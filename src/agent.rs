@@ -2643,8 +2643,11 @@ mod tests {
         let too_long = Err(ModelError::Fatal("the Anthropic API answered 400: prompt is too long".into()));
         let mut s = setup("live-list", vec![too_long, Ok(text("They asked for four things.")), Ok(text("done"))], 10);
         let mut history = earlier_chat();
-        history.insert(1, json!({ "role": "assistant", "content": "", "tool_calls": [
-            { "id": "t1", "type": "function", "function": { "name": "todo", "arguments": "{}" } }] }));
+        history.insert(
+            1,
+            json!({ "role": "assistant", "content": "", "tool_calls": [
+            { "id": "t1", "type": "function", "function": { "name": "todo", "arguments": "{}" } }] }),
+        );
         history.insert(2, json!({ "role": "tool", "tool_call_id": "t1", "content": "STALE LIST" }));
         s.agent.restore(history);
         s.agent.task_list_now = Some(Box::new(|| Some("LIVE LIST".to_string())));

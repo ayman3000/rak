@@ -39,9 +39,8 @@ pub fn is_test_path(relative: &Path) -> bool {
     }
     const DIRS: [&str; 4] = ["tests", "test", "__tests__", "spec"];
     const JS: [&str; 6] = ["js", "ts", "jsx", "tsx", "mjs", "cjs"];
-    let in_test_dir = relative.parent().is_some_and(|dir| {
-        dir.components().any(|c| DIRS.contains(&c.as_os_str().to_string_lossy().as_ref()))
-    });
+    let in_test_dir =
+        relative.parent().is_some_and(|dir| dir.components().any(|c| DIRS.contains(&c.as_os_str().to_string_lossy().as_ref())));
     let name = relative.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let (stem, ext) = name.rsplit_once('.').unwrap_or((name.as_str(), ""));
     in_test_dir
@@ -482,16 +481,37 @@ mod tests {
     fn test_files_are_known_by_their_path() {
         use std::path::Path;
         for yes in [
-            "tests/test_cli.py", "tests/helpers.py", "test/a.rb", "src/__tests__/x.js", "spec/models/user_spec.rb",
-            "tests/fixtures/data.json", "test_report.py", "lib/report_test.py", "conftest.py", "pkg/x_test.go",
-            "web/app.test.ts", "web/app.spec.tsx", "src/LoanTest.java", "src/LoanTests.kt", "Sources/AppTests.swift",
-            "lib/a_test.rb", "src/CartTest.php",
+            "tests/test_cli.py",
+            "tests/helpers.py",
+            "test/a.rb",
+            "src/__tests__/x.js",
+            "spec/models/user_spec.rb",
+            "tests/fixtures/data.json",
+            "test_report.py",
+            "lib/report_test.py",
+            "conftest.py",
+            "pkg/x_test.go",
+            "web/app.test.ts",
+            "web/app.spec.tsx",
+            "src/LoanTest.java",
+            "src/LoanTests.kt",
+            "Sources/AppTests.swift",
+            "lib/a_test.rb",
+            "src/CartTest.php",
         ] {
             assert!(is_test_path(Path::new(yes)), "{yes}");
         }
         for no in [
-            "src/main.rs", "library/cli.py", "docs/test-plan.md", "contest.py", "latest.py", "src/testing.rs",
-            "attest/a.py", "web/app.ts", "src/Latest.java", "README.md",
+            "src/main.rs",
+            "library/cli.py",
+            "docs/test-plan.md",
+            "contest.py",
+            "latest.py",
+            "src/testing.rs",
+            "attest/a.py",
+            "web/app.ts",
+            "src/Latest.java",
+            "README.md",
         ] {
             assert!(!is_test_path(Path::new(no)), "{no}");
         }

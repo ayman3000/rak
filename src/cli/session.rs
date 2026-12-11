@@ -148,14 +148,18 @@ impl Session {
 fn big_projects(code_map: bool, delegate: bool, todo: bool) -> Option<String> {
     let mut parts = Vec::new();
     if code_map {
-        parts.push("In a codebase you don't know yet, start with code_map, then read only the parts you need \
-     (read_file with start_line and end_line).");
+        parts.push(
+            "In a codebase you don't know yet, start with code_map, then read only the parts you need \
+     (read_file with start_line and end_line).",
+        );
     } else {
         parts.push("In a codebase you don't know yet, read only the parts you need (read_file with start_line and end_line).");
     }
     if delegate {
-        parts.push("Give a question that means reading many files to delegate, so your own context \
-     keeps room for the work.");
+        parts.push(
+            "Give a question that means reading many files to delegate, so your own context \
+     keeps room for the work.",
+        );
     }
     if todo {
         parts.push("For work with three or more steps, keep a todo list.");
