@@ -330,6 +330,12 @@ mod tests {
     }
 
     #[test]
+    fn helper_calls_are_shown_apart() {
+        assert_eq!(calls(3, 0), "3 tool calls");
+        assert_eq!(calls(1, 14), "1 tool call (+14 in helpers)");
+    }
+
+    #[test]
     fn steps_are_described_briefly() {
         let edit = json!({ "path": "a.rs", "old_text": "x\ny\nz", "new_text": "x" });
         assert_eq!(describe("edit_file", &edit), "edit_file a.rs  (3 → 1 lines)");
