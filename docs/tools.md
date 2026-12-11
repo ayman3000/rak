@@ -2,7 +2,7 @@
 
 What the agent can do, how every write is checked, and how rak works on a project too big to read whole. Back to the [README](../README.md).
 
-**Contents:** [Tools](#tools) · [Tools of your own](#tools-of-your-own) · [Every write is checked first](#every-write-is-checked-first) · [Large projects](#large-projects)
+**Contents:** [Tools](#tools) · [Tools of your own](#tools-of-your-own) · [Several changes in one call](#several-changes-in-one-call) · [The task list](#the-task-list) · [Every write is checked first](#every-write-is-checked-first) · [Large projects](#large-projects)
 
 ## Tools
 
@@ -14,10 +14,10 @@ What the agent can do, how every write is checked, and how rak works on a projec
 | `read_file` | Reads a file, up to 40,000 characters in one call, or just `start_line`–`end_line`. | |
 | `view_image` | Shows the model an image file (a screenshot, say). Offered only when the model can see. | |
 | `write_file` | Writes or appends a file. Refuses to overwrite a file that changed on disk since rak read it. | yes |
-| `edit_file` | Replaces exact text, tolerating trailing-whitespace differences; when the text isn't found it shows the closest lines. | yes |
+| `edit_file` | Replaces exact text, tolerating trailing-whitespace differences; when the text isn't found it shows the closest lines. Several changes to one file go in one call as an `edits` list (see [below](#several-changes-in-one-call)). | yes |
 | `apply_patch` | Applies a unified diff to one file: several changes in one approved step, all or nothing. Hunks are placed by their lines, not their `@@` numbers. | yes |
 | `run_shell` | Runs a command with a time limit that kills the whole process tree. Background mode for servers. Long output keeps its start and its end, where a failing build prints its error, and says how much of the middle was cut. | yes |
-| `todo` | The agent's task list for work with three or more steps, shown to you as it changes. If the agent says it is done with steps still open, rak sends it back once. | |
+| `todo` | The agent's task list for work with three or more steps, numbered and shown to you as it changes. The agent marks a step done by writing `[done: n]` in its reply (see [below](#the-task-list)). If it says it is done with steps still open, rak sends it back once. | |
 | `delegate` | Hands a question to a helper agent with a fresh context. The helper has only `list_dir`, `search_files`, `code_map`, `read_file`, `fetch_url` (and `web_search` with a key): no shell, no edits. Only its answer comes back, so a big search doesn't fill the main context. Several `delegate` calls in one reply run at the same time: up to 3 on a commercial cloud API, 2 on Ollama's cloud, 1 on a model on this machine (the rest wait their turn). Their steps show indented, tagged `[1]`, `[2]`… Each helper may spend 200,000 input tokens (`--helper-budget`); near that it is told to wrap up, and at it to answer with what it found. With `writes` it becomes a writing helper (see [Writing helpers](#writing-helpers)). | |
 | `web_search` | Searches the web through [Tavily](https://tavily.com). Only there when `TAVILY_API_KEY` is set; each search spends a Tavily credit. | |
 | `fetch_url` | Reads one public web page as Markdown, text or HTML. Addresses on this machine or a private network are refused, even through a redirect. | |
@@ -110,6 +110,33 @@ These tools work in rak only. For a tool other clients can use too, write an [MC
 
 A script is a program on your machine: it can read your files like any program you run. Read it before you say yes.
 
+## Several changes in one call
+
+`edit_file` takes either one change (`old_text` and `new_text`, with `replace_all` if the text occurs more than once) or an `edits` list for several changes to one file:
+
+```json
+{ "path": "shop/cart.py", "edits": [
+  { "old_text": "def total(items):", "new_text": "def total(items, rate=0):" },
+  { "old_text": "return sum(prices)", "new_text": "return round(sum(prices) * (1 - rate), 2)" }
+] }
+```
+
+- **Applied in order.** Each change sees the file as the one before left it.
+- **All or nothing.** If one change doesn't apply (its text is not found, or occurs twice without `replace_all`), none is written, and the error says which one.
+- **One question for you.** The approval prompt shows every change, labelled `edit 1 of 3`, `edit 2 of 3`… with the lines removed and added, and the file is checked once, after the last change (see [Every write is checked first](#every-write-is-checked-first)).
+- **Why it exists:** one call, not three, for a file that needs three changes. Each call is a trip to the model.
+
+## The task list
+
+For work with three or more steps the agent sends `todo` once, in the same reply as its first reads: 3 to 7 steps, each something the request asks for that can be checked. The steps are numbered and shown to you.
+
+After that the agent doesn't call `todo` to tick steps off. It writes `[done: n]` (or `[done: 1, 3]`) in its reply text, beside its tool calls or in its final answer, and rak ticks them. It calls `todo` again only to change the plan.
+
+- **Only the model's own text counts.** A marker in a file or in a command's output ticks nothing.
+- **A number that isn't a step is ignored.** Once a request, the model is told which numbers exist (1 to the number of steps).
+- **The end-of-task check reads the final answer too.** A final answer that says `[done: 4]` ticks step 4 before the check. If steps are still open after that, rak sends the agent back once with the open steps listed.
+- **A summary keeps the list as it is now,** with the steps done so far (see [Large projects](#large-projects)).
+
 ## Every write is checked first
 
 From SwiftAgentKit's `WriteVerifier`. Before `write_file`, `edit_file` or `apply_patch` changes a file, the new content is checked, and if the check fails the file is left as it was and the model is told why:
@@ -123,7 +150,7 @@ From SwiftAgentKit's `WriteVerifier`. Before `write_file`, `edit_file` or `apply
 What helps the agent on a project too big to read whole:
 
 - **A map first.** `code_map` shows where everything is, and `read_file` with line numbers reads only what's needed.
-- **A plan it keeps.** `todo` holds the steps, and is never dropped when the context fills.
+- **A plan it keeps.** `todo` holds the numbered steps, and is never dropped when the context fills.
 - **Helpers for searching.** `delegate` reads many files in its own context and returns only the answer; independent questions run side by side. Separate work (frontend and backend, say) can go to [writing helpers](#writing-helpers), each in its own lane.
 - **Chats are saved** after every request (30 per project folder). `rak -c` continues the last one; `/resume` picks any; and the model can look into them itself with `past_chats`.
 - **When the context fills,** old tool outputs are replaced by a short note naming the call (`read_file src/main.rs`). The output itself is set aside (`out-3`), and the agent reads it back with `artifact_read` or searches it with `artifact_search` instead of running the tool again.

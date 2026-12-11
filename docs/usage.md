@@ -161,7 +161,7 @@ Started without a task, rak opens a chat:
 | `--time-limit SECS` | The time this run has, counted from start. The task tells the model, and it is warned at 70% and 90% to finish the essential work and save its outputs. For benchmarks and CI jobs with a timeout. |
 | `--review` | Before a one-off run (not a chat) that changed something answers, send the model back once to list each requirement, rule and symptom in the request and the docs it points to, quote it, and name the check it ran for it. Skipped with under 15% of `--time-limit` left. Off by default: it costs more model calls (on alpha.19, where it was on, it fixed nothing measured). |
 | `--vision-provider P`, `--vision-model M` | The model that reads images for a main model that can't (see Images). Default: `RAK_VISION_PROVIDER` and `RAK_VISION_MODEL`. |
-| `--json` | Print one JSON object: answer, outcome, turns, tool calls, tokens, seconds. |
+| `--json` | Print one JSON object: answer, outcome, turns, tool calls, tokens, seconds, and `existing_tests_edited`: the test files that existed before the request and that it changed, relative to the project (`[]` when none; see [Safety](safety.md#existing-tests)). |
 | `--log FILE` | Append every step to FILE as JSON lines. |
 | `--record FILE`, `--replay FILE` | Record the model's replies, then play them back offline to rerun a session while fixing rak (a developer tool; SwiftAgentKit's scenario format). |
 | `-q`, `--quiet` | Only the answer. |

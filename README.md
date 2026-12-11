@@ -43,6 +43,8 @@ curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh | sh
 
 ## What's new
 
+**Next release (not out yet):** fewer wasted model calls. The agent marks task-list steps done by writing `[done: n]` in its reply instead of calling `todo` each time; `edit_file` takes several changes to one file in one call (all or nothing, every change shown in the approval); the prompt says to read the named files first and plan with the first reads. Editing a test that existed before the request now carries a reminder for the model and a note for you (`edited an existing test: PATH`, and `existing_tests_edited` in `--json`); nothing is blocked. On a kimi task set, calls fell from 112 to 83 ([numbers](docs/benchmarks.md#fewer-wasted-calls-2026-12-11)); on deepseek the change was neutral.
+
 **v0.1.0-alpha.71** (2026-12-09): a model the server doesn't have is named as such, and a chat offers that provider's models to pick from right away.
 
 <details>
@@ -237,7 +239,7 @@ Everything rak does, grouped by what it is for. The details are in the [docs](#d
 ### Works on real projects
 
 - **`code_map`** lists every source file with the functions, types and classes it defines and their lines, for 11 languages, so the agent reads only the lines it needs. On a big project it covers every folder and names those it had no room for.
-- **`todo`** keeps the plan visible as it changes. Finish with steps still open and rak sends the agent back once.
+- **`todo`** keeps a numbered plan visible as it changes; the agent marks steps done with `[done: n]` in its reply. Finish with steps still open and rak sends the agent back once.
 - **`delegate`** hands a question to a read-only helper agent with a fresh context; only its answer comes back. Several run side by side. Give one `writes` (`["frontend"]`) and it becomes a [writing helper](docs/tools.md#writing-helpers) that edits and runs commands only in its own paths; each prints a one-line summary of files changed and commands run.
 - **Context that lasts.** Old tool output is set aside and readable by id; when that isn't enough the older conversation becomes a summary, with the task list kept word for word and the files to read again named.
 - **Saved chats.** Every request is saved; `rak -c` continues, `/resume` picks any, and the agent can look up what was asked in earlier ones (`past_chats`).
@@ -262,7 +264,8 @@ Everything rak does, grouped by what it is for. The details are in the [docs](#d
 
 ### Edits you can trust
 
-- **`apply_patch`** applies several changes to a file in one approved step, all or nothing.
+- **`apply_patch`** applies several changes to a file in one approved step, all or nothing; so does `edit_file` with an `edits` list.
+- **Existing tests are flagged.** When an edit changes a test that existed before the request, the model is reminded to fix its code, not the test, and you see `edited an existing test: PATH` ([Safety](docs/safety.md#existing-tests)).
 - **Every write is checked first** for broken syntax (JSON, Python, JavaScript, shell, Swift, Dart) and leaked patch text; a failing write leaves the file as it was.
 - **The project's gate.** Put a test command under `## Gate` in `rak/rules.md` and a request that edited files isn't done until it has run.
 - **Long output keeps its end,** where a failing build prints its error.

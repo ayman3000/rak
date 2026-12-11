@@ -22,3 +22,14 @@ What rak does before it changes anything, and where its limits are. Back to the 
 - **What `/mic` hears is not sent anywhere else.** The recording is a temporary WAV file, deleted as soon as it is turned into text; it goes only to the transcription service you set (Groq, OpenAI, `RAK_STT_BASE_URL`) or to your own `RAK_STT_COMMAND`. The text lands in the prompt for you to read and change: it never runs by itself, so a misheard word can't start anything.
 - **`fetch_url` refuses** addresses on this machine or a private network, even through a redirect.
 - **An MCP server is a program you chose to run.** rak starts it with your rights and trusts what it says about which tools are read-only.
+
+## Existing tests
+
+A model whose change breaks a test sometimes edits the test until it passes, and the tests then prove nothing. rak does not forbid it, since a request may ask for it and a test may be wrong. It makes the edit visible.
+
+- **What counts.** A file that is a test by its path and existed before the request first wrote it. A test by its path is one in a folder named `tests`, `test`, `__tests__` or `spec`, or with a usual test file name (`test_*.py`, `*_test.py`, `conftest.py`, `*_test.go`, `*.test.js` and `*.spec.ts` and the like, `*Test.java`, `*Tests.swift`, `*_spec.rb` and a few more). A test file the request created itself doesn't count, and neither does a path outside the project.
+- **What the model sees.** When `edit_file`, `write_file` or `apply_patch` has changed such a file, its result ends with a note: the file is a test that existed before this request; if it fails because of your change, fix your code, not the test, unless the request asks you to change it or it is wrong (then say so in the answer). The note comes after every such edit.
+- **What you see.** The chat shows `edited an existing test: PATH` under the edit. With `--json` the result has `existing_tests_edited`, the list of those files (empty when there are none).
+- **Nothing is blocked.** The edit goes through, and still asks first like any edit.
+- **Not covered.** A test changed through `run_shell` (`sed -i`, `echo >> tests/test_a.py`), and tests inside source files (Rust's `#[cfg(test)]` modules, Python doctests).
+- **Measured:** not yet. In our tries the note never fired, so its effect is unknown ([benchmarks](benchmarks.md#the-existing-test-note-2026-12-11)).
