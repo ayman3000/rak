@@ -19,6 +19,31 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
+/// The phrase the CLI looks for in a tool's result to tell the person.
+pub const EXISTING_TEST_NOTE: &str = "is a test that existed before this request";
+
+/// Pure — unit-tested. Whether a path (relative to the project) is a test
+/// file by the usual conventions: a tests/test/__tests__/spec folder on the
+/// way, or a test file name.
+pub fn is_test_path(relative: &Path) -> bool {
+    const DIRS: [&str; 4] = ["tests", "test", "__tests__", "spec"];
+    const JS: [&str; 6] = ["js", "ts", "jsx", "tsx", "mjs", "cjs"];
+    let in_test_dir = relative.parent().is_some_and(|dir| {
+        dir.components().any(|c| DIRS.contains(&c.as_os_str().to_string_lossy().as_ref()))
+    });
+    let name = relative.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let (stem, ext) = name.rsplit_once('.').unwrap_or((name.as_str(), ""));
+    in_test_dir
+        || name == "conftest.py"
+        || (ext == "py" && (stem.starts_with("test_") || stem.ends_with("_test")))
+        || (ext == "go" && stem.ends_with("_test"))
+        || (JS.contains(&ext) && (stem.ends_with(".test") || stem.ends_with(".spec")))
+        || (["java", "kt"].contains(&ext) && (stem.ends_with("Test") || stem.ends_with("Tests")))
+        || (ext == "swift" && stem.ends_with("Tests"))
+        || (ext == "rb" && (stem.ends_with("_spec") || stem.ends_with("_test")))
+        || (ext == "php" && stem.ends_with("Test"))
+}
+
 pub struct ToolResult {
     pub ok: bool,
     pub text: String,
@@ -261,6 +286,24 @@ impl Ctx {
         self.undo.lock().unwrap().after_write(path);
     }
 
+    /// `path` relative to the project folder (unchanged when outside it).
+    pub fn relative(&self, path: &Path) -> PathBuf {
+        path.strip_prefix(&self.cwd).unwrap_or(path).to_path_buf()
+    }
+
+    /// After a successful write: a reminder for the model when `path` is a
+    /// test that existed before this request. Never blocks anything.
+    pub fn existing_test_note(&self, path: &Path) -> Option<String> {
+        let relative = self.relative(path);
+        (is_test_path(&relative) && self.undo.lock().unwrap().existed_before(path)).then(|| {
+            format!(
+                "Note: {} {EXISTING_TEST_NOTE}. If it fails because of your change, fix your code, not the test — \
+                 unless the request asks you to change this test, or the test is wrong (then say so in your answer).",
+                relative.display()
+            )
+        })
+    }
+
     pub fn note_seen(&self, path: &Path) {
         self.seen.lock().unwrap().insert(path.to_path_buf(), modified(path));
     }
@@ -412,6 +455,57 @@ pub(crate) mod testing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_files_are_known_by_their_path() {
+        use std::path::Path;
+        for yes in [
+            "tests/test_cli.py", "tests/helpers.py", "test/a.rb", "src/__tests__/x.js", "spec/models/user_spec.rb",
+            "tests/fixtures/data.json", "test_report.py", "lib/report_test.py", "conftest.py", "pkg/x_test.go",
+            "web/app.test.ts", "web/app.spec.tsx", "src/LoanTest.java", "src/LoanTests.kt", "Sources/AppTests.swift",
+            "lib/a_test.rb", "src/CartTest.php",
+        ] {
+            assert!(is_test_path(Path::new(yes)), "{yes}");
+        }
+        for no in [
+            "src/main.rs", "library/cli.py", "docs/test-plan.md", "contest.py", "latest.py", "src/testing.rs",
+            "attest/a.py", "web/app.ts", "src/Latest.java", "README.md",
+        ] {
+            assert!(!is_test_path(Path::new(no)), "{no}");
+        }
+    }
+
+    #[test]
+    fn only_tests_that_existed_before_the_request_get_the_note() {
+        let dir = crate::tools::testing::temp_dir("existing-test-note");
+        std::fs::create_dir_all(dir.join("tests")).unwrap();
+        std::fs::write(dir.join("tests/test_old.py"), "x = 1\n").unwrap();
+        std::fs::write(dir.join("app.py"), "y = 1\n").unwrap();
+        let ctx = Ctx::new(&dir, false);
+        ctx.undo.lock().unwrap().begin("a request");
+        let old = ctx.resolve("tests/test_old.py");
+        let new = ctx.resolve("tests/test_new.py");
+        let app = ctx.resolve("app.py");
+        for path in [&old, &new, &app] {
+            ctx.about_to_write(path);
+            std::fs::write(path, "changed\n").unwrap();
+            ctx.wrote(path);
+        }
+        let note = ctx.existing_test_note(&old).unwrap();
+        assert!(note.starts_with("Note: tests/test_old.py is a test that existed before this request."), "{note}");
+        assert!(ctx.existing_test_note(&new).is_none(), "created by this request");
+        assert!(ctx.existing_test_note(&app).is_none(), "not a test");
+        // Written again in the same request: still created by it.
+        ctx.about_to_write(&new);
+        ctx.wrote(&new);
+        assert!(ctx.existing_test_note(&new).is_none());
+        assert_eq!(ctx.undo.lock().unwrap().existing_tests_edited(&ctx.cwd), ["tests/test_old.py"]);
+        // A new request: test_new.py existed before it now.
+        ctx.undo.lock().unwrap().begin("next");
+        ctx.about_to_write(&new);
+        ctx.wrote(&new);
+        assert!(ctx.existing_test_note(&new).is_some());
+    }
 
     #[test]
     fn relative_paths_resolve_in_the_project_and_dots_fold() {

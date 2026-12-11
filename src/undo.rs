@@ -112,6 +112,28 @@ impl Journal {
         }
     }
 
+    /// Whether `path` existed before the current request first wrote it.
+    /// A file the request hasn't written yet: whether it exists now.
+    pub fn existed_before(&self, path: &Path) -> bool {
+        match self.steps.last().and_then(|step| step.changes.iter().find(|c| c.path == path)) {
+            Some(change) => change.before != Before::Missing,
+            None => path.exists(),
+        }
+    }
+
+    /// The test files the current request changed that existed before it,
+    /// relative to `cwd`, in the order first written.
+    pub fn existing_tests_edited(&self, cwd: &Path) -> Vec<String> {
+        let Some(step) = self.steps.last() else { return Vec::new() };
+        step.changes
+            .iter()
+            .filter(|c| c.before != Before::Missing)
+            .map(|c| c.path.strip_prefix(cwd).unwrap_or(&c.path).to_path_buf())
+            .filter(|relative| crate::tools::is_test_path(relative))
+            .map(|relative| relative.display().to_string())
+            .collect()
+    }
+
     /// A command ran in this step; what it changed is not tracked.
     pub fn command_ran(&mut self) {
         self.current().commands += 1;
