@@ -863,6 +863,13 @@ pub fn run(mut o: Options) -> i32 {
     let mut review_check = talk.clone().and_then(rak::talk::ReviewCheck::new);
     agent.finish_check =
         Some(Box::new(move |acted| open_steps.open_note().or_else(|| review_check.as_mut().and_then(|check| check.note(acted)))));
+    let marks = todo.clone();
+    agent.reply_text = Some(Box::new(move |text: &str| {
+        let marked = marks.mark_from_text(text);
+        (marked.ticked, marked.note)
+    }));
+    let now = todo.clone();
+    agent.task_list_now = Some(Box::new(move || now.current()));
 
     agent.stream = live;
 

@@ -192,6 +192,13 @@ type ApproveFn = Box<dyn FnMut(&str, &Value) -> Approval>;
 /// changed a file or ran a command: a note sends it back to work.
 pub type FinishCheck = Box<dyn FnMut(bool) -> Option<String>>;
 
+/// Sees the text of every reply the model sends (never tool output): returns
+/// what it ticked off, to show the person, and a note for the model, if any.
+pub type ReplyTextHook = Box<dyn FnMut(&str) -> (Vec<String>, Option<String>)>;
+
+/// The task list as it stands now, for a summary to keep (None: no list).
+pub type TaskListNow = Box<dyn Fn() -> Option<String>>;
+
 pub struct Agent {
     model: Box<dyn Model>,
     tools: Vec<Box<dyn Tool>>,
@@ -231,6 +238,10 @@ pub struct Agent {
     /// only once per request, or the model never gets to finish.
     /// Given the files this request changed.
     pub finish_check: Option<FinishCheck>,
+    /// Sees each reply's text (the task list reads `[done: n]` markers here).
+    pub reply_text: Option<ReplyTextHook>,
+    /// The live task list, kept by a summary in place of the stale tool result.
+    pub task_list_now: Option<TaskListNow>,
     /// Asked for another model when the one in use fails (rak builds it from
     /// the key file). None: a failure ends the request, as before.
     pub fallback: Option<fallback::Hook>,
@@ -293,6 +304,8 @@ impl Agent {
             window_source: None,
             refusal_note: REFUSAL_NOTE.to_string(),
             finish_check: None,
+            reply_text: None,
+            task_list_now: None,
             fallback: None,
             input_budget: None,
             time_limit: None,
@@ -730,6 +743,8 @@ impl Agent {
                         "You sent an empty reply. Continue the task, or give your final summary if it is done." }));
                     continue;
                 }
+                // Markers in the answer count before the finish check reads the list.
+                let _ = self.read_reply_text(&reply.content);
                 // The final answer keeps its native form too: Anthropic wants
                 // thinking blocks passed back unchanged on every request.
                 let mut message = json!({ "role": "assistant", "content": reply.content });
@@ -785,6 +800,7 @@ impl Agent {
             if !reply.content.trim().is_empty() {
                 (self.on_event)(&Event::Text(&reply.content));
             }
+            let text_note = self.read_reply_text(&reply.content);
 
             let mut refused: Option<String> = None;
             let mut images: Vec<Image> = Vec::new();
@@ -845,6 +861,14 @@ impl Agent {
                     result.1 = format!("[{}]\n{}", format!("{} {}", call.name, compact::call_target(&call.arguments)).trim(), result.1);
                 }
                 self.messages.push(json!({ "role": "tool", "tool_call_id": call.id, "content": result.1 }));
+            }
+            // A note about the reply's own text goes with the step's last
+            // result: a message of its own between results breaks some servers.
+            if let Some(note) = text_note {
+                if let Some(last) = self.messages.iter_mut().rev().find(|m| m["role"] == "tool") {
+                    let content = last["content"].as_str().unwrap_or("").to_string();
+                    last["content"] = json!(format!("{content}\n\n{note}"));
+                }
             }
             // A tool result holds text only, so images come right after the
             // turn's results, in one message the model reads with them.
@@ -966,7 +990,8 @@ impl Agent {
             compact::plain_summary(&middle)
         });
         let gone = compact::files_gone(&middle, &tail);
-        let checkpoint = compact::checkpoint(&summary, compact::latest_task_list(&middle).as_deref(), &gone);
+        let list = self.task_list_now.as_ref().and_then(|now| now()).or_else(|| compact::latest_task_list(&middle));
+        let checkpoint = compact::checkpoint(&summary, list.as_deref(), &gone);
         self.messages.truncate(1);
         self.messages.extend(compact::assemble(&checkpoint, tail));
         self.last_prompt_tokens = 0;
@@ -1058,6 +1083,20 @@ impl Agent {
     /// and say so once per model. A step that added an image or trimmed is
     /// not judged (rak's estimate of what left or came is rough there): it
     /// starts a new baseline. Small steps add up until they can be judged.
+    /// Hands a reply's text to `reply_text`; shows what it ticked; returns its
+    /// note for the model.
+    fn read_reply_text(&mut self, text: &str) -> Option<String> {
+        if text.trim().is_empty() {
+            return None;
+        }
+        let (ticked, note) = self.reply_text.as_mut().map(|hook| hook(text))?;
+        for step in ticked {
+            let line = format!("marked done: {step}");
+            (self.on_event)(&Event::Note(&line));
+        }
+        note
+    }
+
     fn check_cut(&mut self, sent: usize, counted: u64) {
         let now = (sent, counted);
         let new_from = self.sent_len.min(self.messages.len());
@@ -2536,6 +2575,72 @@ mod tests {
         s.agent.fallback = Some(Box::new(|_, _| Next::NoneLeft));
         assert!(matches!(s.agent.run("go").outcome, Outcome::Failed(_)));
         assert_eq!(s.seen.borrow().len(), 3);
+    }
+
+    #[test]
+    fn a_replys_text_goes_to_the_hook_and_its_note_rides_on_the_steps_last_result() {
+        let reply_with_marker = Reply {
+            content: "Reading it. [done: 1]".into(),
+            tool_calls: vec![ToolCall { id: "c0".into(), name: "list_dir".into(), arguments: json!({ "path": "." }).to_string() }],
+            usage: Usage { input: 10, output: 2, ..Default::default() },
+            native: None,
+        };
+        let mut s = setup("reply-text", vec![Ok(reply_with_marker), Ok(text("Done. [done: 2]"))], 10);
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+        let log = seen.clone();
+        s.agent.reply_text = Some(Box::new(move |text: &str| {
+            log.borrow_mut().push(text.to_string());
+            (vec![format!("ticked from: {text}")], text.contains("[done: 1]").then(|| "NOTE FOR MODEL".to_string()))
+        }));
+        let notes = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+        let shown = notes.clone();
+        s.agent.on_event(move |e| {
+            if let Event::Note(n) = e {
+                shown.borrow_mut().push(n.to_string());
+            }
+        });
+        assert_eq!(s.agent.run("go").outcome, Outcome::Done);
+        assert_eq!(*seen.borrow(), ["Reading it. [done: 1]", "Done. [done: 2]"], "both replies, the answer too");
+        let sent = s.seen.borrow();
+        let last_tool = sent[1].iter().rev().find(|m| m["role"] == "tool").unwrap();
+        assert!(last_tool["content"].as_str().unwrap().ends_with("NOTE FOR MODEL"), "{last_tool}");
+        assert!(notes.borrow().iter().any(|n| n.contains("marked done")), "{:?}", notes.borrow());
+    }
+
+    #[test]
+    fn markers_in_the_final_answer_count_before_the_finish_check() {
+        let mut s = setup("reply-text-final", vec![Ok(text("All done. [done: 1]"))], 10);
+        let ticked = std::rc::Rc::new(std::cell::Cell::new(false));
+        let t = ticked.clone();
+        s.agent.reply_text = Some(Box::new(move |text: &str| {
+            if text.contains("[done: 1]") {
+                t.set(true);
+            }
+            (vec![], None)
+        }));
+        let order = ticked.clone();
+        s.agent.finish_check = Some(Box::new(move |_| {
+            assert!(order.get(), "the answer's markers were read before the check");
+            None
+        }));
+        assert_eq!(s.agent.run("go").outcome, Outcome::Done);
+    }
+
+    #[test]
+    fn a_summary_keeps_the_live_task_list_not_the_stale_tool_result() {
+        let too_long = Err(ModelError::Fatal("the Anthropic API answered 400: prompt is too long".into()));
+        let mut s = setup("live-list", vec![too_long, Ok(text("They asked for four things.")), Ok(text("done"))], 10);
+        let mut history = earlier_chat();
+        history.insert(1, json!({ "role": "assistant", "content": "", "tool_calls": [
+            { "id": "t1", "type": "function", "function": { "name": "todo", "arguments": "{}" } }] }));
+        history.insert(2, json!({ "role": "tool", "tool_call_id": "t1", "content": "STALE LIST" }));
+        s.agent.restore(history);
+        s.agent.task_list_now = Some(Box::new(|| Some("LIVE LIST".to_string())));
+        assert_eq!(s.agent.run("request 4").outcome, Outcome::Done);
+        let seen = s.seen.borrow();
+        let checkpoint = seen[2][1]["content"].as_str().unwrap();
+        assert!(checkpoint.contains("LIVE LIST") && !checkpoint.contains("STALE LIST"), "{checkpoint}");
+        let _ = std::fs::remove_dir_all(&s.dir);
     }
 
     fn earlier_chat() -> Vec<Value> {

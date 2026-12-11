@@ -362,16 +362,16 @@ mod tests {
         let middle = vec![
             user("Add a CLI."),
             call("t", "todo", json!({ "steps": [] })),
-            result("t", "Task list (1/2 done):\n[x] models\n[ ] tests"),
+            result("t", "Task list (1/2 done):\n1. [x] models\n2. [ ] tests"),
             call("r", "run_shell", json!({ "command": "cargo test" })),
             result("r", "ok"),
         ];
-        assert_eq!(latest_task_list(&middle).unwrap(), "Task list (1/2 done):\n[x] models\n[ ] tests");
+        assert_eq!(latest_task_list(&middle).unwrap(), "Task list (1/2 done):\n1. [x] models\n2. [ ] tests");
         let plain = plain_summary(&middle);
         assert!(plain.contains("- Add a CLI."));
         assert!(plain.contains("run_shell cargo test") && plain.contains("todo"));
         let text = checkpoint("Did things.", latest_task_list(&middle).as_deref(), &[]);
-        assert!(text.starts_with(CHECKPOINT_HEAD) && text.ends_with("[ ] tests"));
+        assert!(text.starts_with(CHECKPOINT_HEAD) && text.ends_with("2. [ ] tests"));
         assert!(!text.contains("Files read before"));
     }
 

@@ -32,6 +32,12 @@ impl TodoList {
         self.0.lock().unwrap().steps.clone()
     }
 
+    /// The list as it stands now, ticks from markers included; None when empty.
+    pub fn current(&self) -> Option<String> {
+        let steps = self.steps();
+        (!steps.is_empty()).then(|| render(&steps))
+    }
+
     /// A new request starts: the finish check only looks at a list it updates.
     pub fn begin_request(&self) {
         let mut state = self.0.lock().unwrap();
@@ -218,6 +224,15 @@ impl Tool for Todo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn current_shows_the_list_with_ticks_from_markers() {
+        let list = TodoList::default();
+        assert!(list.current().is_none());
+        Todo(list.clone()).run(&json!({ "steps": [{ "text": "Fix it", "status": "pending" }] }));
+        list.mark_from_text("[done: 1]");
+        assert!(list.current().unwrap().contains("1. [x] Fix it"));
+    }
 
     #[test]
     fn the_list_is_kept_shown_and_checked_once_per_request() {
