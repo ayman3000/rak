@@ -143,10 +143,25 @@ impl Session {
     }
 }
 
-/// Added to the system prompt with code_map, delegate and todo.
-const BIG_PROJECTS: &str = "\n\nIn a codebase you don't know yet, start with code_map, then read only the parts you need \
-     (read_file with start_line and end_line). Give a question that means reading many files to delegate, so your own context \
-     keeps room for the work. For work with three or more steps, keep a todo list.";
+/// Added to the system prompt with code_map, delegate and todo; each sentence
+/// only names a tool that is allowed. None when none of the three is.
+fn big_projects(code_map: bool, delegate: bool, todo: bool) -> Option<String> {
+    let mut parts = Vec::new();
+    if code_map {
+        parts.push("In a codebase you don't know yet, start with code_map, then read only the parts you need \
+     (read_file with start_line and end_line).");
+    } else {
+        parts.push("In a codebase you don't know yet, read only the parts you need (read_file with start_line and end_line).");
+    }
+    if delegate {
+        parts.push("Give a question that means reading many files to delegate, so your own context \
+     keeps room for the work.");
+    }
+    if todo {
+        parts.push("For work with three or more steps, keep a todo list.");
+    }
+    (code_map || delegate || todo).then(|| format!("\n\n{}", parts.join(" ")))
+}
 
 /// Pure, unit-tested. A prompt line naming the only Python there is, so the
 /// model doesn't try the missing one first; None when both or neither exist.
@@ -744,8 +759,8 @@ pub fn run(mut o: Options) -> i32 {
     tools.push(Box::new(delegate));
     // When to use code_map, delegate and todo: without this line, models
     // searched and read whole files of a 45-file project instead.
-    if ["code_map", "delegate", "todo"].iter().any(|t| allowed(t)) {
-        config.system_prompt.push_str(BIG_PROJECTS);
+    if let Some(text) = big_projects(allowed("code_map"), allowed("delegate"), allowed("todo")) {
+        config.system_prompt.push_str(&text);
     }
     if allowed("run_shell") {
         if let Some(line) = python_note(super::term::on_path("python3"), super::term::on_path("python")) {
@@ -1842,6 +1857,27 @@ pub fn outcome_name(outcome: &Outcome) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_big_project_text_names_only_the_tools_that_are_on() {
+        use super::big_projects;
+        let all = big_projects(true, true, true).unwrap();
+        assert_eq!(
+            all,
+            "\n\nIn a codebase you don't know yet, start with code_map, then read only the parts you need \
+     (read_file with start_line and end_line). Give a question that means reading many files to delegate, so your own context \
+     keeps room for the work. For work with three or more steps, keep a todo list."
+        );
+        let no_todo = big_projects(true, true, false).unwrap();
+        assert!(!no_todo.contains("todo") && no_todo.contains("code_map") && no_todo.contains("delegate"), "{no_todo}");
+        let no_map = big_projects(false, true, true).unwrap();
+        assert!(!no_map.contains("code_map") && no_map.contains("delegate") && no_map.contains("todo"), "{no_map}");
+        let no_delegate = big_projects(true, false, true).unwrap();
+        assert!(!no_delegate.contains("delegate") && no_delegate.contains("todo"), "{no_delegate}");
+        assert_eq!(big_projects(false, false, false), None);
+        let only_todo = big_projects(false, false, true).unwrap();
+        assert!(!only_todo.contains("code_map") && !only_todo.contains("delegate") && only_todo.contains("todo"), "{only_todo}");
+    }
+
     #[test]
     fn the_python_line_only_when_one_python_is_there() {
         use super::python_note;
