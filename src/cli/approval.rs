@@ -73,6 +73,19 @@ pub fn edit_lines(old: &str, new: &str) -> Vec<String> {
 pub fn change_lines(name: &str, args: &Value) -> Vec<String> {
     let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("");
     let mut lines = match name {
+        // Several changes in one call: each shown in order, numbered when there are more than one.
+        "edit_file" if args.get("edits").is_some_and(Value::is_array) => {
+            let edits = args["edits"].as_array().map_or(&[][..], Vec::as_slice);
+            let field = |edit: &Value, key: &str| edit.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+            let mut lines = Vec::new();
+            for (i, edit) in edits.iter().enumerate() {
+                if edits.len() > 1 {
+                    lines.push(format!("      edit {} of {}", i + 1, edits.len()));
+                }
+                lines.extend(edit_lines(&field(edit, "old_text"), &field(edit, "new_text")));
+            }
+            lines
+        }
         "edit_file" => edit_lines(text("old_text"), text("new_text")),
         "write_file" => text("content").trim_end_matches('\n').split('\n').map(|l| format!("    + {l}")).collect(),
         "apply_patch" => text("patch")
@@ -592,6 +605,26 @@ mod tests {
         assert_eq!(edit_lines("a\nb\nc", "a\nB\nc"), vec!["      a", "    - b", "    + B", "      c"]);
         let asked = question("edit_file", &json!({ "path": "calc.py", "old_text": "x = 1", "new_text": "x = 2" }), None);
         assert!(asked.starts_with("? allow edit_file calc.py  (1 → 1 lines):\n    - x = 1\n    + x = 2\n  [y]es"), "{asked}");
+    }
+
+    #[test]
+    fn an_edits_call_shows_every_change_with_a_separator() {
+        let two = json!({ "path": "a.rs", "edits": [
+            { "old_text": "a\nb\nc", "new_text": "a\nB\nc" },
+            { "old_text": "x = 1", "new_text": "x = 2", "replace_all": true },
+        ] });
+        assert_eq!(
+            change_lines("edit_file", &two),
+            vec!["      edit 1 of 2", "      a", "    - b", "    + B", "      c", "      edit 2 of 2", "    - x = 1", "    + x = 2"]
+        );
+        let one = json!({ "path": "a.rs", "edits": [{ "old_text": "x = 1", "new_text": "x = 2" }] });
+        assert_eq!(change_lines("edit_file", &one), vec!["    - x = 1", "    + x = 2"]);
+        let single = json!({ "path": "a.rs", "old_text": "a\nb\nc", "new_text": "a\nB\nc" });
+        assert_eq!(change_lines("edit_file", &single), vec!["      a", "    - b", "    + B", "      c"]);
+        let sneaky = json!({ "edits": [{ "old_text": "a", "new_text": "b\u{1b}[2J" }] });
+        assert_eq!(change_lines("edit_file", &sneaky), vec!["    - a", "    + b\\u{1b}[2J"]);
+        let asked = question("edit_file", &two, None);
+        assert!(asked.contains("    - b\n    + B\n") && asked.contains("    + x = 2\n  [y]es"), "{asked}");
     }
 
     #[test]
