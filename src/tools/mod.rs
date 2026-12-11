@@ -26,6 +26,9 @@ pub const EXISTING_TEST_NOTE: &str = "is a test that existed before this request
 /// file by the usual conventions: a tests/test/__tests__/spec folder on the
 /// way, or a test file name.
 pub fn is_test_path(relative: &Path) -> bool {
+    if relative.is_absolute() {
+        return false;
+    }
     const DIRS: [&str; 4] = ["tests", "test", "__tests__", "spec"];
     const JS: [&str; 6] = ["js", "ts", "jsx", "tsx", "mjs", "cjs"];
     let in_test_dir = relative.parent().is_some_and(|dir| {
@@ -286,15 +289,17 @@ impl Ctx {
         self.undo.lock().unwrap().after_write(path);
     }
 
-    /// `path` relative to the project folder (unchanged when outside it).
-    pub fn relative(&self, path: &Path) -> PathBuf {
-        path.strip_prefix(&self.cwd).unwrap_or(path).to_path_buf()
+    /// `path` relative to the project folder, however it is spelled (a
+    /// symlinked spelling is resolved like the folder itself); `None` when it
+    /// is not inside the project.
+    pub fn relative(&self, path: &Path) -> Option<PathBuf> {
+        relative_to_project(path, &self.cwd)
     }
 
     /// After a successful write: a reminder for the model when `path` is a
     /// test that existed before this request. Never blocks anything.
     pub fn existing_test_note(&self, path: &Path) -> Option<String> {
-        let relative = self.relative(path);
+        let relative = self.relative(path)?;
         (is_test_path(&relative) && self.undo.lock().unwrap().existed_before(path)).then(|| {
             format!(
                 "Note: {} {EXISTING_TEST_NOTE}. If it fails because of your change, fix your code, not the test — \
@@ -389,6 +394,15 @@ fn landing_path(path: &Path) -> PathBuf {
         path = normalize(&path.parent().map(|parent| parent.join(&target)).unwrap_or(target));
     }
     real_path(&path)
+}
+
+/// `path` relative to `cwd` (already symlink-resolved): by prefix, else by
+/// the path's own real location; `None` when it is outside `cwd`.
+pub fn relative_to_project(path: &Path, cwd: &Path) -> Option<PathBuf> {
+    if let Ok(inside) = path.strip_prefix(cwd) {
+        return Some(inside.to_path_buf());
+    }
+    real_path(path).strip_prefix(cwd).ok().map(Path::to_path_buf)
 }
 
 pub fn real_path(path: &Path) -> PathBuf {
@@ -505,6 +519,65 @@ mod tests {
         ctx.about_to_write(&new);
         ctx.wrote(&new);
         assert!(ctx.existing_test_note(&new).is_some());
+    }
+
+    #[test]
+    fn a_project_reached_through_a_symlink_still_gets_the_note() {
+        let real = testing::temp_dir("link-real");
+        let link = real.with_file_name(format!("{}-link", real.file_name().unwrap().to_string_lossy()));
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        std::fs::create_dir_all(real.join("tests")).unwrap();
+        std::fs::write(real.join("tests/test_old.py"), "x = 1\n").unwrap();
+        let ctx = Ctx::new(&link, false);
+        ctx.undo.lock().unwrap().begin("a request");
+        for spelled in [link.join("tests/test_old.py"), real.join("tests/test_old.py")] {
+            let path = ctx.resolve(spelled.to_str().unwrap());
+            ctx.about_to_write(&path);
+            std::fs::write(&path, "changed\n").unwrap();
+            ctx.wrote(&path);
+            let note = ctx.existing_test_note(&path).unwrap_or_default();
+            assert!(note.starts_with("Note: tests/test_old.py is a test"), "{spelled:?}: {note}");
+        }
+        let listed = ctx.undo.lock().unwrap().existing_tests_edited(&ctx.cwd);
+        assert!(!listed.is_empty() && listed.iter().all(|p| p == "tests/test_old.py"), "{listed:?}");
+        std::fs::remove_file(&link).unwrap();
+    }
+
+    #[test]
+    fn an_ancestor_folder_named_test_does_not_make_a_project_file_a_test() {
+        let root = testing::temp_dir("ancestor");
+        let project = root.join("test/proj");
+        std::fs::create_dir_all(project.join("src")).unwrap();
+        std::fs::write(project.join("src/app.py"), "x = 1\n").unwrap();
+        let ctx = Ctx::new(&project, false);
+        ctx.undo.lock().unwrap().begin("a request");
+        let app = ctx.resolve(project.join("src/app.py").to_str().unwrap());
+        ctx.about_to_write(&app);
+        ctx.wrote(&app);
+        assert!(ctx.existing_test_note(&app).is_none());
+        assert!(ctx.undo.lock().unwrap().existing_tests_edited(&ctx.cwd).is_empty());
+    }
+
+    #[test]
+    fn a_path_outside_the_project_never_gets_the_note() {
+        let root = testing::temp_dir("outside");
+        let project = root.join("proj");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(root.join("other/tests")).unwrap();
+        std::fs::write(root.join("other/tests/test_x.py"), "x = 1\n").unwrap();
+        let ctx = Ctx::new(&project, true);
+        ctx.undo.lock().unwrap().begin("a request");
+        let outside = ctx.resolve(root.join("other/tests/test_x.py").to_str().unwrap());
+        ctx.about_to_write(&outside);
+        ctx.wrote(&outside);
+        assert!(ctx.existing_test_note(&outside).is_none());
+        assert!(ctx.undo.lock().unwrap().existing_tests_edited(&ctx.cwd).is_empty());
+    }
+
+    #[test]
+    fn an_absolute_path_is_never_a_test_path() {
+        assert!(!is_test_path(Path::new("/Users/me/test/proj/src/app.py")));
+        assert!(!is_test_path(Path::new("/proj/tests/test_a.py")));
     }
 
     #[test]

@@ -113,11 +113,11 @@ impl Journal {
     }
 
     /// Whether `path` existed before the current request first wrote it.
-    /// A file the request hasn't written yet: whether it exists now.
+    /// A file the request hasn't written at all: false.
     pub fn existed_before(&self, path: &Path) -> bool {
         match self.steps.last().and_then(|step| step.changes.iter().find(|c| c.path == path)) {
             Some(change) => change.before != Before::Missing,
-            None => path.exists(),
+            None => false,
         }
     }
 
@@ -128,7 +128,7 @@ impl Journal {
         step.changes
             .iter()
             .filter(|c| c.before != Before::Missing)
-            .map(|c| c.path.strip_prefix(cwd).unwrap_or(&c.path).to_path_buf())
+            .filter_map(|c| crate::tools::relative_to_project(&c.path, cwd))
             .filter(|relative| crate::tools::is_test_path(relative))
             .map(|relative| relative.display().to_string())
             .collect()
