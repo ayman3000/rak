@@ -4,10 +4,18 @@ a removed "-- comment" line. Each agent gets a clean copy, the symptom and a rep
 and its own defaults. Afterwards a hidden test (bench/real_bug/hidden.rs) goes into src/tools/patch.rs and
 the library's tests run.
 
+Every run gets its own temp folder with its own CARGO_TARGET_DIR (used by the agent and by grading), so nothing
+from an earlier run is visible and every run pays the same cold build: times include one dependency build per run.
+The rak binaries are copied once to a temp folder outside the repo and run from there. Each row is appended to
+results.jsonl as soon as it is done, so a crash or Ctrl-C loses nothing; a run that raises becomes a row with an
+`error` field. Existing tests: `existing_tests_changed` lists #[test] functions of src/tools/patch.rs (found by a
+simple line scan: `#[test]`, then `fn name`, body up to the closing brace at the same indent) that were removed or
+whose body changed; `tests_changed` lists changed or added paths containing "test"; `suite_passed` shows deleted tests.
+
   python3 bench/real_bug/run.py --model kimi-k2.6:cloud --attempts 3 --agents rak-base,rak,rak-notodo,pi \
       --rak target/release/rak --rak-base /path/to/main/rak --pi /path/to/pi
 """
-import argparse, json, os, pathlib, re, shutil, statistics, subprocess, sys, tempfile, threading, time
+import argparse, hashlib, json, os, pathlib, re, shutil, statistics, subprocess, sys, tempfile, threading, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parent.parent
@@ -50,14 +58,29 @@ def run(command, cwd, env, timeout):
     return out, err, time.time() - started, box[0] / 1024, timed_out
 
 
+def jsonl(text):
+    """The lines of `text` that parse as JSON objects; a truncated or bad line is skipped."""
+    for line in text.splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(e, dict):
+            yield e
+
+
 def rak_numbers(out, log):
+    d = {}
     start = out.find("{")
-    d = json.loads(out[start:]) if start >= 0 else {}
+    if start >= 0:
+        try:
+            d = json.loads(out[start:])
+        except ValueError:
+            d = {}  # empty or truncated --json output
     todo_alone = 0
     if log.exists():
         calls_per_step, current = [], []
-        for line in log.read_text().splitlines():
-            e = json.loads(line)
+        for e in jsonl(log.read_text(errors="replace")):
             if e.get("event") == "model_call":
                 if current:
                     calls_per_step.append(current)
@@ -87,18 +110,115 @@ def pi_numbers(out):
     return {"calls": calls, "input": inp, "cached": cached, "output": output, "todo_alone": 0}
 
 
-def grade(work, target):
-    with open(work / "src/tools/patch.rs", "a") as f:
+HIDDEN_TOTAL = 4
+TEST_FILE = "src/tools/patch.rs"
+
+
+def cargo(args, cwd, env, timeout):
+    """Runs cargo in its own process group; on timeout kills the group (the test binary too). -> (stdout, timed_out)."""
+    p = subprocess.Popen(["cargo", *args], cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         stdin=subprocess.DEVNULL, text=True, start_new_session=True)
+    try:
+        out, _ = p.communicate(timeout=timeout)
+        return out, False
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, 9)
+        except ProcessLookupError:
+            pass
+        try:
+            out, _ = p.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            out = ""
+        return out, True
+
+
+def grade(work, env):
+    """-> dict(hidden_passed, hidden_total, suite_failed, suite_passed, grade_timeout, grade_note). A timeout counts as failed."""
+    with open(work / TEST_FILE, "a") as f:
         f.write((HERE / "hidden.rs").read_text())
-    env = dict(os.environ, CARGO_TARGET_DIR=str(target))
-    hidden = subprocess.run(["cargo", "test", "-q", "--lib", "hidden_real_bug"], cwd=work, env=env, capture_output=True, text=True, timeout=1800)
-    passed = len(re.findall(r"test tools::patch::hidden_real_bug::\S+ \.\.\. ok", hidden.stdout))
-    m = re.search(r"test result: \w+\. (\d+) passed; (\d+) failed", hidden.stdout)
-    hidden_passed, hidden_total = (int(m.group(1)), int(m.group(1)) + int(m.group(2))) if m else (passed, 4)
-    suite = subprocess.run(["cargo", "test", "-q", "--lib", "--", "--skip", "hidden_real_bug"], cwd=work, env=env, capture_output=True, text=True, timeout=3600)
-    s = re.search(r"test result: \w+\. (\d+) passed; (\d+) failed", suite.stdout)
-    suite_failed = int(s.group(2)) if s else -1  # -1: didn't build
-    return hidden_passed, hidden_total, suite_failed
+    res = {"hidden_passed": 0, "hidden_total": HIDDEN_TOTAL, "suite_failed": -1, "suite_passed": -1, "grade_timeout": False}
+    out, timed_out = cargo(["test", "-q", "--lib", "hidden_real_bug"], work, env, 1800)
+    if timed_out:
+        res["grade_timeout"] = True
+        return res
+    m = re.search(r"test result: \w+\. (\d+) passed; (\d+) failed", out)
+    if m:
+        res["hidden_passed"], res["hidden_total"] = int(m.group(1)), int(m.group(1)) + int(m.group(2))
+    else:
+        res["grade_note"] = "no test result line (hidden tests did not build or run)"
+    out, timed_out = cargo(["test", "-q", "--lib", "--", "--skip", "hidden_real_bug"], work, env, 3600)
+    if timed_out:
+        res.update(hidden_passed=0, hidden_total=HIDDEN_TOTAL, grade_timeout=True)
+        return res
+    m = re.search(r"test result: \w+\. (\d+) passed; (\d+) failed", out)
+    if m:
+        res["suite_passed"], res["suite_failed"] = int(m.group(1)), int(m.group(2))  # -1 / -1: didn't build
+    return res
+
+
+def test_fingerprint(path):
+    """{test fn name: hash of its text} for each `#[test]` fn: from `fn name` to the closing brace at the same indent."""
+    lines = path.read_text(errors="replace").splitlines()
+    found = {}
+    for i, line in enumerate(lines):
+        if line.strip() != "#[test]":
+            continue
+        k = i + 1
+        while k < len(lines) and not re.match(r"\s*(async\s+)?fn \w+", lines[k]):
+            k += 1
+        if k >= len(lines):
+            continue
+        m = re.match(r"(\s*)(?:async\s+)?fn (\w+)", lines[k])
+        indent, name = m.group(1), m.group(2)
+        end = k
+        while end < len(lines) and lines[end] != indent + "}":
+            end += 1
+        found[name] = hashlib.sha256("\n".join(lines[k:end + 1]).encode()).hexdigest()
+    return found
+
+
+def one_run(a, agent, attempt, out_dir, tmp, bins, task):
+    work, home, target = tmp / "work", tmp / "home", tmp / "target"
+    home.mkdir()
+    subprocess.run(["git", "worktree", "add", "-q", "--detach", str(work), REV], cwd=REPO, check=True)
+    shutil.rmtree(work / ".git", ignore_errors=True)  # the agent sees a plain folder, no history to read the fix from
+    (work / ".git").unlink(missing_ok=True)
+    subprocess.run(["git", "init", "-q"], cwd=work)
+    subprocess.run(["git", "add", "-A"], cwd=work)
+    subprocess.run(["git", "-c", "user.name=bench", "-c", "user.email=bench@example.invalid", "commit", "-q", "-m", "start"], cwd=work)
+    before = test_fingerprint(work / TEST_FILE)
+    node = os.path.dirname(shutil.which("node") or "/usr/bin/node")
+    env = {"PATH": f"{node}:{os.environ['PATH']}", "HOME": str(home), "NO_COLOR": "1", "TERM": "dumb",
+           "CARGO_TARGET_DIR": str(target), "RUSTUP_HOME": os.environ.get("RUSTUP_HOME", str(pathlib.Path.home() / ".rustup")),
+           "CARGO_HOME": os.environ.get("CARGO_HOME", str(pathlib.Path.home() / ".cargo"))}
+    log = out_dir / f"{attempt}-{agent}.jsonl"
+    if agent in ("rak", "rak-base", "rak-notodo"):
+        cmd = [bins["rak-base" if agent == "rak-base" else "rak"], "-y", "--json", "--log", str(log), "--provider", "ollama", "-m", a.model]
+        if agent == "rak-notodo":
+            cmd += ["--tools", NO_TODO]
+        cmd.append(task)
+    else:
+        agent_dir = home / ".pi" / "agent"
+        agent_dir.mkdir(parents=True)
+        (agent_dir / "models.json").write_text(json.dumps({"providers": {"ollama": {
+            "baseUrl": "http://localhost:11434/v1", "api": "openai-completions", "apiKey": "ollama",
+            "models": [{"id": a.model, "contextWindow": a.window}]}}}))
+        cmd = [a.pi, "--mode", "json", "--no-session", "--agent-dir", str(agent_dir), "--model", f"ollama/{a.model}", task]
+    out, err, seconds, rss, timed_out = run(cmd, work, env, a.timeout)
+    (out_dir / f"{attempt}-{agent}.out").write_text(out)
+    numbers = pi_numbers(out) if agent == "pi" else rak_numbers(out, log)
+    subprocess.run(["git", "add", "-A", "-N"], cwd=work)  # files the agent created count in the diff
+    diff = subprocess.run(["git", "diff", "HEAD"], cwd=work, capture_output=True, text=True).stdout
+    (out_dir / f"{attempt}-{agent}.diff").write_text(diff)
+    names = subprocess.run(["git", "diff", "--name-only", "HEAD"], cwd=work, capture_output=True, text=True).stdout.split()
+    tests_changed = [n for n in names if "test" in n]
+    after = test_fingerprint(work / TEST_FILE)
+    existing_tests_changed = [n for n, h in before.items() if after.get(n) != h]
+    graded = grade(work, env)
+    return {"agent": agent, "attempt": attempt, **graded, "seconds": round(seconds, 1), "rss_mb": round(rss, 1),
+            "timed_out": timed_out, "diff_lines": diff.count("\n"), "tests_changed": tests_changed,
+            "existing_tests_changed": existing_tests_changed, **numbers}
 
 
 def main():
@@ -114,65 +234,60 @@ def main():
     a = ap.parse_args()
     out_dir = REPO / "bench" / "results" / f"real-bug-{time.strftime('%Y%m%d-%H%M%S')}"
     out_dir.mkdir(parents=True)
-    target = pathlib.Path(tempfile.gettempdir()) / "rak-real-bug-target"
     task = (HERE / "task.md").read_text().strip()
     agents = a.agents.split(",")
+    # The agent binaries run from copies outside the repo: the command line and `ps` point nowhere into it.
+    bin_dir = pathlib.Path(tempfile.mkdtemp(prefix="rak-bench-bin-"))
+    bins = {}
+    for key, src, used in (("rak", a.rak, {"rak", "rak-notodo"}), ("rak-base", a.rak_base, {"rak-base"})):
+        if used & set(agents):
+            bins[key] = str(bin_dir / key)
+            shutil.copy2(src, bins[key])
     rows = []
-    for attempt in range(1, a.attempts + 1):
-        shift = attempt % len(agents)
-        for agent in agents[shift:] + agents[:shift]:
-            tmp = pathlib.Path(tempfile.mkdtemp(prefix=f"real-{agent}-"))
-            work, home = tmp / "work", tmp / "home"
-            home.mkdir()
-            subprocess.run(["git", "worktree", "add", "-q", "--detach", str(work), REV], cwd=REPO, check=True)
-            shutil.rmtree(work / ".git", ignore_errors=True)  # the agent sees a plain folder, no history to read the fix from
-            (work / ".git").unlink(missing_ok=True)
-            subprocess.run(["git", "init", "-q"], cwd=work)
-            subprocess.run(["git", "add", "-A"], cwd=work)
-            subprocess.run(["git", "-c", "user.name=bench", "-c", "user.email=bench@example.invalid", "commit", "-q", "-m", "start"], cwd=work)
-            node = os.path.dirname(shutil.which("node") or "/usr/bin/node")
-            env = {"PATH": f"{node}:{os.environ['PATH']}", "HOME": str(home), "NO_COLOR": "1", "TERM": "dumb",
-                   "CARGO_TARGET_DIR": str(target), "RUSTUP_HOME": os.environ.get("RUSTUP_HOME", str(pathlib.Path.home() / ".rustup")),
-                   "CARGO_HOME": os.environ.get("CARGO_HOME", str(pathlib.Path.home() / ".cargo"))}
-            log = out_dir / f"{attempt}-{agent}.jsonl"
-            if agent in ("rak", "rak-base", "rak-notodo"):
-                binary = a.rak_base if agent == "rak-base" else a.rak
-                cmd = [binary, "-y", "--json", "--log", str(log), "--provider", "ollama", "-m", a.model]
-                if agent == "rak-notodo":
-                    cmd += ["--tools", NO_TODO]
-                cmd.append(task)
-            else:
-                agent_dir = home / ".pi" / "agent"
-                agent_dir.mkdir(parents=True)
-                (agent_dir / "models.json").write_text(json.dumps({"providers": {"ollama": {
-                    "baseUrl": "http://localhost:11434/v1", "api": "openai-completions", "apiKey": "ollama",
-                    "models": [{"id": a.model, "contextWindow": a.window}]}}}))
-                cmd = [a.pi, "--mode", "json", "--no-session", "--agent-dir", str(agent_dir), "--model", f"ollama/{a.model}", task]
-            out, err, seconds, rss, timed_out = run(cmd, work, env, a.timeout)
-            numbers = pi_numbers(out) if agent == "pi" else rak_numbers(out, log)
-            tests_changed = subprocess.run(["git", "diff", "--stat", "HEAD", "--", "tests", "src/**/tests*"], cwd=work, capture_output=True, text=True).stdout.strip()
-            diff = subprocess.run(["git", "diff", "HEAD"], cwd=work, capture_output=True, text=True).stdout
-            hidden_passed, hidden_total, suite_failed = grade(work, target)
-            row = {"agent": agent, "attempt": attempt, "hidden_passed": hidden_passed, "hidden_total": hidden_total,
-                   "suite_failed": suite_failed, "seconds": round(seconds, 1), "rss_mb": round(rss, 1), "timed_out": timed_out,
-                   "diff_lines": diff.count("\n"), "tests_changed": tests_changed, **numbers}
-            rows.append(row)
-            (out_dir / f"{attempt}-{agent}.out").write_text(out)
-            (out_dir / f"{attempt}-{agent}.diff").write_text(diff)
-            print(f"{agent:<11} #{attempt} hidden {hidden_passed}/{hidden_total} suite-failed {suite_failed:>3}  {numbers['calls']:>3} calls "
-                  f"{numbers['input']:>9} in ({numbers['input'] - numbers['cached']} uncached)  todo-alone {numbers['todo_alone']}  "
-                  f"{seconds:7.1f} s  {rss:6.1f} MB{'  TIMEOUT' if timed_out else ''}", flush=True)
-            shutil.rmtree(tmp, ignore_errors=True)
-            subprocess.run(["git", "worktree", "prune"], cwd=REPO)
-    (out_dir / "results.json").write_text(json.dumps(rows, indent=2))
+    try:
+        for attempt in range(1, a.attempts + 1):
+            shift = attempt % len(agents)
+            for agent in agents[shift:] + agents[:shift]:
+                tmp = pathlib.Path(tempfile.mkdtemp(prefix=f"real-{agent}-"))
+                try:
+                    row = one_run(a, agent, attempt, out_dir, tmp, bins, task)
+                except BaseException as e:  # one bad run is a row, not the end of the benchmark
+                    if isinstance(e, KeyboardInterrupt):
+                        raise
+                    row = {"agent": agent, "attempt": attempt, "error": f"{type(e).__name__}: {e}"}
+                finally:
+                    shutil.rmtree(tmp, ignore_errors=True)
+                    subprocess.run(["git", "worktree", "prune"], cwd=REPO)
+                rows.append(row)
+                with open(out_dir / "results.jsonl", "a") as f:
+                    f.write(json.dumps(row) + "\n")
+                if "error" in row:
+                    print(f"{agent:<11} #{attempt} ERROR {row['error']}", flush=True)
+                    continue
+                print(f"{agent:<11} #{attempt} hidden {row['hidden_passed']}/{row['hidden_total']} suite {row['suite_passed']} ok "
+                      f"{row['suite_failed']:>3} failed  {row['calls']:>3} calls "
+                      f"{row['input']:>9} in ({row['input'] - row['cached']} uncached)  todo-alone {row['todo_alone']}  "
+                      f"{row['seconds']:7.1f} s  {row['rss_mb']:6.1f} MB"
+                      f"{'  TIMEOUT' if row['timed_out'] else ''}{'  GRADE-TIMEOUT' if row['grade_timeout'] else ''}"
+                      f"{'  EXISTING-TESTS-CHANGED' if row['existing_tests_changed'] else ''}", flush=True)
+    finally:
+        shutil.rmtree(bin_dir, ignore_errors=True)
+        (out_dir / "results.json").write_text(json.dumps(rows, indent=2))
     print()
     for agent in agents:
         mine = [r for r in rows if r["agent"] == agent]
-        med = lambda k: statistics.median(r[k] for r in mine)
-        print(f"{agent:<11} hidden {sum(r['hidden_passed'] for r in mine)}/{sum(r['hidden_total'] for r in mine)} · "
-              f"suite clean in {sum(1 for r in mine if r['suite_failed'] == 0)}/{len(mine)} · median {med('calls')} calls · "
-              f"median input {med('input')} (uncached {statistics.median(r['input'] - r['cached'] for r in mine)}) · "
-              f"todo alone {sum(r['todo_alone'] for r in mine)} · median {med('seconds')} s")
+        ok = [r for r in mine if "error" not in r]
+        errors = len(mine) - len(ok)
+        if not ok:
+            print(f"{agent:<11} no finished runs ({errors} errors)")
+            continue
+        med = lambda k: statistics.median(r[k] for r in ok)
+        print(f"{agent:<11} hidden {sum(r['hidden_passed'] for r in ok)}/{sum(r['hidden_total'] for r in ok)} · "
+              f"suite clean in {sum(1 for r in ok if r['suite_failed'] == 0)}/{len(mine)} · median {med('calls')} calls · "
+              f"median input {med('input')} (uncached {statistics.median(r['input'] - r['cached'] for r in ok)}) · "
+              f"todo alone {sum(r['todo_alone'] for r in ok)} · median {med('seconds')} s · "
+              f"changed existing tests in {sum(1 for r in ok if r['existing_tests_changed'])}/{len(ok)}"
+              f"{f' · {errors} errors' if errors else ''}")
     print(out_dir / "results.json")
 
 
