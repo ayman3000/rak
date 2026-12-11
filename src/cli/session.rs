@@ -1740,6 +1740,7 @@ pub fn run_one(s: &mut Session, task: &str) -> Outcome {
         "helper_tool_calls": helper_calls,
         "input_tokens": input, "cached_tokens": cached, "output_tokens": output, "seconds": seconds,
         "fell_back_to": fell_back_to,
+        "existing_tests_edited": s.ctx.undo.lock().unwrap().existing_tests_edited(&s.ctx.cwd),
     });
     let mut entry = summary.clone();
     entry["event"] = json!("finish");

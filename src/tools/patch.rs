@@ -432,12 +432,23 @@ impl Tool for ApplyPatch {
         }
         self.0.wrote(&path);
         let (n, added, removed) = counts(&hunks);
-        ToolResult::ok(format!("Applied {n} hunk{} (+{added}/-{removed}) to {raw}.", if n == 1 { "" } else { "s" }))
+        let done = format!("Applied {n} hunk{} (+{added}/-{removed}) to {raw}.", if n == 1 { "" } else { "s" });
+        ToolResult::ok(super::with_note(done, self.0.existing_test_note(&path)))
     }
 }
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn patching_an_existing_test_adds_the_note() {
+        let (dir, ctx) = setup("note-patch");
+        std::fs::create_dir_all(dir.join("tests")).unwrap();
+        std::fs::write(dir.join("tests/test_a.py"), "a\nb\n").unwrap();
+        ctx.undo.lock().unwrap().begin("req");
+        let r = ApplyPatch(ctx).run(&json!({ "path": "tests/test_a.py", "patch": "@@ -1,2 +1,2 @@\n a\n-b\n+B\n" }));
+        assert!(r.ok && r.text.contains("is a test that existed before this request"), "{}", r.text);
+    }
     use super::*;
     use crate::tools::testing::temp_dir;
 

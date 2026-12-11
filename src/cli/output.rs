@@ -260,6 +260,11 @@ pub fn reporter(log: Log, ui: Rc<RefCell<Ui>>) -> impl for<'a> FnMut(&Event<'a>)
                 } else {
                     let line = format!("  {} {}", if *ok { "✓" } else { "✗" }, one_line(text, 110));
                     ui.progress(Some(if *ok { Style::Dim } else { Style::Red }), &fit(&line));
+                    if *ok {
+                        if let Some(path) = edited_test(text) {
+                            ui.progress(Some(Style::Yellow), &fit(&format!("  edited an existing test: {path}")));
+                        }
+                    }
                 }
             }
             Event::Note(note) => {
@@ -279,8 +284,21 @@ pub fn reporter(log: Log, ui: Rc<RefCell<Ui>>) -> impl for<'a> FnMut(&Event<'a>)
     }
 }
 
+/// The path of an existing test a tool result says was edited.
+fn edited_test(text: &str) -> Option<&str> {
+    let line = text.lines().find(|l| l.contains(rak::tools::EXISTING_TEST_NOTE))?;
+    line.trim_start_matches("Note: ").split(&format!(" {}", rak::tools::EXISTING_TEST_NOTE)).next()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_edited_existing_test_is_picked_out_of_a_result() {
+        let text = format!("Replaced 1 occurrence in x.\nNote: tests/test_a.py {}. Fix your code.", rak::tools::EXISTING_TEST_NOTE);
+        assert_eq!(edited_test(&text), Some("tests/test_a.py"));
+        assert_eq!(edited_test("Replaced 1 occurrence in a.py."), None);
+    }
+
 
     #[test]
     fn helper_calls_are_shown_apart() {

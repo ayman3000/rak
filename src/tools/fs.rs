@@ -1,6 +1,6 @@
 //! File tools. Descriptions and behaviour follow SwiftAgentKit's.
 
-use super::{bool_arg, int_arg, str_arg, verify, Ctx, Tool, ToolResult};
+use super::{bool_arg, int_arg, str_arg, verify, with_note, Ctx, Tool, ToolResult};
 use crate::read_slice::ReadSlice;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -155,7 +155,7 @@ impl Tool for WriteFile {
         }
         self.0.wrote(&path);
         let verb = if append { "Appended" } else { "Wrote" };
-        ToolResult::ok(format!("{verb} {} bytes to {raw}.", content.len()))
+        ToolResult::ok(with_note(format!("{verb} {} bytes to {raw}.", content.len()), self.0.existing_test_note(&path)))
     }
 }
 
@@ -263,11 +263,12 @@ impl Tool for EditFile {
             return ToolResult::err(format!("Write failed: {e}"));
         }
         self.0.wrote(&path);
-        if many {
-            ToolResult::ok(format!("Applied {} edits ({replaced} replacements) in {raw}.", changes.len()))
+        let done = if many {
+            format!("Applied {} edits ({replaced} replacements) in {raw}.", changes.len())
         } else {
-            ToolResult::ok(format!("Replaced {replaced} occurrence{} in {raw}.", if replaced == 1 { "" } else { "s" }))
-        }
+            format!("Replaced {replaced} occurrence{} in {raw}.", if replaced == 1 { "" } else { "s" })
+        };
+        ToolResult::ok(with_note(done, self.0.existing_test_note(&path)))
     }
 }
 
@@ -501,6 +502,27 @@ impl Tool for SearchFiles {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn editing_an_existing_test_adds_the_note_and_still_edits() {
+        let dir = crate::tools::testing::temp_dir("note-edit");
+        std::fs::create_dir_all(dir.join("tests")).unwrap();
+        std::fs::write(dir.join("tests/test_a.py"), "assert 1 == 1\n").unwrap();
+        std::fs::write(dir.join("a.py"), "x = 1\n").unwrap();
+        let ctx = Ctx::new(&dir, false);
+        ctx.undo.lock().unwrap().begin("req");
+        let edit = EditFile(ctx.clone());
+        let r = edit.run(&json!({ "path": "tests/test_a.py", "old_text": "1 == 1", "new_text": "2 == 2" }));
+        assert!(r.ok && r.text.contains("is a test that existed before this request"), "{}", r.text);
+        assert_eq!(std::fs::read_to_string(dir.join("tests/test_a.py")).unwrap(), "assert 2 == 2\n", "not blocked");
+        let plain = edit.run(&json!({ "path": "a.py", "old_text": "x = 1", "new_text": "x = 2" }));
+        assert!(plain.ok && !plain.text.contains("existed before"), "{}", plain.text);
+        let write = WriteFile(ctx.clone());
+        let created = write.run(&json!({ "path": "tests/test_new.py", "content": "pass\n" }));
+        assert!(created.ok && !created.text.contains("existed before"), "{}", created.text);
+        let overwritten = write.run(&json!({ "path": "tests/test_a.py", "content": "pass\n" }));
+        assert!(overwritten.text.contains("existed before"), "{}", overwritten.text);
+    }
     use super::*;
 
     #[test]
