@@ -43,7 +43,10 @@ pub fn describe(name: &str, args: &Value) -> String {
     let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("");
     let lines = |key: &str| text(key).split('\n').count();
     match name {
-        "edit_file" => format!("edit_file {}  ({} → {} lines)", path_text("path"), lines("old_text"), lines("new_text")),
+        "edit_file" => match args.get("edits").and_then(Value::as_array) {
+            Some(list) => format!("edit_file {}  ({} edits)", path_text("path"), list.len()),
+            None => format!("edit_file {}  ({} → {} lines)", path_text("path"), lines("old_text"), lines("new_text")),
+        },
         "write_file" => format!("write_file {}  ({} bytes)", path_text("path"), text("content").len()),
         "apply_patch" => match rak::tools::patch::parse(text("patch")) {
             Some(hunks) => {
@@ -291,6 +294,8 @@ mod tests {
     fn steps_are_described_briefly() {
         let edit = json!({ "path": "a.rs", "old_text": "x\ny\nz", "new_text": "x" });
         assert_eq!(describe("edit_file", &edit), "edit_file a.rs  (3 → 1 lines)");
+        let many = json!({ "path": "a.rs", "edits": [{ "old_text": "x", "new_text": "y" }, { "old_text": "p", "new_text": "q" }] });
+        assert_eq!(describe("edit_file", &many), "edit_file a.rs  (2 edits)");
         assert_eq!(describe("write_file", &json!({ "path": "b", "content": "hello" })), "write_file b  (5 bytes)");
         assert_eq!(
             describe("apply_patch", &json!({ "path": "c", "patch": "@@ -1 +1,2 @@\n-a\n+b\n+c\n" })),

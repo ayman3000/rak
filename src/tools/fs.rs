@@ -170,19 +170,30 @@ impl Tool for EditFile {
     fn description(&self) -> &'static str {
         "Edit an existing file by replacing exact text: `old_text` → `new_text`. Preferred for changes to an \
          existing file: no diff markers needed. `old_text` must occur exactly once — include a few surrounding \
-         lines to make it unique — or set `replace_all`. Trailing whitespace is tolerated. If it isn't found, \
-         the error shows the file's current lines near the closest match. Requires approval."
+         lines to make it unique — or set `replace_all`. For several changes to one file, send them together in \
+         `edits` (applied in order, all or nothing) instead of one call each. Trailing whitespace is tolerated. If \
+         it isn't found, the error shows the file's current lines near the closest match. Requires approval."
     }
     fn parameters(&self) -> Value {
-        json!({
+        let change = json!({
             "type": "object",
             "properties": {
-                "path": { "type": "string", "description": "File to edit (a leading ~ is expanded)." },
                 "old_text": { "type": "string", "description": "The exact text to replace, copied from the file." },
                 "new_text": { "type": "string", "description": "The replacement text." },
                 "replace_all": { "type": "boolean", "description": "Replace every occurrence (default false: exactly one)." }
             },
-            "required": ["path", "old_text", "new_text"]
+            "required": ["old_text", "new_text"]
+        });
+        json!({
+            "type": "object",
+            "properties": {
+                "path": { "type": "string", "description": "File to edit (a leading ~ is expanded)." },
+                "old_text": change["properties"]["old_text"],
+                "new_text": change["properties"]["new_text"],
+                "replace_all": change["properties"]["replace_all"],
+                "edits": { "type": "array", "items": change, "description": "Several changes to this file, applied in order; instead of old_text/new_text." }
+            },
+            "required": ["path"]
         })
     }
     fn needs_approval(&self) -> bool {
@@ -192,13 +203,34 @@ impl Tool for EditFile {
         let Some(raw) = str_arg(args, "path").filter(|s| !s.is_empty()) else {
             return ToolResult::err("edit_file requires a `path`.");
         };
-        let Some(old) = str_arg(args, "old_text").filter(|s| !s.is_empty()) else {
-            return ToolResult::err("edit_file requires `old_text` (the exact text to replace).");
+        // The changes asked for: a list, or the single form.
+        let changes: Vec<(String, String, bool)> = match args.get("edits").and_then(Value::as_array) {
+            Some(list) => {
+                if list.is_empty() {
+                    return ToolResult::err("`edits` is empty: give each change's `old_text` and `new_text`.");
+                }
+                let mut out = Vec::new();
+                for (i, item) in list.iter().enumerate() {
+                    let Some(old) = str_arg(item, "old_text").filter(|s| !s.is_empty()) else {
+                        return ToolResult::err(format!("edit {} of {}: `old_text` is missing. Nothing was changed.", i + 1, list.len()));
+                    };
+                    let Some(new) = str_arg(item, "new_text") else {
+                        return ToolResult::err(format!("edit {} of {}: `new_text` is missing. Nothing was changed.", i + 1, list.len()));
+                    };
+                    out.push((old.to_string(), new.to_string(), bool_arg(item, "replace_all").unwrap_or(false)));
+                }
+                out
+            }
+            None => {
+                let Some(old) = str_arg(args, "old_text").filter(|s| !s.is_empty()) else {
+                    return ToolResult::err("edit_file requires `old_text` (the exact text to replace), or `edits`.");
+                };
+                let Some(new) = str_arg(args, "new_text") else {
+                    return ToolResult::err("edit_file requires `new_text`.");
+                };
+                vec![(old.to_string(), new.to_string(), bool_arg(args, "replace_all").unwrap_or(false))]
+            }
         };
-        let Some(new) = str_arg(args, "new_text") else {
-            return ToolResult::err("edit_file requires `new_text`.");
-        };
-        let replace_all = bool_arg(args, "replace_all").unwrap_or(false);
         let path = self.0.resolve(raw);
         if let Some(reason) = self.0.write_block_reason(&path) {
             return ToolResult::err(format!("Refusing to edit {raw}: {reason}."));
@@ -210,28 +242,19 @@ impl Tool for EditFile {
             }
             Err(e) => return e,
         };
-
-        let too_many = |count: usize| {
-            ToolResult::err(format!(
-                "`old_text` occurs {count} times in {raw}. Include more surrounding lines to make it unique, \
-                 or set replace_all to change every occurrence. Nothing was changed."
-            ))
-        };
-        let exact = source.matches(old).count();
-        let (edited, count) = if exact > 0 {
-            if exact > 1 && !replace_all {
-                return too_many(exact);
-            }
-            (if replace_all { source.replace(old, new) } else { source.replacen(old, new, 1) }, exact)
-        } else {
-            match replace_ignoring_trailing_whitespace(old, new, &source, replace_all) {
-                Some((_, n)) if n > 1 && !replace_all => return too_many(n),
-                Some(done) => done,
-                None => {
-                    return ToolResult::err(format!("`old_text` was not found in {raw}. Nothing was changed. {}", nearby(old, &source)))
+        let many = changes.len() > 1;
+        let mut edited = source;
+        let mut replaced = 0;
+        for (i, (old, new, all)) in changes.iter().enumerate() {
+            let which = if many { format!("edit {} of {}: ", i + 1, changes.len()) } else { String::new() };
+            match replace_once_or_all(&edited, old, new, *all, raw) {
+                Ok((text, count)) => {
+                    edited = text;
+                    replaced += count;
                 }
+                Err(why) => return ToolResult::err(format!("{which}{why}")),
             }
-        };
+        }
         if let Some(rejection) = verify::check(&path, &edited) {
             return ToolResult::err(rejection.message(raw));
         }
@@ -240,7 +263,34 @@ impl Tool for EditFile {
             return ToolResult::err(format!("Write failed: {e}"));
         }
         self.0.wrote(&path);
-        ToolResult::ok(format!("Replaced {count} occurrence{} in {raw}.", if count == 1 { "" } else { "s" }))
+        if many {
+            ToolResult::ok(format!("Applied {} edits ({replaced} replacements) in {raw}.", changes.len()))
+        } else {
+            ToolResult::ok(format!("Replaced {replaced} occurrence{} in {raw}.", if replaced == 1 { "" } else { "s" }))
+        }
+    }
+}
+
+/// One change to `source`: the edited text and how many places changed, or
+/// why not (nothing is written by the caller then).
+fn replace_once_or_all(source: &str, old: &str, new: &str, all: bool, raw: &str) -> Result<(String, usize), String> {
+    let too_many = |count: usize| {
+        format!(
+            "`old_text` occurs {count} times in {raw}. Include more surrounding lines to make it unique, \
+             or set replace_all to change every occurrence. Nothing was changed."
+        )
+    };
+    let exact = source.matches(old).count();
+    if exact > 0 {
+        if exact > 1 && !all {
+            return Err(too_many(exact));
+        }
+        return Ok((if all { source.replace(old, new) } else { source.replacen(old, new, 1) }, exact));
+    }
+    match replace_ignoring_trailing_whitespace(old, new, source, all) {
+        Some((_, n)) if n > 1 && !all => Err(too_many(n)),
+        Some(done) => Ok(done),
+        None => Err(format!("`old_text` was not found in {raw}. Nothing was changed. {}", nearby(old, source))),
     }
 }
 
@@ -599,5 +649,43 @@ mod tests {
         let created = WriteFile(c.clone()).run(&json!({ "path": "new.json", "content": "{" }));
         assert!(!created.ok && !c.cwd.join("new.json").exists());
         let _ = std::fs::remove_dir_all(&c.cwd);
+    }
+
+    #[test]
+    fn several_edits_go_in_one_call_and_apply_in_order() {
+        let c = ctx("edits-many");
+        std::fs::write(c.cwd.join("a.py"), "x = 1\ny = 2\nz = 3\n").unwrap();
+        let r = EditFile(c.clone()).run(&json!({ "path": "a.py", "edits": [
+            { "old_text": "x = 1", "new_text": "x = 10" },
+            { "old_text": "z = 3", "new_text": "z = 30" },
+            { "old_text": "x = 10", "new_text": "x = 100" }
+        ] }));
+        assert!(r.ok, "{}", r.text);
+        assert_eq!(std::fs::read_to_string(c.cwd.join("a.py")).unwrap(), "x = 100\ny = 2\nz = 30\n");
+        assert!(r.text.contains("3 edits"), "{}", r.text);
+    }
+
+    #[test]
+    fn one_failed_edit_writes_nothing_and_says_which() {
+        let c = ctx("edits-fail");
+        std::fs::write(c.cwd.join("a.py"), "x = 1\ny = 2\n").unwrap();
+        let r = EditFile(c.clone()).run(&json!({ "path": "a.py", "edits": [
+            { "old_text": "x = 1", "new_text": "x = 10" },
+            { "old_text": "nope", "new_text": "never" }
+        ] }));
+        assert!(!r.ok);
+        assert!(r.text.contains("edit 2 of 2") && r.text.contains("Nothing was changed"), "{}", r.text);
+        assert_eq!(std::fs::read_to_string(c.cwd.join("a.py")).unwrap(), "x = 1\ny = 2\n");
+    }
+
+    #[test]
+    fn the_single_form_and_its_errors_are_unchanged() {
+        let c = ctx("edits-single");
+        std::fs::write(c.cwd.join("a.py"), "x = 1\n").unwrap();
+        let tool = EditFile(c.clone());
+        let r = tool.run(&json!({ "path": "a.py", "old_text": "x = 1", "new_text": "x = 2" }));
+        assert!(r.ok && r.text == "Replaced 1 occurrence in a.py.", "{}", r.text);
+        assert!(!tool.run(&json!({ "path": "a.py", "new_text": "y" })).ok);
+        assert!(!tool.run(&json!({ "path": "a.py", "edits": [] })).ok, "an empty list is an error");
     }
 }
