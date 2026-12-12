@@ -281,6 +281,8 @@ sleep 30"#,
     const MAIN_TOOLS_LEN: usize = 14_015;
     const MAIN_PROMPT_LEN: usize = 4_244;
     const MAIN_PROMPT_HASH: u64 = 0x9cf9_5623_3fdb_9ea1;
+    /// FNV-1a of the definitions serialized as one JSON array.
+    const MAIN_TOOLS_HASH: u64 = 0x52bf_0bd3_8f53_7c59;
 
     #[test]
     fn a_normal_window_sends_the_same_tools_and_prompt_as_before_small_window_mode() {
@@ -292,12 +294,19 @@ sleep 30"#,
             assert_eq!(length, MAIN_TOOLS_LEN, "{context}");
             assert_eq!(prompt.len(), MAIN_PROMPT_LEN, "{context}");
             assert_eq!(fnv(&prompt), MAIN_PROMPT_HASH, "{context}\n{prompt}");
+            assert_eq!(fnv(&serde_json::Value::Array(tools.clone()).to_string()), MAIN_TOOLS_HASH, "{context}");
         }
     }
 
     #[test]
     fn a_small_window_sends_the_six_core_tools_and_lists_the_rest_as_groups() {
-        let (prompt, tools) = first_request("small-8k", "8192");
+        for (label, context) in [("small-8k", "8192"), ("small-16384", "16384")] {
+            small_window_request(label, context);
+        }
+    }
+
+    fn small_window_request(label: &str, context: &str) {
+        let (prompt, tools) = first_request(label, context);
         let mut sent = names(&tools);
         assert_eq!(sent.pop().as_deref(), Some("load_tools"), "{sent:?}");
         sent.sort();

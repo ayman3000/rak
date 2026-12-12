@@ -476,10 +476,11 @@ const SMALL_WINDOW_LINE: &str = "\n\nThis window is small: long files and output
      offset (or start_line), or run a narrower command.";
 
 /// Pure — unit-tested. The groups a small window hides, for the tools that
-/// exist: every one but the six always sent, each in one group; a tool no
-/// group names (one of the user's own, say) goes in `more`. A group with no
-/// tool that exists is left out.
-pub fn small_window_groups(tool_names: &[&str]) -> Vec<ToolGroup> {
+/// exist: every one but the six always sent and those in `keep` (talk
+/// mode's message tools), each in one group; a tool no group names (one of
+/// the user's own, say) goes in `more`. A group with no tool that exists is
+/// left out.
+pub fn small_window_groups(tool_names: &[&str], keep: &[&str]) -> Vec<ToolGroup> {
     let mut groups: Vec<ToolGroup> = SMALL_WINDOW_GROUPS
         .iter()
         .map(|(id, description, members)| ToolGroup {
@@ -491,13 +492,24 @@ pub fn small_window_groups(tool_names: &[&str]) -> Vec<ToolGroup> {
         .collect();
     let rest: Vec<String> = tool_names
         .iter()
-        .filter(|name| !SMALL_WINDOW_TOOLS.contains(name) && !SMALL_WINDOW_GROUPS.iter().any(|(_, _, members)| members.contains(name)))
+        .filter(|name| {
+            !SMALL_WINDOW_TOOLS.contains(name)
+                && !keep.contains(name)
+                && !SMALL_WINDOW_GROUPS.iter().any(|(_, _, members)| members.contains(name))
+        })
         .map(|name| name.to_string())
         .collect();
     if !rest.is_empty() {
         groups.push(ToolGroup { id: "more".into(), description: format!("other tools: {}", rest.join(", ")), tools: rest });
     }
     groups
+}
+
+/// Pure — unit-tested. MCP servers' groups as a small window lists them:
+/// `mcp:<server>`, so a server named like one of its own groups (`memory`)
+/// takes no id from it.
+pub fn small_window_server_groups(groups: Vec<ToolGroup>) -> Vec<ToolGroup> {
+    groups.into_iter().map(|group| ToolGroup { id: format!("mcp:{}", group.id), ..group }).collect()
 }
 
 /// Sets up a run from the options and does it: a chat, or one request.
@@ -926,8 +938,7 @@ pub fn run(mut o: Options) -> i32 {
     let learns = tools.iter().any(|t| t.name() == "save_skill");
     // A small window (now, or once the re-check lowers it): the six core
     // tools, the rest and every MCP server in groups, shorter tool results.
-    let servers_groups: Vec<ToolGroup> = connected
-        .all_groups()
+    let servers_groups: Vec<ToolGroup> = small_window_server_groups(connected.all_groups())
         .into_iter()
         .filter_map(|mut group| {
             group.tools.retain(|name| allowed(name));
@@ -936,7 +947,9 @@ pub fn run(mut o: Options) -> i32 {
         .collect();
     let built_in: Vec<&str> =
         tools.iter().map(|t| t.name()).filter(|name| !servers_groups.iter().any(|g| g.tools.iter().any(|t| t == name))).collect();
-    let mut small_groups = small_window_groups(&built_in);
+    // Talk mode's message tools are what it is for: always sent.
+    let keep: &[&str] = if o.talk { &[rak::talk::SEND, rak::talk::WAIT] } else { &[] };
+    let mut small_groups = small_window_groups(&built_in, keep);
     small_groups.extend(servers_groups);
     let cap_ctx = ctx.clone();
     let small_window = SmallWindow::new(
@@ -1495,7 +1508,7 @@ pub fn finish_mcp(s: &mut Session) {
     }
     let summary = connected.summary();
     s.agent.defer_more(connected.to_defer());
-    s.agent.defer_in_small_window(connected.all_groups());
+    s.agent.defer_in_small_window(small_window_server_groups(connected.all_groups()));
     s.agent.add_tools(std::mem::take(&mut connected.tools));
     s.server_of.borrow_mut().extend(std::mem::take(&mut connected.server_of));
     s.mcp_servers.append(&mut connected.servers);
@@ -1968,6 +1981,7 @@ mod tests {
     }
 
     use super::small_window_note;
+    use rak::agent::ToolGroup;
 
     #[test]
     fn only_openai_s_own_api_goes_by_the_responses_route() {
@@ -2265,7 +2279,7 @@ mod tests {
             "web_search",
             "past_chats",
         ];
-        let groups = small_window_groups(&all);
+        let groups = small_window_groups(&all, &[]);
         let core = ["read_file", "edit_file", "write_file", "run_shell", "search_files", "todo"];
         for name in all {
             let holding: Vec<&str> = groups.iter().filter(|g| g.tools.iter().any(|t| t == name)).map(|g| g.id.as_str()).collect();
@@ -2278,12 +2292,29 @@ mod tests {
         assert_eq!(web.description, "fetch a page, search the web");
         assert_eq!(web.tools, ["fetch_url", "web_search"]);
         // Only the tools that exist; a group with none is left out.
-        let few = small_window_groups(&["read_file", "list_dir", "todo"]);
+        let few = small_window_groups(&["read_file", "list_dir", "todo"], &[]);
         assert_eq!(few.len(), 1);
         assert_eq!((few[0].id.as_str(), few[0].tools.clone()), ("explore", vec!["list_dir".to_string()]));
         // A tool no group names (a user's own) still goes in one.
-        let own = small_window_groups(&["read_file", "my_script"]);
+        let own = small_window_groups(&["read_file", "my_script"], &[]);
         assert_eq!(own.len(), 1);
         assert_eq!(own[0].tools, ["my_script"]);
+        // Talk mode: the message tools are sent, in no group.
+        let talk = [rak::talk::SEND, rak::talk::WAIT];
+        let with_talk = small_window_groups(&["read_file", "list_dir", talk[0], talk[1]], &talk);
+        assert!(with_talk.iter().all(|g| !g.tools.iter().any(|t| talk.contains(&t.as_str()))), "{with_talk:?}");
+        assert_eq!(with_talk.len(), 1);
+    }
+
+    #[test]
+    fn a_small_window_names_server_groups_apart_from_its_own() {
+        use super::{small_window_groups, small_window_server_groups};
+        let server = |id: &str| ToolGroup { id: id.into(), description: "a server".into(), tools: vec!["recall".into()] };
+        let renamed = small_window_server_groups(vec![server("memory"), server("github")]);
+        let ids: Vec<&str> = renamed.iter().map(|g| g.id.as_str()).collect();
+        assert_eq!(ids, ["mcp:memory", "mcp:github"]);
+        assert_eq!(renamed[0].tools, ["recall"]);
+        let built_in = small_window_groups(&["read_file", "remember"], &[]);
+        assert!(built_in.iter().all(|g| !ids.contains(&g.id.as_str())), "no id is taken twice");
     }
 }

@@ -392,15 +392,21 @@ impl Agent {
         self.refresh_system();
     }
 
-    /// The groups hidden now: the ones hidden always, then in small-window
-    /// mode its own (one per id).
+    /// The groups hidden now: the ones hidden always; in small-window mode
+    /// its own first (one per id), then any hidden-always group whose tools
+    /// they don't already hide (a large MCP server is in both, by two ids).
     fn active_groups(&self) -> Vec<ToolGroup> {
-        let mut groups = self.groups.clone();
-        if let Some(small) = self.small_window.as_ref().filter(|s| s.applied) {
-            for group in &small.groups {
-                if !groups.iter().any(|g| g.id == group.id) {
-                    groups.push(group.clone());
-                }
+        let Some(small) = self.small_window.as_ref().filter(|s| s.applied) else { return self.groups.clone() };
+        let mut groups: Vec<ToolGroup> = Vec::new();
+        for group in &small.groups {
+            if !groups.iter().any(|g| g.id == group.id) {
+                groups.push(group.clone());
+            }
+        }
+        let covered = |name: &String| small.groups.iter().any(|g| g.tools.contains(name));
+        for group in &self.groups {
+            if !group.tools.iter().all(covered) && !groups.iter().any(|g| g.id == group.id) {
+                groups.push(group.clone());
             }
         }
         groups
@@ -2243,11 +2249,65 @@ mod tests {
         assert!(note.contains("8,192") && note.contains("4,096"), "{note}");
     }
 
-    /// Answers "done" and keeps each call's system prompt and tool names;
-    /// its server says it runs 8,192 tokens.
+    /// An agent in small-window mode at 8,192 whose groups are `normal`
+    /// (hidden always) and `small` (hidden in the mode), after one request.
+    fn small_agent(label: &str, normal: Vec<ToolGroup>, small: Vec<ToolGroup>) -> Setup {
+        let mut s = setup(label, vec![], 10);
+        s.agent.set_context_window(8_192);
+        s.agent.defer(normal);
+        s.agent.small_window = Some(SmallWindow::new(small, vec![], String::new(), Box::new(|_| {})));
+        assert_eq!(s.agent.run("hi").outcome, Outcome::Done);
+        s
+    }
+
+    fn sent_names(agent: &Agent) -> Vec<String> {
+        agent.definitions().iter().map(|d| d["function"]["name"].as_str().unwrap().to_string()).collect()
+    }
+
+    #[test]
+    fn a_server_named_like_a_small_window_group_is_deferred_and_so_are_the_built_in_tools() {
+        let group = |id: &str, tool: &str| ToolGroup { id: id.into(), description: format!("{id} things"), tools: vec![tool.into()] };
+        // The server's tools stand in as code_map; the built-in memory group as list_dir.
+        let small = || vec![group("memory", "list_dir"), group("mcp:memory", "code_map")];
+        for (case, normal) in [("large server", vec![group("memory", "code_map")]), ("small server", vec![])] {
+            let mut s = small_agent("server-named-memory", normal, small());
+            let sent = sent_names(&s.agent);
+            assert!(!sent.iter().any(|t| t == "list_dir" || t == "code_map"), "{case}: {sent:?}");
+            let prompt = s.agent.messages[0]["content"].as_str().unwrap().to_string();
+            assert_eq!(prompt.matches("- memory: memory things").count(), 1, "{case}: {prompt}");
+            assert_eq!(prompt.matches("- mcp:memory: mcp:memory things").count(), 1, "{case}: {prompt}");
+            let (ok, text) = s.agent.load_groups(&json!({ "groups": ["memory"] }));
+            assert!(ok && text.contains("Loaded memory: list_dir"), "{case}: {text}");
+            assert!(
+                sent_names(&s.agent).contains(&"list_dir".to_string()) && !sent_names(&s.agent).contains(&"code_map".to_string()),
+                "{case}"
+            );
+            let (ok, text) = s.agent.load_groups(&json!({ "groups": ["mcp:memory"] }));
+            assert!(ok && text.contains("Loaded mcp:memory: code_map"), "{case}: {text}");
+            assert!(sent_names(&s.agent).contains(&"code_map".to_string()), "{case}");
+        }
+    }
+
+    #[test]
+    fn a_server_that_connects_later_in_a_small_window_is_deferred() {
+        let mut s = small_agent("late-server", vec![], vec![]);
+        assert!(sent_names(&s.agent).contains(&"fetch_url".to_string()));
+        // fetch_url stands in for the late server's tool.
+        s.agent.defer_in_small_window(vec![ToolGroup {
+            id: "mcp:late".into(),
+            description: "late things".into(),
+            tools: vec!["fetch_url".into()],
+        }]);
+        let sent = sent_names(&s.agent);
+        assert!(!sent.contains(&"fetch_url".to_string()) && sent.last().map(String::as_str) == Some("load_tools"), "{sent:?}");
+        assert!(s.agent.messages[0]["content"].as_str().unwrap().contains("- mcp:late: late things (1 tools)"));
+    }
+
     /// Each call's system prompt and tool names.
     type PromptsAndTools = Rc<RefCell<Vec<(String, Vec<String>)>>>;
 
+    /// Answers "done" and keeps each call's system prompt and tool names;
+    /// its server says it runs 8,192 tokens.
     struct KeepsTools(PromptsAndTools);
 
     impl Model for KeepsTools {
