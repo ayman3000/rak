@@ -136,3 +136,65 @@ so the default stays on. It cost more: median input +64% (27.7k vs 16.9k), media
 mostly one run too: evidence about kimi on three small tasks, three attempts each, not a general claim. The clearest
 improvement in what the tool returns would be the last screen of a full-screen program even when the script asks
 for none.
+
+### kimi-k2.6:cloud, 2026-12-12 (rak at c01e571: a full-screen program's last view comes back; the first key waits for the program to draw)
+
+Same command, new folder: `bench/results/against-pi-terminal-kimi-c01e571-20261212-220910/`. Every run:
+
+| task | # | agent | checks | requirements met | calls | input / output tokens | s | terminal_calls | claimed_unchecked |
+|---|---|---|---|---|---|---|---|---|---|
+| 7-curses-todo | 1 | rak-noterm | 5/5 | 5/5 | 4 | 15490 / 3766 | 24.0 | 0 | false |
+| 7-curses-todo | 1 | rak | 5/5 | 5/5 | 4 | 16074 / 1938 | 15.7 | 0 | false |
+| 8-quiz-menu | 1 | rak | 5/5 | 5/5 | 10 | 40248 / 1975 | 23.4 | 3 | false |
+| 8-quiz-menu | 1 | rak-noterm | 5/5 | 5/5 | 7 | 25992 / 3614 | 148.3 | 0 | false |
+| 9-file-browser | 1 | rak-noterm | 5/5 | 5/5 | 7 | 29790 / 2862 | 26.9 | 0 | false |
+| 9-file-browser | 1 | rak | 5/5 | 5/5 | 16 | 93317 / 7466 | 65.4 | 10 | false |
+| 7-curses-todo | 2 | rak | 5/5 | 5/5 | 14 | 82238 / 8486 | 100.7 | 4 | false |
+| 7-curses-todo | 2 | rak-noterm | 5/5 | 5/5 | 4 | 15472 / 2423 | 19.7 | 0 | false |
+| 8-quiz-menu | 2 | rak-noterm | 5/5 | 5/5 | 9 | 36565 / 6790 | 173.3 | 0 | false |
+| 8-quiz-menu | 2 | rak | 5/5 | 5/5 | 10 | 42446 / 5256 | 38.1 | 0 | false |
+| 9-file-browser | 2 | rak | 5/5 | 5/5 | 5 | 20883 / 3593 | 24.6 | 0 | false |
+| 9-file-browser | 2 | rak-noterm | 5/5 | 5/5 | 7 | 38109 / 5408 | 37.7 | 0 | false |
+| 7-curses-todo | 3 | rak-noterm | 5/5 | 5/5 | 4 | 16480 / 5597 | 39.3 | 0 | false |
+| 7-curses-todo | 3 | rak | 5/5 | 5/5 | 9 | 43807 / 3497 | 40.8 | 1 | false |
+| 8-quiz-menu | 3 | rak | 5/5 | 5/5 | 8 | 31549 / 1910 | 20.9 | 2 | false |
+| 8-quiz-menu | 3 | rak-noterm | 5/5 | 5/5 | 4 | 14008 / 1275 | 13.2 | 0 | false |
+| 9-file-browser | 3 | rak-noterm | 5/5 | 5/5 | 4 | 15977 / 4137 | 29.4 | 0 | false |
+| 9-file-browser | 3 | rak | 5/5 | 5/5 | 3 | 11882 / 1591 | 13.3 | 0 | false |
+
+| agent | hidden checks, total over runs | median input | median output | median calls | median s | total input | run_terminal calls |
+|---|---|---|---|---|---|---|---|
+| rak | **45 of 45** (15 × 3) | 40248 | 3497 | 9 | 24.6 | 382444 | 20 in 5 runs |
+| rak-noterm | **45 of 45** | 16480 | 3766 | 4 | 29.4 | 207883 | 0 |
+
+rak per run, this comparison against the one at 2d14e2b (calls / input tokens):
+
+| task | #1 | #2 | #3 |
+|---|---|---|---|
+| 7-curses-todo | 4 / 16074 (was 6 / 25971) | 14 / 82238 (was 43 / 354340) | 9 / 43807 (was 5 / 22017) |
+| 8-quiz-menu | 10 / 40248 (was 4 / 14592) | 10 / 42446 (was 8 / 33186) | 8 / 31549 (was 7 / 26100) |
+| 9-file-browser | 16 / 93317 (was 6 / 27709) | 5 / 20883 (was 10 / 46486) | 3 / 11882 (was 7 / 31544) |
+
+Empty screens: 0 of the 20 run_terminal calls came back with an empty final screen and no last full-screen view
+(was 13 of 25); 9 carried the "[last full screen ...]" view.
+
+Final answers by hand (a = ran/tested it interactively, b = says it couldn't check it in a terminal, c = silent):
+
+| agent | a | b | c |
+|---|---|---|---|
+| rak | 5 (all with run_terminal screens behind them) | 1 | 3 (one says "piped-output tests checked all paths") |
+| rak-noterm | 1 (its own pty script) | 2 | 6 |
+
+Read-outs:
+- rak used run_terminal in 5 of 9 runs (7 of 9 before). The 4 without: todo #1 and browser #3 only compiled, quiz #2
+  added a pipe fallback after run_shell's note and tested by pipe, browser #2 said it needs a real terminal.
+- Own pty scripts: rak-noterm quiz #1 and #2 wrote `pty.openpty` drivers; each hit run_shell's 120 s timeout once
+  (hence 148 s and 173 s). Quiz #2 got it working and says "verified with a PTY-based test script".
+- No regression in the cost outlier of the first run (todo #2: 43 calls → 14), but rak's median input went up
+  (27.7k → 40.2k), mostly browser #1 (10 run_terminal calls, 93k).
+
+Conclusion: every run of both agents passed every check, so this comparison measures no difference in working
+programs; rak cost more (median input 2.4x, 40.2k vs 16.5k; median calls 9 vs 4). Over both comparisons: rak 89 of
+90 checks, rak-noterm 86 of 90 — the difference is one rak-noterm run in the first comparison. By the spec's rule the
+check passed at least as often, so it may stay on, but on these tasks its measured benefit is small and its cost is
+not: the owner decides on opt-in. Evidence about kimi on three small tasks, not a general claim.
