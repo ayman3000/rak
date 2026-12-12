@@ -198,7 +198,8 @@ impl Ctx {
             write_limit: Some(paths.iter().map(|p| real_path(&self.resolve(p))).collect()),
             // A helper's writes are the request's, undone with it.
             undo: self.undo.clone(),
-            terminal_check: std::sync::atomic::AtomicBool::new(self.terminal_check.load(std::sync::atomic::Ordering::SeqCst)),
+            // Helpers are given no run_terminal.
+            terminal_check: std::sync::atomic::AtomicBool::new(false),
         })
     }
 

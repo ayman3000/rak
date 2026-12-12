@@ -158,7 +158,7 @@ impl Tool for RunShell {
                 ToolResult::err("Check-only mode runs commands to completion; background servers are not available.")
             } else {
                 let timeout = effective_timeout(int_arg(args, "timeout_seconds"), self.default_timeout);
-                self.run_command(&mut cmd, timeout)
+                self.terminal_note(self.run_command(&mut cmd, timeout))
             };
         }
         let background = bool_arg(args, "background").unwrap_or_else(|| looks_like_long_lived_server(command));
@@ -316,7 +316,13 @@ fn exit_code(status: ExitStatus) -> i32 {
 
 impl RunShell {
     fn run_foreground(&self, command: &str, cwd: &Path, timeout: Duration) -> ToolResult {
-        let mut result = self.run_command(&mut shell_command(command, cwd), timeout);
+        let result = self.run_command(&mut shell_command(command, cwd), timeout);
+        self.terminal_note(result)
+    }
+
+    /// Once per session: a piped run of a program that wanted a terminal
+    /// checked nothing, and the result says so.
+    fn terminal_note(&self, mut result: ToolResult) -> ToolResult {
         if needs_terminal(&result.text) && !self.tty_noted.swap(true, Ordering::SeqCst) {
             result.text.push_str(if self.ctx.terminal_check.load(Ordering::SeqCst) {
                 "\nThis program needs a terminal, so this run didn't check it. Use run_terminal, or say it wasn't checked."
@@ -676,6 +682,23 @@ mod tests {
         for plain in ["exit 0", "3 passed", "terminal velocity", "a tty-like word", "the input device is not a TTY"] {
             assert!(!needs_terminal(plain), "{plain}");
         }
+    }
+
+    #[test]
+    fn a_helper_s_context_says_it_has_no_run_terminal() {
+        let ctx = crate::tools::Ctx::new(&std::env::temp_dir(), false);
+        assert!(ctx.terminal_check.load(Ordering::SeqCst));
+        assert!(!ctx.limited_to(&[]).terminal_check.load(Ordering::SeqCst), "helpers get no run_terminal");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_guarded_run_gets_the_note_too() {
+        let ctx = crate::tools::Ctx::new(&std::env::temp_dir(), false);
+        ctx.terminal_check.store(false, Ordering::SeqCst);
+        let Some(shell) = RunShell::guarded(ctx) else { return }; // no sandbox here
+        let text = shell.run(&json!({ "command": "echo 'Error opening terminal: unknown.'" })).text;
+        assert!(text.contains("This program needs a terminal, so this run didn't check it; say it wasn't checked."), "{text}");
     }
 
     #[cfg(unix)]
