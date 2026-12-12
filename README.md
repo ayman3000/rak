@@ -163,8 +163,11 @@ Ask in plain words ("I need a tool that converts CSV to JSON") or type `/make-to
 ## Why rak
 
 <table>
-<tr><td><b>Small and light</b></td><td>One binary of <b>under 5 MB</b>. A chat is ready for typing in about 8 ms on a Mac mini M1 with 24 GB (measured on alpha.39). A short request uses about <b>18 MB</b> of memory on the same Mac (measured on alpha.33); Hermes Agent used 357 MB in the <a href="docs/benchmarks.md#head-to-head-with-hermes">head-to-head</a>.</td></tr>
-<tr><td><b>Cheap per call</b></td><td>A short prompt and a lean tool set, so every model call sends less. On the same six tasks rak sent <b>314K</b> input tokens where Hermes Agent sent 1,660K.</td></tr>
+<tr><td><b>Small and light</b></td><td>One binary of <b>under 5 MB</b> with nothing else to install. A chat is ready for typing in about 8 ms on a Mac mini M1 (measured on alpha.39), and rak itself uses about <b>10 MB</b> of memory while it works, even on a 31,000-line project (alpha.72).</td></tr>
+<tr><td><b>Small machines</b></td><td>Builds for 64-bit ARM Linux, so it fits a Raspberry Pi 3, 4 or 5, or a Zero 2 W, with a 64-bit system; the model runs on a server or another machine on your network. Not yet measured on a real board.</td></tr>
+<tr><td><b>Light on tokens</b></td><td>Plan progress is marked in the model's own text instead of extra calls, several changes to a file go in one call, old tool output is set aside (and kept to read back), a large MCP server's tools load only when needed, and Claude's prompts are cached. On our task set, alpha.72 cut model calls by about a quarter and input tokens by about 30% (<a href="docs/benchmarks.md#fewer-wasted-calls-2026-12-11">numbers</a>).</td></tr>
+<tr><td><b>Small context windows</b></td><td>rak asks a local server for the window it really runs and keeps within it, and notices when a server cuts a prompt without saying, so a model with an 8K window doesn't silently lose its instructions.</td></tr>
+<tr><td><b>Does the work</b></td><td>Graded by tests it never sees, on small tasks, a long multi-file task, a real bug and a two-feature change in rak's own 31,000 lines. A visible plan, checked at the end, keeps long tasks from dropping requirements.</td></tr>
 <tr><td><b>Any model</b></td><td>Tested with OpenAI (an API key or your ChatGPT plan by signing in), Gemini, Anthropic, Ollama, Ollama Cloud, llama.cpp and OpenRouter (more providers are upcoming), any OpenAI-compatible server by address, Claude through Anthropic's own API with prompt caching, and automatic fallback to another provider when one fails.</td></tr>
 <tr><td><b>Asks first</b></td><td>Every edit and command waits for your yes (by default) and shows the whole command, or the lines an edit removes and adds. A no stops the request.</td></tr>
 <tr><td><b>Grows with you</b></td><td>Ask for a tool and rak <a href="#make-your-own-tools">writes it for you</a>: one script you approve, usable from your next message, with nothing to install or rebuild.</td></tr>
@@ -310,14 +313,7 @@ Ollama, Ollama's cloud, Anthropic, OpenAI (a key and a ChatGPT plan), Gemini, ll
 
 ## Benchmarks
 
-Six small Python tasks, each in a fresh container, graded by tests the agent never sees. kimi-k2.6:cloud, 2026-11-11:
-
-| | Passed | Tokens in | Memory (one-word reply) |
-|---|---|---|---|
-| rak 0.1.0-alpha.1 vs sak 0.3.0-alpha | 17/18 vs 18/18 | 385K vs 511K | |
-| rak 0.1.0-alpha.1 vs Hermes Agent 0.22.4 | 16/18 vs 16/18 | 314K vs 1,660K | 4.0 MB vs 357 MB |
-
-The tasks are easy: a perfect score says the pipeline works, not how rak ranks. The setup, every run, and what the numbers do and don't say are in [docs/benchmarks.md](docs/benchmarks.md).
+rak is measured on tasks graded by tests the agent never sees: six small Python tasks, a long task across a small project, a real bug from rak's own history, and a two-feature change in rak's own 31,000 lines. Each change to rak is checked against the release before it, so a change that makes it worse or more expensive shows up. The tasks, how to run them, and every result are in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Documentation
 
