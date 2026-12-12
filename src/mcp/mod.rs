@@ -153,6 +153,11 @@ impl Connected {
     pub fn to_defer(&self) -> Vec<ToolGroup> {
         self.groups.iter().filter(|(_, size)| *size > DEFER_OVER_CHARS).map(|(g, _)| g.clone()).collect()
     }
+
+    /// Every server's group, whatever its size: what a small window hides.
+    pub fn all_groups(&self) -> Vec<ToolGroup> {
+        self.groups.iter().map(|(g, _)| g.clone()).collect()
+    }
 }
 
 /// Pure — unit-tested. A group's one line: the server's own first sentence
@@ -321,6 +326,7 @@ mod tests {
         let group = |id: &str| ToolGroup { id: id.into(), description: String::new(), tools: vec![] };
         let connected = Connected { groups: vec![(group("small"), 900), (group("big"), DEFER_OVER_CHARS + 1)], ..Default::default() };
         assert_eq!(connected.to_defer(), [group("big")]);
+        assert_eq!(connected.all_groups(), [group("small"), group("big")], "a small window defers every server");
     }
 
     #[test]

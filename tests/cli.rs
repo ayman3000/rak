@@ -164,4 +164,154 @@ sleep 30"#,
         assert_server_stopped(&pid_file);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// What rak sent in its first chat request: the system prompt (with the
+    /// project and home folders written as <PROJECT> and <HOME>) and the tool
+    /// definitions. A one-off run in an empty project with a home of its own,
+    /// no keys and an empty PATH, so nothing of this machine shows.
+    fn first_request(label: &str, context: &str) -> (String, Vec<serde_json::Value>) {
+        let dir = temp_dir(label);
+        let (project, home, bin) = (dir.join("project"), dir.join("home"), dir.join("bin"));
+        for folder in [&project, &home, &bin] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let (sender, arrived) = std::sync::mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            use std::io::{BufRead, BufReader, Read, Write};
+            for mut stream in listener.incoming().map_while(Result::ok) {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut first = String::new();
+                let _ = reader.read_line(&mut first);
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = n.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut body = vec![0; length];
+                let _ = reader.read_exact(&mut body);
+                let body = String::from_utf8_lossy(&body).to_string();
+                if !first.contains("/chat/completions") {
+                    let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    continue;
+                }
+                let streamed = body.contains("\"stream\":true");
+                let _ = sender.send(body);
+                let (kind, answer) = if streamed {
+                    (
+                        "text/event-stream",
+                        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+                            .to_string(),
+                    )
+                } else {
+                    ("application/json", r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}"#.to_string())
+                };
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                        answer.len()
+                    )
+                    .as_bytes(),
+                );
+            }
+        });
+        let output = Command::new(env!("CARGO_BIN_EXE_rak"))
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", &bin)
+            .args(["-m", "test-model", "--base-url", &url, "--context", context, "-q", "-C"])
+            .arg(&project)
+            .arg("hi")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let body = arrived
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap_or_else(|_| panic!("no request: {}", String::from_utf8_lossy(&output.stderr)));
+        let request: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let mut prompt = request["messages"][0]["content"].as_str().unwrap().to_string();
+        for (path, name) in [(&project, "<PROJECT>"), (&home, "<HOME>")] {
+            let real = std::fs::canonicalize(path).unwrap();
+            prompt = prompt.replace(&real.display().to_string(), name).replace(&path.display().to_string(), name);
+        }
+        let tools = request["tools"].as_array().cloned().unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&dir);
+        (prompt, tools)
+    }
+
+    /// FNV-1a, 64 bits: the same on every machine and Rust version.
+    fn fnv(text: &str) -> u64 {
+        text.bytes().fold(0xcbf29ce484222325, |hash, byte| (hash ^ byte as u64).wrapping_mul(0x100000001b3))
+    }
+
+    fn names(tools: &[serde_json::Value]) -> Vec<String> {
+        tools.iter().map(|t| t["function"]["name"].as_str().unwrap_or("").to_string()).collect()
+    }
+
+    /// Recorded from `main` (before small-window mode) with this same test.
+    /// Main at 6418edf, the branch's base: 19 tools, 14,015 characters of
+    /// definitions; a prompt of 4,244 characters.
+    const MAIN_TOOLS: &[&str] = &[
+        "list_dir",
+        "search_files",
+        "code_map",
+        "read_file",
+        "fetch_url",
+        "write_file",
+        "edit_file",
+        "apply_patch",
+        "run_shell",
+        "use_skill",
+        "set_skill",
+        "save_skill",
+        "use_engine",
+        "save_routine",
+        "remember",
+        "view_image",
+        "delegate",
+        "todo",
+        "save_tool",
+    ];
+    const MAIN_TOOLS_LEN: usize = 14_015;
+    const MAIN_PROMPT_LEN: usize = 4_244;
+    const MAIN_PROMPT_HASH: u64 = 0x9cf9_5623_3fdb_9ea1;
+
+    #[test]
+    fn a_normal_window_sends_the_same_tools_and_prompt_as_before_small_window_mode() {
+        for (label, context) in [("normal-256k", "262144"), ("normal-16385", "16385")] {
+            let (prompt, tools) = first_request(label, context);
+            let length: usize = tools.iter().map(|t| t.to_string().len()).sum();
+            eprintln!("{context}: tools {:?} length {length}; prompt length {} hash {:#x}", names(&tools), prompt.len(), fnv(&prompt));
+            assert_eq!(names(&tools), MAIN_TOOLS, "{context}");
+            assert_eq!(length, MAIN_TOOLS_LEN, "{context}");
+            assert_eq!(prompt.len(), MAIN_PROMPT_LEN, "{context}");
+            assert_eq!(fnv(&prompt), MAIN_PROMPT_HASH, "{context}\n{prompt}");
+        }
+    }
+
+    #[test]
+    fn a_small_window_sends_the_six_core_tools_and_lists_the_rest_as_groups() {
+        let (prompt, tools) = first_request("small-8k", "8192");
+        let mut sent = names(&tools);
+        assert_eq!(sent.pop().as_deref(), Some("load_tools"), "{sent:?}");
+        sent.sort();
+        assert_eq!(sent, ["edit_file", "read_file", "run_shell", "search_files", "todo", "write_file"]);
+        assert!(prompt.contains("Tool groups you can load"), "{prompt}");
+        for line in [
+            "- explore: list folders and map a codebase (2 tools)",
+            "- helpers: hand a job to a helper with its own context (1 tools)",
+            "- patch: apply a unified diff (1 tools)",
+        ] {
+            assert!(prompt.contains(line), "{line}\n{prompt}");
+        }
+        assert!(prompt.contains("This window is small: long files and outputs come back in parts. Read the next part with offset (or start_line), or run a narrower command."), "{prompt}");
+        assert!(!prompt.contains("Sub-agents (the delegate tool"), "the delegate note: {prompt}");
+        assert!(!prompt.contains("In a codebase you don't know yet"), "the big-projects note: {prompt}");
+    }
 }

@@ -8,7 +8,7 @@ use super::output::{self, Ui};
 use super::settings::{config_dir, key, last_model, load_keys, remember_model};
 use super::style::{paint, Style};
 use super::{approval, chain, chat, commands, markdown, menu, signals};
-use rak::agent::{system_prompt, Agent, Config, Outcome, RunResult};
+use rak::agent::{system_prompt, Agent, Config, Outcome, RunResult, SmallWindow, ToolGroup};
 use rak::anthropic::Anthropic;
 use rak::interrupt::Stop;
 use rak::mcp;
@@ -450,7 +450,54 @@ pub fn small_window_note(window: usize, source: &str, model: &str) -> Option<Str
     } else {
         ""
     };
-    Some(format!("The window for {model} is {} tokens ({source}), so rak trims and summarizes early.{more}", grouped(window as u64)))
+    Some(format!(
+        "The window for {model} is {} tokens ({source}), so rak trims and summarizes early.{more} \
+         rak sends fewer tools and reads files in parts to fit it.",
+        grouped(window as u64)
+    ))
+}
+
+/// The tools a small window always sends; the rest wait in groups.
+const SMALL_WINDOW_TOOLS: [&str; 6] = ["read_file", "edit_file", "write_file", "run_shell", "search_files", "todo"];
+
+/// The groups a small window loads when needed: id, one line, tools.
+const SMALL_WINDOW_GROUPS: [(&str, &str, &[&str]); 7] = [
+    ("explore", "list folders and map a codebase", &["list_dir", "code_map"]),
+    ("patch", "apply a unified diff", &["apply_patch"]),
+    ("helpers", "hand a job to a helper with its own context", &["delegate"]),
+    ("web", "fetch a page, search the web", &["fetch_url", "web_search"]),
+    ("media", "look at an image", &["view_image"]),
+    ("skills", "use a saved skill or an engine", &["use_skill", "use_engine", "save_skill", "set_skill"]),
+    ("memory", "remember facts, save routines and tools", &["remember", "save_routine", "save_tool", "past_chats", "ask", "snap"]),
+];
+
+/// Added to the prompt in a small window only.
+const SMALL_WINDOW_LINE: &str = "\n\nThis window is small: long files and outputs come back in parts. Read the next part with \
+     offset (or start_line), or run a narrower command.";
+
+/// Pure — unit-tested. The groups a small window hides, for the tools that
+/// exist: every one but the six always sent, each in one group; a tool no
+/// group names (one of the user's own, say) goes in `more`. A group with no
+/// tool that exists is left out.
+pub fn small_window_groups(tool_names: &[&str]) -> Vec<ToolGroup> {
+    let mut groups: Vec<ToolGroup> = SMALL_WINDOW_GROUPS
+        .iter()
+        .map(|(id, description, members)| ToolGroup {
+            id: id.to_string(),
+            description: description.to_string(),
+            tools: members.iter().filter(|m| tool_names.contains(m)).map(|m| m.to_string()).collect(),
+        })
+        .filter(|g| !g.tools.is_empty())
+        .collect();
+    let rest: Vec<String> = tool_names
+        .iter()
+        .filter(|name| !SMALL_WINDOW_TOOLS.contains(name) && !SMALL_WINDOW_GROUPS.iter().any(|(_, _, members)| members.contains(name)))
+        .map(|name| name.to_string())
+        .collect();
+    if !rest.is_empty() {
+        groups.push(ToolGroup { id: "more".into(), description: format!("other tools: {}", rest.join(", ")), tools: rest });
+    }
+    groups
 }
 
 /// Sets up a run from the options and does it: a chat, or one request.
@@ -767,8 +814,9 @@ pub fn run(mut o: Options) -> i32 {
     tools.push(Box::new(delegate));
     // When to use code_map, delegate and todo: without this line, models
     // searched and read whole files of a 45-file project instead.
-    if let Some(text) = big_projects(allowed("code_map"), allowed("delegate"), allowed("todo")) {
-        config.system_prompt.push_str(&text);
+    let big_projects_note = big_projects(allowed("code_map"), allowed("delegate"), allowed("todo"));
+    if let Some(text) = &big_projects_note {
+        config.system_prompt.push_str(text);
     }
     if allowed("run_shell") {
         if let Some(line) = python_note(super::term::on_path("python3"), super::term::on_path("python")) {
@@ -876,8 +924,30 @@ pub fn run(mut o: Options) -> i32 {
     }
 
     let learns = tools.iter().any(|t| t.name() == "save_skill");
+    // A small window (now, or once the re-check lowers it): the six core
+    // tools, the rest and every MCP server in groups, shorter tool results.
+    let servers_groups: Vec<ToolGroup> = connected
+        .all_groups()
+        .into_iter()
+        .filter_map(|mut group| {
+            group.tools.retain(|name| allowed(name));
+            (!group.tools.is_empty()).then_some(group)
+        })
+        .collect();
+    let built_in: Vec<&str> =
+        tools.iter().map(|t| t.name()).filter(|name| !servers_groups.iter().any(|g| g.tools.iter().any(|t| t == name))).collect();
+    let mut small_groups = small_window_groups(&built_in);
+    small_groups.extend(servers_groups);
+    let cap_ctx = ctx.clone();
+    let small_window = SmallWindow::new(
+        small_groups,
+        big_projects_note.into_iter().chain([format!("{}\n", rak::agent::DELEGATE_NOTE)]).collect(),
+        SMALL_WINDOW_LINE.to_string(),
+        Box::new(move |cap| cap_ctx.set_result_cap(cap)),
+    );
     let mut agent = Agent::new(provider, tools, config);
     agent.defer(deferred);
+    agent.small_window = Some(small_window);
     // Counted from here: start-up before this takes milliseconds.
     agent.sees_images = main_sees;
     agent.vision = vision.clone();
@@ -1425,6 +1495,7 @@ pub fn finish_mcp(s: &mut Session) {
     }
     let summary = connected.summary();
     s.agent.defer_more(connected.to_defer());
+    s.agent.defer_in_small_window(connected.all_groups());
     s.agent.add_tools(std::mem::take(&mut connected.tools));
     s.server_of.borrow_mut().extend(std::mem::take(&mut connected.server_of));
     s.mcp_servers.append(&mut connected.servers);
@@ -2145,13 +2216,14 @@ mod tests {
         assert_eq!(
             ollama,
             "The window for qwen3.6:35b is 8,192 tokens (running size reported by Ollama), so rak trims and summarizes early. \
-             For more room, set OLLAMA_CONTEXT_LENGTH on the server."
+             For more room, set OLLAMA_CONTEXT_LENGTH on the server. rak sends fewer tools and reads files in parts to fit it."
         );
         assert!(!ollama.starts_with("qwen3.6:35b: "), "not taken for an MCP server's problem and dropped");
         let llama = small_window_note(4_096, "reported by llama.cpp", "m").unwrap();
         assert!(llama.contains("-c"), "{llama}");
         let set = small_window_note(16_384, "set with --context", "m").unwrap();
         assert!(!set.contains("OLLAMA") && set.contains("16,384"), "{set}");
+        assert!(set.ends_with(" rak sends fewer tools and reads files in parts to fit it."), "{set}");
         assert_eq!(small_window_note(16_385, "running size reported by Ollama", "m"), None);
         assert_eq!(small_window_note(128_000, "reported by the server", "m"), None);
     }
@@ -2165,5 +2237,53 @@ mod tests {
         assert_eq!(learned_window(false, (4_096, Some(ollama)), chat), None, "nothing learned");
         assert_eq!(learned_window(true, (8_000, None), chat), None, "a fallback's window is the fallback's");
         assert_eq!(learned_window(false, (2_000, None), chat), Some((2_000, chat.1)), "no source said: the chat's stays");
+    }
+
+    #[test]
+    fn a_small_window_groups_every_tool_but_the_six_core_ones() {
+        use super::small_window_groups;
+        let all = [
+            "list_dir",
+            "search_files",
+            "code_map",
+            "read_file",
+            "fetch_url",
+            "write_file",
+            "edit_file",
+            "apply_patch",
+            "run_shell",
+            "use_skill",
+            "set_skill",
+            "save_skill",
+            "use_engine",
+            "save_routine",
+            "remember",
+            "view_image",
+            "delegate",
+            "todo",
+            "save_tool",
+            "web_search",
+            "past_chats",
+        ];
+        let groups = small_window_groups(&all);
+        let core = ["read_file", "edit_file", "write_file", "run_shell", "search_files", "todo"];
+        for name in all {
+            let holding: Vec<&str> = groups.iter().filter(|g| g.tools.iter().any(|t| t == name)).map(|g| g.id.as_str()).collect();
+            let expected = if core.contains(&name) { 0 } else { 1 };
+            assert_eq!(holding.len(), expected, "{name} is in {holding:?}");
+        }
+        let ids: Vec<&str> = groups.iter().map(|g| g.id.as_str()).collect();
+        assert_eq!(ids, ["explore", "patch", "helpers", "web", "media", "skills", "memory"]);
+        let web = groups.iter().find(|g| g.id == "web").unwrap();
+        assert_eq!(web.description, "fetch a page, search the web");
+        assert_eq!(web.tools, ["fetch_url", "web_search"]);
+        // Only the tools that exist; a group with none is left out.
+        let few = small_window_groups(&["read_file", "list_dir", "todo"]);
+        assert_eq!(few.len(), 1);
+        assert_eq!((few[0].id.as_str(), few[0].tools.clone()), ("explore", vec!["list_dir".to_string()]));
+        // A tool no group names (a user's own) still goes in one.
+        let own = small_window_groups(&["read_file", "my_script"]);
+        assert_eq!(own.len(), 1);
+        assert_eq!(own[0].tools, ["my_script"]);
     }
 }

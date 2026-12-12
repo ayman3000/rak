@@ -185,6 +185,29 @@ pub fn group_index(groups: &[ToolGroup]) -> String {
     format!("\n\nTool groups you can load (call load_tools with their ids before using them):\n{}", lines.join("\n"))
 }
 
+/// Small-window mode (a window of `SMALL_WINDOW` tokens or fewer): fewer
+/// tool definitions, a shorter prompt and a cap on each tool result. Applied
+/// at the start of a request whose window is small, so a window the re-check
+/// lowers counts from the next request; undone at the start of one whose
+/// window is above it (a fallback's, say).
+pub struct SmallWindow {
+    /// Hidden until loaded in this mode, beside the groups hidden always.
+    pub groups: Vec<ToolGroup>,
+    /// Prompt text left out in this mode (notes for tools now in groups).
+    pub left_out: Vec<String>,
+    /// Added to the prompt in this mode, before the groups' index.
+    pub line: String,
+    /// Sets (Some) or clears (None) the cap on one tool result's characters.
+    pub set_cap: Box<dyn Fn(Option<usize>)>,
+    applied: bool,
+}
+
+impl SmallWindow {
+    pub fn new(groups: Vec<ToolGroup>, left_out: Vec<String>, line: String, set_cap: Box<dyn Fn(Option<usize>)>) -> Self {
+        SmallWindow { groups, left_out, line, set_cap, applied: false }
+    }
+}
+
 /// Asked before a tool that changes something runs.
 type ApproveFn = Box<dyn FnMut(&str, &Value) -> Approval>;
 
@@ -267,6 +290,8 @@ pub struct Agent {
     pub vision: Option<std::sync::Arc<std::sync::Mutex<crate::vision::Vision>>>,
     /// Groups hidden until loaded, and the ids loaded so far in this conversation.
     groups: Vec<ToolGroup>,
+    /// What changes in a small window (`SmallWindow`). None: nothing does.
+    pub small_window: Option<SmallWindow>,
     loaded: Vec<String>,
     /// Tool outputs removed to save context, readable again by id.
     artifacts: crate::artifacts::Artifacts,
@@ -314,6 +339,7 @@ impl Agent {
             vision: None,
             switches: Vec::new(),
             groups: Vec::new(),
+            small_window: None,
             loaded: Vec::new(),
             artifacts: Default::default(),
             routine_folders: Vec::new(),
@@ -353,9 +379,70 @@ impl Agent {
     pub fn defer(&mut self, groups: Vec<ToolGroup>) {
         let index = group_index(&groups);
         self.config.system_prompt.push_str(&index);
-        self.messages[0] = json!({ "role": "system", "content": self.config.system_prompt });
         self.groups = groups;
         self.loaded.clear();
+        self.refresh_system();
+    }
+
+    /// More groups to hide in small-window mode only (MCP servers that
+    /// connected after the chat began).
+    pub fn defer_in_small_window(&mut self, mut groups: Vec<ToolGroup>) {
+        let Some(small) = self.small_window.as_mut() else { return };
+        small.groups.append(&mut groups);
+        self.refresh_system();
+    }
+
+    /// The groups hidden now: the ones hidden always, then in small-window
+    /// mode its own (one per id).
+    fn active_groups(&self) -> Vec<ToolGroup> {
+        let mut groups = self.groups.clone();
+        if let Some(small) = self.small_window.as_ref().filter(|s| s.applied) {
+            for group in &small.groups {
+                if !groups.iter().any(|g| g.id == group.id) {
+                    groups.push(group.clone());
+                }
+            }
+        }
+        groups
+    }
+
+    /// The system message from the prompt: as it is, or in small-window
+    /// mode without its left-out notes and with the mode's line and index.
+    fn refresh_system(&mut self) {
+        let mut prompt = self.config.system_prompt.clone();
+        if let Some(small) = self.small_window.as_ref().filter(|s| s.applied) {
+            let index = group_index(&self.groups);
+            if !index.is_empty() {
+                if let Some(at) = prompt.rfind(&index) {
+                    prompt.replace_range(at..at + index.len(), "");
+                }
+            }
+            for text in small.left_out.iter().filter(|t| !t.is_empty()) {
+                if let Some(at) = prompt.find(text.as_str()) {
+                    prompt.replace_range(at..at + text.len(), "");
+                }
+            }
+            prompt.push_str(&small.line);
+            prompt.push_str(&group_index(&self.active_groups()));
+        }
+        self.messages[0] = json!({ "role": "system", "content": prompt });
+    }
+
+    /// At the start of a request: small-window mode on for a small window
+    /// (the result cap set for it), off above it.
+    fn update_small_window(&mut self) {
+        let window = self.config.context_window;
+        let Some(small) = self.small_window.as_mut() else { return };
+        let small_now = window <= SMALL_WINDOW;
+        if small_now {
+            (small.set_cap)(crate::tools::small_window_cap(window));
+        } else if small.applied {
+            (small.set_cap)(None);
+        }
+        if small_now != small.applied {
+            small.applied = small_now;
+            self.refresh_system();
+        }
     }
 
     /// Puts the person's profile block in the instructions in place of
@@ -366,7 +453,7 @@ impl Agent {
             Some(at) => self.config.system_prompt.replace_range(at..at + old.len(), new),
             None => self.config.system_prompt.push_str(new),
         }
-        self.messages[0] = json!({ "role": "system", "content": self.config.system_prompt });
+        self.refresh_system();
     }
 
     /// Puts a tool in, in place of one with its name when there is one (a
@@ -398,7 +485,7 @@ impl Agent {
         }
         self.groups.append(&mut groups);
         self.config.system_prompt.push_str(&group_index(&self.groups));
-        self.messages[0] = json!({ "role": "system", "content": self.config.system_prompt });
+        self.refresh_system();
     }
 
     /// Offer the routines saved in these folders through `run_routine`.
@@ -458,7 +545,8 @@ impl Agent {
     /// then `load_tools` while groups exist, then each loaded group's tools in
     /// load order, so loading never moves what came before.
     fn definitions(&self) -> Vec<Value> {
-        let hidden: Vec<&str> = self.groups.iter().flat_map(|g| g.tools.iter().map(String::as_str)).collect();
+        let groups = self.active_groups();
+        let hidden: Vec<&str> = groups.iter().flat_map(|g| g.tools.iter().map(String::as_str)).collect();
         let mut out: Vec<Value> = self.tools.iter().filter(|t| !hidden.contains(&t.name())).map(|t| definition(t.as_ref())).collect();
         if !self.routine_folders.is_empty() {
             let saved = crate::routines::all(&self.routine_folders);
@@ -466,11 +554,11 @@ impl Agent {
                 out.push(crate::routines::run_definition(&saved));
             }
         }
-        if !self.groups.is_empty() {
+        if !groups.is_empty() {
             out.push(load_tools_definition());
         }
         for id in &self.loaded {
-            let Some(group) = self.groups.iter().find(|g| &g.id == id) else { continue };
+            let Some(group) = groups.iter().find(|g| &g.id == id) else { continue };
             out.extend(group.tools.iter().filter_map(|name| self.tools.iter().find(|t| t.name() == name)).map(|t| definition(t.as_ref())));
         }
         if !self.artifacts.is_empty() {
@@ -547,8 +635,9 @@ impl Agent {
         };
         let mut lines = Vec::new();
         let (mut already, mut unknown) = (Vec::new(), Vec::new());
+        let groups = self.active_groups();
         for id in ids {
-            match self.groups.iter().find(|g| g.id == id) {
+            match groups.iter().find(|g| g.id == id) {
                 None => unknown.push(id),
                 Some(_) if self.loaded.contains(&id) => already.push(id),
                 Some(group) => {
@@ -561,7 +650,7 @@ impl Agent {
             lines.push(format!("Already loaded: {}.", already.join(", ")));
         }
         if !unknown.is_empty() {
-            let mut available: Vec<&str> = self.groups.iter().map(|g| g.id.as_str()).collect();
+            let mut available: Vec<&str> = groups.iter().map(|g| g.id.as_str()).collect();
             available.sort();
             lines.push(format!("No tool group named {}. Groups you can load: {}.", unknown.join(", "), available.join(", ")));
         }
@@ -648,6 +737,7 @@ impl Agent {
             Value::Array(parts)
         };
         self.messages.push(json!({ "role": "user", "content": content }));
+        self.update_small_window();
         let mut time_warned = 0.0;
         let mut definitions = self.definitions();
         let limited = self.config.max_turns != usize::MAX;
@@ -1368,7 +1458,7 @@ impl Agent {
             (self.on_event)(&Event::ToolFinished { name, ok, denied: false, text: &text, millis: 0 });
             return (ok, text, None);
         }
-        if name == LOAD_TOOLS && !self.groups.is_empty() {
+        if name == LOAD_TOOLS && !self.active_groups().is_empty() {
             let args: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
             self.tool_calls += 1;
             (self.on_event)(&Event::ToolStarted { name, args: &args });
@@ -1378,8 +1468,8 @@ impl Agent {
         }
         // A tool of a group not loaded yet (a resumed chat, a model that
         // skipped the step): it runs, and its group is loaded from here on.
-        if let Some(group) = self.groups.iter().find(|g| g.tools.iter().any(|t| t == name) && !self.loaded.contains(&g.id)) {
-            self.loaded.push(group.id.clone());
+        if let Some(group) = self.active_groups().into_iter().find(|g| g.tools.iter().any(|t| t == name) && !self.loaded.contains(&g.id)) {
+            self.loaded.push(group.id);
         }
         let Some(tool) = self.tools.iter().find(|t| t.name() == name) else {
             return (false, format!("There is no tool named `{name}`. The tools are: {}.", self.tool_names().join(", ")), None);
@@ -2151,6 +2241,61 @@ mod tests {
         assert_eq!(s.agent.context_window(), 8_192, "rak's requests get what Ollama runs, either way");
         let note = notes.borrow().join("\n");
         assert!(note.contains("8,192") && note.contains("4,096"), "{note}");
+    }
+
+    /// Answers "done" and keeps each call's system prompt and tool names;
+    /// its server says it runs 8,192 tokens.
+    /// Each call's system prompt and tool names.
+    type PromptsAndTools = Rc<RefCell<Vec<(String, Vec<String>)>>>;
+
+    struct KeepsTools(PromptsAndTools);
+
+    impl Model for KeepsTools {
+        fn chat(&mut self, messages: &[Value], tools: &[Value]) -> Result<Reply, ModelError> {
+            let names = tools.iter().map(|t| t["function"]["name"].as_str().unwrap_or("").to_string()).collect();
+            self.0.borrow_mut().push((messages[0]["content"].as_str().unwrap_or("").to_string(), names));
+            Ok(text("done"))
+        }
+        fn running_window(&self) -> Option<usize> {
+            Some(8_192)
+        }
+    }
+
+    #[test]
+    fn small_window_mode_applies_from_the_request_after_the_window_is_lowered_and_ends_above_it() {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let caps = Rc::new(RefCell::new(Vec::new()));
+        let mut s = setup("small-window-mode", vec![], 10);
+        s.agent.config.system_prompt = "sys\nBIG NOTE\nend".into();
+        s.agent.messages[0] = json!({ "role": "system", "content": s.agent.config.system_prompt });
+        let kept = caps.clone();
+        s.agent.small_window = Some(SmallWindow::new(
+            vec![ToolGroup { id: "explore".into(), description: "list folders".into(), tools: vec!["list_dir".into(), "code_map".into()] }],
+            vec!["BIG NOTE\n".into()],
+            "\n\nSMALL LINE".into(),
+            Box::new(move |cap| kept.borrow_mut().push(cap)),
+        ));
+        s.agent.set_context_window(40_960);
+        s.agent.set_model(Box::new(KeepsTools(seen.clone())));
+        assert_eq!(s.agent.run("hi").outcome, Outcome::Done);
+        assert_eq!(s.agent.context_window(), 8_192, "lowered by the re-check");
+        assert_eq!(s.agent.run("again").outcome, Outcome::Done);
+        s.agent.set_context_window(100_000); // a fallback with a bigger window, say
+        assert_eq!(s.agent.run("more").outcome, Outcome::Done);
+        let seen = seen.borrow();
+        let (first_prompt, first_tools) = &seen[0];
+        assert_eq!(first_prompt, "sys\nBIG NOTE\nend", "the first request was planned for 40,960");
+        assert!(first_tools.contains(&"list_dir".to_string()) && !first_tools.contains(&"load_tools".to_string()), "{first_tools:?}");
+        let (small_prompt, small_tools) = &seen[1];
+        assert_eq!(
+            small_prompt,
+            "sys\nend\n\nSMALL LINE\n\nTool groups you can load (call load_tools with their ids before using them):\n- explore: list folders (2 tools)"
+        );
+        assert!(!small_tools.iter().any(|t| t == "list_dir" || t == "code_map"), "{small_tools:?}");
+        assert_eq!(small_tools.last().map(String::as_str), Some("load_tools"));
+        let (back_prompt, back_tools) = &seen[2];
+        assert_eq!((back_prompt, back_tools), (first_prompt, first_tools), "above 16,384 it is as before");
+        assert_eq!(*caps.borrow(), [Some(6_144), None], "the result cap set for 8,192, cleared above 16,384");
     }
 
     /// Runs a big command first, then answers; its server says it runs 6,000 tokens.
