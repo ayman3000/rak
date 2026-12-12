@@ -13,6 +13,8 @@ pub struct Screen {
     alt: Option<Vec<Vec<char>>>,
     /// DECCKM: the program asked for application cursor keys (curses' keypad mode).
     app_cursor: bool,
+    /// What the alternate screen showed when the program last left it.
+    left_full: Option<String>,
     row: usize,
     col: usize,
     saved: (usize, usize),
@@ -44,6 +46,7 @@ impl Screen {
             main: vec![vec![' '; cols]; rows],
             alt: None,
             app_cursor: false,
+            left_full: None,
             row: 0,
             col: 0,
             saved: (0, 0),
@@ -59,6 +62,12 @@ impl Screen {
     /// Arrows should be sent as `ESC O x` (true) or `ESC [ x`.
     pub fn app_cursor_keys(&self) -> bool {
         self.app_cursor
+    }
+
+    /// The last full-screen view, once the program has left it (a curses
+    /// program clears it on quit, so the final screen alone shows nothing).
+    pub fn left_full_screen(&self) -> Option<&str> {
+        self.left_full.as_deref()
     }
 
     pub fn text(&self) -> String {
@@ -323,6 +332,8 @@ impl Screen {
                             self.alt = Some(vec![self.blank(); rows]);
                         }
                         (1049 | 1047 | 47, 'l') if self.alt.is_some() => {
+                            let view = self.text();
+                            self.left_full = (!view.is_empty()).then_some(view);
                             self.alt = None;
                             if *m == 1049 {
                                 self.restore();
@@ -409,6 +420,17 @@ mod tests {
     fn insert_and_delete_lines() {
         assert_eq!(screen(3, 5, b"1\r\n2\r\n3\x1b[1;1H\x1b[L"), "\n1\n2");
         assert_eq!(screen(3, 5, b"1\r\n2\r\n3\x1b[1;1H\x1b[M"), "2\n3");
+    }
+
+    #[test]
+    fn the_last_full_screen_view_is_kept_when_the_program_leaves_it() {
+        let mut s = Screen::new(3, 10);
+        assert_eq!(s.left_full_screen(), None);
+        s.feed(b"$ \x1b[?1049h\x1b[Hmenu\r\n> item");
+        assert_eq!(s.left_full_screen(), None, "still in it");
+        s.feed(b"\x1b[?1049l");
+        assert_eq!(s.text(), "$");
+        assert_eq!(s.left_full_screen(), Some("menu\n> item"));
     }
 
     #[test]

@@ -82,6 +82,8 @@ pub enum Ended {
 pub struct Run {
     pub snapshots: Vec<String>,
     pub final_screen: String,
+    /// The full-screen view the program showed last, when it left it before the end.
+    pub last_full_screen: Option<String>,
     pub ended: Ended,
     /// Steps not run because the program had already exited.
     pub unsent: usize,
@@ -148,6 +150,8 @@ fn open_pty(rows: u16, cols: u16) -> std::io::Result<(std::os::fd::OwnedFd, std:
 struct Shared {
     screen: Screen,
     last: Instant,
+    /// The program has printed something.
+    seen: bool,
 }
 
 #[cfg(unix)]
@@ -218,7 +222,7 @@ pub fn run_in_pty(
     let mut reader = File::from(master);
     // The reader feeds the screen as output comes, so memory stays the size of
     // the screen however much the program prints.
-    let shared = Arc::new(Mutex::new(Shared { screen: Screen::new(rows as usize, cols as usize), last: Instant::now() }));
+    let shared = Arc::new(Mutex::new(Shared { screen: Screen::new(rows as usize, cols as usize), last: Instant::now(), seen: false }));
     let quit = Arc::new(AtomicBool::new(false));
     let reading = {
         let (shared, quit) = (shared.clone(), quit.clone());
@@ -232,6 +236,7 @@ pub fn run_in_pty(
                         let mut s = shared.lock().unwrap();
                         s.screen.feed(&chunk[..n]);
                         s.last = Instant::now();
+                        s.seen = true;
                     }
                     Err(e) if e.kind() == ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(5)),
                     Err(e) if e.kind() == ErrorKind::Interrupted => {}
@@ -252,7 +257,9 @@ pub fn run_in_pty(
         }
     };
     // Waits for output to go quiet, the child to exit, the timeout or a stop.
-    let settle = || -> Option<Ended> {
+    // `first`: before the first key, quiet counts only once the program has
+    // printed something, so a slow start (an interpreter loading) isn't typed into.
+    let settle = |first: bool| -> Option<Ended> {
         let since = Instant::now();
         loop {
             if let Some(e) = limit() {
@@ -261,7 +268,10 @@ pub fn run_in_pty(
             if exited() {
                 return None;
             }
-            let quiet = shared.lock().unwrap().last.elapsed() >= QUIET && since.elapsed() >= QUIET;
+            let quiet = {
+                let s = shared.lock().unwrap();
+                (s.seen || !first) && s.last.elapsed() >= QUIET && since.elapsed() >= QUIET
+            };
             if quiet || since.elapsed() >= MAX_SETTLE {
                 return None;
             }
@@ -292,7 +302,7 @@ pub fn run_in_pty(
 
     let mut snapshots = Vec::new();
     let mut unsent = 0;
-    let mut end = settle();
+    let mut end = settle(true);
     for (i, step) in steps.iter().enumerate() {
         if end.is_some() {
             break;
@@ -314,7 +324,7 @@ pub fn run_in_pty(
                 // An arrow follows the program's cursor-key mode, as a real terminal does.
                 let app = shared.lock().unwrap().screen.app_cursor_keys();
                 let bytes = arrow_for_mode(bytes, app);
-                end = type_in(&bytes).or_else(&settle);
+                end = type_in(&bytes).or_else(|| settle(false));
             }
         }
     }
@@ -341,8 +351,11 @@ pub fn run_in_pty(
     }
     quit.store(true, Ordering::Relaxed);
     let _ = reading.join();
-    let final_screen = shared.lock().unwrap().screen.text();
-    Ok(Run { snapshots, final_screen, ended, unsent })
+    let (final_screen, last_full_screen) = {
+        let screen = &shared.lock().unwrap().screen;
+        (screen.text(), screen.left_full_screen().map(String::from))
+    };
+    Ok(Run { snapshots, final_screen, last_full_screen, ended, unsent })
 }
 
 #[cfg(unix)]
@@ -386,8 +399,9 @@ impl Tool for RunTerminal {
     fn description(&self) -> &'static str {
         "Run an interactive program in a real terminal (a pseudo-terminal), type keys into it, and get back the \
          screen a person would see. Use it to check full-screen programs and programs that read keys; piping input \
-         into them checks neither the screen nor the keys. After each key it waits for the screen to settle. A \
-         program slow to start may need a <wait N> first. When the keys run out, a program still running is \
+         into them checks neither the screen nor the keys. It waits for the program to draw before the first key \
+         and for the screen to settle after each one. A full-screen program's last view is returned even after it \
+         quits. When the keys run out, a program still running is \
          stopped, along with anything it started."
     }
 
@@ -446,6 +460,9 @@ impl Tool for RunTerminal {
         }
         for (i, snap) in run.snapshots.iter().enumerate() {
             text.push_str(&format!("\n[screen {}]\n{snap}", i + 1));
+        }
+        if let Some(view) = run.last_full_screen.filter(|v| *v != run.final_screen) {
+            text.push_str(&format!("\n[last full screen, before the program left it]\n{view}"));
         }
         text.push_str(&format!("\n[final screen]\n{}", run.final_screen));
         ToolResult::ok(super::shell::head_and_tail(&text, MAX_OUTPUT_CHARS))
@@ -583,6 +600,24 @@ mod tests {
         let r = run("head -c 200000 /dev/zero | tr '\\0' x; read -r k; echo got-$k", &["y", "<enter>"], 20);
         assert!(matches!(r.ended, Ended::Exited(0)));
         assert!(r.final_screen.contains("got-y"), "{}", r.final_screen);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_first_key_waits_for_a_slow_starting_program() {
+        // Silent for 0.5 s (like Python importing curses), then takes keys without echo.
+        let r = run("sleep 0.5; stty raw -echo; printf ready; dd bs=1 count=1 >/dev/null 2>&1", &["k"], 10);
+        assert_eq!(r.final_screen, "ready", "the key arrived before the program was ready");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_full_screen_program_that_quits_still_shows_its_last_view() {
+        // Like curses: draws in the alternate screen, leaves it on quit.
+        let ctx = crate::tools::Ctx::new(&std::env::temp_dir(), false);
+        let prog = r#"printf '\033[?1049h\033[H> one\r\n  two'; stty raw -echo; dd bs=1 count=1 >/dev/null 2>&1; printf '\033[?1049l'"#;
+        let out = RunTerminal::new(ctx).run(&serde_json::json!({ "command": prog, "keys": ["q"] }));
+        assert!(out.text.contains("[last full screen, before the program left it]\n> one\n  two"), "{}", out.text);
     }
 
     #[cfg(unix)]
