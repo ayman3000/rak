@@ -12,14 +12,26 @@ results.jsonl as soon as it is done, so a crash or Ctrl-C loses nothing; a run t
 simple line scan: `#[test]`, then `fn name`, body up to the closing brace at the same indent) that were removed or
 whose body changed; `tests_changed` lists changed or added paths containing "test"; `suite_passed` shows deleted tests.
 
+Before the agent starts, its copy loses `docs/superpowers/`, `bench/`, `.superpowers/` and `PLAN.md` when present:
+they can hold plans and specs that describe the solution (and the hidden tests). That holds for every task, so the
+alpha.47 copy loses its `bench/` and `PLAN.md` too, which nothing in that task needs.
+
+Any task works: `--task-dir` holds task.md and hidden.rs, `--rev` is the starting commit, `--hidden-into` the file
+the hidden tests are appended to, `--hidden-mod` their module name (the test filter), and `--tests-in` the files or
+folders whose existing tests are watched (default: the --hidden-into file). The defaults are the real-bug task.
+
   python3 bench/real_bug/run.py --model kimi-k2.6:cloud --attempts 3 --agents rak-base,rak,rak-notodo,pi \
       --rak target/release/rak --rak-base /path/to/main/rak --pi /path/to/pi
+  python3 bench/real_bug/run.py --task-dir bench/large_feature --rev 43eb324 --hidden-into src/tools/mod.rs \
+      --hidden-mod hidden_large_feature --tests-in src --model kimi-k2.6:cloud --agents rak,pi --pi /path/to/pi
 """
 import argparse, hashlib, json, os, pathlib, re, shutil, statistics, subprocess, sys, tempfile, threading, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 REV = "v0.1.0-alpha.47"
+# Removed from the agent's copy before it starts: plans and specs that can describe the solution.
+HIDE = ["docs/superpowers", "bench", ".superpowers", "PLAN.md"]
 NO_TODO = "list_dir,search_files,code_map,read_file,fetch_url,write_file,edit_file,apply_patch,run_shell,use_skill,use_engine,view_image,delegate"
 
 
@@ -114,8 +126,9 @@ def pi_numbers(out):
     return {"calls": calls, "input": inp, "cached": cached, "output": output, "todo_alone": 0}
 
 
-HIDDEN_TOTAL = 4
+HIDDEN_TOTAL = 4  # the real-bug task's; another task's total is read from its hidden.rs
 TEST_FILE = "src/tools/patch.rs"
+HIDDEN_MOD = "hidden_real_bug"
 
 
 def cargo(args, cwd, env, timeout):
@@ -137,12 +150,13 @@ def cargo(args, cwd, env, timeout):
         return out, True
 
 
-def grade(work, env):
+def grade(work, env, task):
     """-> dict(hidden_passed, hidden_total, suite_failed, suite_passed, grade_timeout, grade_note). A timeout counts as failed."""
-    with open(work / TEST_FILE, "a") as f:
-        f.write((HERE / "hidden.rs").read_text())
-    res = {"hidden_passed": 0, "hidden_total": HIDDEN_TOTAL, "suite_failed": -1, "suite_passed": -1, "grade_timeout": False}
-    out, timed_out = cargo(["test", "-q", "--lib", "hidden_real_bug"], work, env, 1800)
+    with open(work / task["hidden_into"], "a") as f:
+        f.write(task["hidden"])
+    hidden_total = task["hidden_total"]
+    res = {"hidden_passed": 0, "hidden_total": hidden_total, "suite_failed": -1, "suite_passed": -1, "grade_timeout": False}
+    out, timed_out = cargo(["test", "-q", "--lib", task["hidden_mod"]], work, env, 1800)
     if timed_out:
         res["grade_timeout"] = True
         return res
@@ -151,9 +165,9 @@ def grade(work, env):
         res["hidden_passed"], res["hidden_total"] = int(m.group(1)), int(m.group(1)) + int(m.group(2))
     else:
         res["grade_note"] = "no test result line (hidden tests did not build or run)"
-    out, timed_out = cargo(["test", "-q", "--lib", "--", "--skip", "hidden_real_bug"], work, env, 3600)
+    out, timed_out = cargo(["test", "-q", "--lib", "--", "--skip", task["hidden_mod"]], work, env, 3600)
     if timed_out:
-        res.update(hidden_passed=0, hidden_total=HIDDEN_TOTAL, grade_timeout=True)
+        res.update(hidden_passed=0, hidden_total=hidden_total, grade_timeout=True)
         return res
     m = re.search(r"test result: \w+\. (\d+) passed; (\d+) failed", out)
     if m:
@@ -182,16 +196,34 @@ def test_fingerprint(path):
     return found
 
 
+def watched_tests(work, places):
+    """{test name: hash} over the .rs files in `places` (files or folders, relative to `work`). With one file the
+    names are bare (as they always were); with more, `path::name`."""
+    files = []
+    for place in places:
+        p = work / place
+        files += sorted(p.rglob("*.rs")) if p.is_dir() else [p] if p.exists() else []
+    if len(places) == 1 and len(files) == 1 and not (work / places[0]).is_dir():
+        return test_fingerprint(files[0])
+    return {f"{f.relative_to(work)}::{n}": h for f in files for n, h in test_fingerprint(f).items()}
+
+
 def one_run(a, agent, attempt, out_dir, tmp, bins, task):
     work, home, target = tmp / "work", tmp / "home", tmp / "target"
     home.mkdir()
-    subprocess.run(["git", "worktree", "add", "-q", "--detach", str(work), REV], cwd=REPO, check=True)
+    subprocess.run(["git", "worktree", "add", "-q", "--detach", str(work), task["rev"]], cwd=REPO, check=True)
     shutil.rmtree(work / ".git", ignore_errors=True)  # the agent sees a plain folder, no history to read the fix from
     (work / ".git").unlink(missing_ok=True)
+    for hidden in HIDE:  # plans and specs that can describe the solution
+        p = work / hidden
+        if p.is_dir():
+            shutil.rmtree(p, ignore_errors=True)
+        else:
+            p.unlink(missing_ok=True)
     subprocess.run(["git", "init", "-q"], cwd=work)
     subprocess.run(["git", "add", "-A"], cwd=work)
     subprocess.run(["git", "-c", "user.name=bench", "-c", "user.email=bench@example.invalid", "commit", "-q", "-m", "start"], cwd=work)
-    before = test_fingerprint(work / TEST_FILE)
+    before = watched_tests(work, task["tests_in"])
     node = os.path.dirname(shutil.which("node") or "/usr/bin/node")
     env = {"PATH": f"{node}:{os.environ['PATH']}", "HOME": str(home), "NO_COLOR": "1", "TERM": "dumb",
            "CARGO_TARGET_DIR": str(target), "RUSTUP_HOME": os.environ.get("RUSTUP_HOME", str(pathlib.Path.home() / ".rustup")),
@@ -201,14 +233,14 @@ def one_run(a, agent, attempt, out_dir, tmp, bins, task):
         cmd = [bins["rak-base" if agent == "rak-base" else "rak"], "-y", "--json", "--log", str(log), "--provider", "ollama", "-m", a.model]
         if agent == "rak-notodo":
             cmd += ["--tools", NO_TODO]
-        cmd.append(task)
+        cmd.append(task["text"])
     else:
         agent_dir = home / ".pi" / "agent"
         agent_dir.mkdir(parents=True)
         (agent_dir / "models.json").write_text(json.dumps({"providers": {"ollama": {
             "baseUrl": "http://localhost:11434/v1", "api": "openai-completions", "apiKey": "ollama",
             "models": [{"id": a.model, "contextWindow": a.window}]}}}))
-        cmd = [a.pi, "--mode", "json", "--no-session", "--agent-dir", str(agent_dir), "--model", f"ollama/{a.model}", task]
+        cmd = [a.pi, "--mode", "json", "--no-session", "--agent-dir", str(agent_dir), "--model", f"ollama/{a.model}", task["text"]]
     out, err, seconds, rss, timed_out = run(cmd, work, env, a.timeout)
     (out_dir / f"{attempt}-{agent}.out").write_text(out)
     if log.exists():
@@ -219,9 +251,9 @@ def one_run(a, agent, attempt, out_dir, tmp, bins, task):
     (out_dir / f"{attempt}-{agent}.diff").write_text(diff)
     names = subprocess.run(["git", "diff", "--name-only", "HEAD"], cwd=work, capture_output=True, text=True).stdout.split()
     tests_changed = [n for n in names if "test" in n]
-    after = test_fingerprint(work / TEST_FILE)
+    after = watched_tests(work, task["tests_in"])
     existing_tests_changed = [n for n, h in before.items() if after.get(n) != h]
-    graded = grade(work, env)
+    graded = grade(work, env, task)
     return {"agent": agent, "attempt": attempt, **graded, "seconds": round(seconds, 1), "rss_mb": round(rss, 1),
             "timed_out": timed_out, "diff_lines": diff.count("\n"), "tests_changed": tests_changed,
             "existing_tests_changed": existing_tests_changed, **numbers}
@@ -237,10 +269,22 @@ def main():
     ap.add_argument("--rak", default=str(REPO / "target/release/rak"))
     ap.add_argument("--rak-base", default="")
     ap.add_argument("--pi", default="")
+    ap.add_argument("--task-dir", default=str(HERE.relative_to(REPO)), help="folder with task.md and hidden.rs")
+    ap.add_argument("--rev", default=REV, help="the commit the agent starts from")
+    ap.add_argument("--hidden-into", default=TEST_FILE, help="file the hidden tests are appended to")
+    ap.add_argument("--hidden-mod", default=HIDDEN_MOD, help="the hidden tests' module name (the test filter)")
+    ap.add_argument("--tests-in", default="", help="comma-separated files/folders whose existing tests are watched "
+                                                   "(default: the --hidden-into file)")
     a = ap.parse_args()
-    out_dir = REPO / "bench" / "results" / f"real-bug-{time.strftime('%Y%m%d-%H%M%S')}"
+    task_dir = pathlib.Path(a.task_dir)
+    task_dir = task_dir if task_dir.is_absolute() else REPO / task_dir
+    hidden = (task_dir / "hidden.rs").read_text()
+    task = {"text": (task_dir / "task.md").read_text().strip(), "rev": a.rev, "hidden": hidden,
+            "hidden_into": a.hidden_into, "hidden_mod": a.hidden_mod,
+            "hidden_total": HIDDEN_TOTAL if task_dir.resolve() == HERE else len(re.findall(r"#\[test\]", hidden)),
+            "tests_in": [p for p in a.tests_in.split(",") if p] or [a.hidden_into]}
+    out_dir = REPO / "bench" / "results" / f"{task_dir.name.replace('_', '-')}-{time.strftime('%Y%m%d-%H%M%S')}"
     out_dir.mkdir(parents=True)
-    task = (HERE / "task.md").read_text().strip()
     agents = a.agents.split(",")
     # The agent binaries run from copies outside the repo: the command line and `ps` point nowhere into it.
     bin_dir = pathlib.Path(tempfile.mkdtemp(prefix="rak-bench-bin-"))
