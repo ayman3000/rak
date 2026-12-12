@@ -42,6 +42,33 @@ pub fn find(name: &str) -> Option<&'static Provider> {
     all().iter().find(|p| p.name.eq_ignore_ascii_case(name))
 }
 
+/// The address `ollama` goes to for an OLLAMA_HOST value, as Ollama's own
+/// client reads it: `host`, `host:port`, `http://host:port` or `https://…`,
+/// a trailing slash allowed. No scheme: http; no port: 11434 (443 for https, as Ollama does); a server's bind
+/// address 0.0.0.0 means this machine. None for an empty value.
+pub fn ollama_host_url(value: &str) -> Option<String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    let (scheme, rest) = match value.split_once("://") {
+        Some((scheme, rest)) => (scheme.to_ascii_lowercase(), rest),
+        None => ("http".to_string(), value),
+    };
+    let rest = rest.trim_end_matches('/');
+    let (host, port) = match rest.rsplit_once(':') {
+        Some((host, port)) if !host.ends_with(':') && port.chars().all(|c| c.is_ascii_digit()) && !port.is_empty() => (host, port),
+        _ => (rest, if scheme == "https" { "443" } else { "11434" }),
+    };
+    let host = if host == "0.0.0.0" { "127.0.0.1" } else { host };
+    if host.is_empty() {
+        return None;
+    }
+    // A bare IPv6 address needs its brackets in a URL.
+    let host = if host.contains(':') && !host.starts_with('[') { format!("[{host}]") } else { host.to_string() };
+    Some(format!("{scheme}://{host}:{port}/v1"))
+}
+
 /// The names, for messages: "ollama, ollama-cloud, anthropic, …".
 pub fn names() -> String {
     all().iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")
@@ -89,6 +116,20 @@ pub fn parse(text: &str) -> Result<Vec<Provider>, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ollama_host_values_become_addresses() {
+        let url = super::ollama_host_url;
+        assert_eq!(url("gpu-box").as_deref(), Some("http://gpu-box:11434/v1"));
+        assert_eq!(url("gpu-box:11500").as_deref(), Some("http://gpu-box:11500/v1"));
+        assert_eq!(url("http://10.0.0.5:11434/").as_deref(), Some("http://10.0.0.5:11434/v1"));
+        assert_eq!(url("https://ollama.example.com").as_deref(), Some("https://ollama.example.com:443/v1"));
+        assert_eq!(url("https://ollama.example.com:443/").as_deref(), Some("https://ollama.example.com:443/v1"));
+        assert_eq!(url("0.0.0.0").as_deref(), Some("http://127.0.0.1:11434/v1"));
+        assert_eq!(url("0.0.0.0:11434").as_deref(), Some("http://127.0.0.1:11434/v1"));
+        assert_eq!(url("").as_deref(), None);
+        assert_eq!(url("  ").as_deref(), None);
+    }
+
     use super::*;
 
     #[test]

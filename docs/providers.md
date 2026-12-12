@@ -115,6 +115,7 @@ rak reads the environment first, then `./.env` in the project, then `~/.config/r
 | `RAK_EFFORT` | the reasoning effort: `low`, `medium`, `high`, `xhigh` or `max` (empty: the model's own) |
 | `RAK_SUGGEST` | `0`: no guess of the next request in a chat's prompt (empty: on) |
 | `RAK_BASE_URL` | the selected provider at another address, e.g. Ollama on another machine |
+| `OLLAMA_HOST` | where the `ollama` provider goes when neither `--base-url` nor `RAK_BASE_URL` is given: Ollama's own variable, so a machine already set up for `ollama` works as it is. `gpu-box`, `gpu-box:11500` or `http://gpu-box:11434` (no port: 11434; `0.0.0.0` means this machine). Other providers ignore it |
 | `RAK_API_KEY` | the key for a server named only by `--base-url` |
 
 **A key never reaches another provider's server.** Defaults from the file never mix with flags: `--provider` uses that provider's own address even when `RAK_BASE_URL` is set, and `--base-url` drops the selected provider and its key. Values read from the files stay inside rak: commands the agent runs don't see them.

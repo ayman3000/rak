@@ -294,6 +294,7 @@ pub struct Route {
 /// - `--provider NAME`: that provider's own address and its own key.
 /// - Nothing named: Ollama on this machine, or Anthropic for a claude-*
 ///   model when ANTHROPIC_API_KEY is set.
+/// - `ollama` with no address given: OLLAMA_HOST, if set.
 /// - An address alone (`--base-url`): that server, with RAK_API_KEY if set.
 /// - `--api-key-env NAME` always picks the key.
 ///
@@ -323,7 +324,9 @@ pub fn route(o: &Options, model: Option<&str>, has_anthropic_key: bool) -> Resul
         },
         (None, None) => KeySource::IfSet("RAK_API_KEY"),
     };
-    let base_url = base_url.map(str::to_string).or_else(|| named.map(|p| p.base_url.clone())).unwrap_or_default();
+    // Ollama's own variable points `ollama` at another machine, after --base-url and RAK_BASE_URL.
+    let ollama_host = || named.filter(|p| p.name == "ollama").and(o.ollama_host.as_deref()).and_then(providers::ollama_host_url);
+    let base_url = base_url.map(str::to_string).or_else(ollama_host).or_else(|| named.map(|p| p.base_url.clone())).unwrap_or_default();
     Ok(Route { provider: named, base_url, key })
 }
 
@@ -503,6 +506,7 @@ pub fn run(mut o: Options) -> i32 {
     }
     o.provider = o.provider.or_else(|| key("RAK_PROVIDER"));
     o.base_url = o.base_url.or_else(|| key("RAK_BASE_URL"));
+    o.ollama_host = o.ollama_host.or_else(|| key("OLLAMA_HOST"));
     o.no_suggest = o.no_suggest || super::settings_command::is_off(key("RAK_SUGGEST").as_deref());
     if let Some(pick) = pick.as_ref().filter(|_| !named) {
         let is_set = |name: &str| match name {
@@ -1994,6 +1998,7 @@ mod tests {
         let mut o = super::super::args::parse_args(Vec::new());
         (o.provider, o.provider_flag) = (provider.map(str::to_string), provider_flag);
         (o.base_url, o.base_url_flag) = (base_url.map(str::to_string), base_url_flag);
+        o.ollama_host = None;
         o
     }
 
@@ -2091,6 +2096,25 @@ mod tests {
         assert!(r.provider.unwrap().anthropic);
         let r = route(&options(None, false, None, false), Some("claude-haiku-5-5"), false).unwrap();
         assert_eq!(r.provider.unwrap().name, "ollama", "no Anthropic key: stays local");
+    }
+
+    #[test]
+    fn ollama_host_points_only_the_ollama_provider_and_comes_last() {
+        let host = |mut o: Options, h: &str| {
+            o.ollama_host = Some(h.to_string());
+            route(&o, None, false).unwrap().base_url
+        };
+        // Nothing else given: the default provider is ollama, at OLLAMA_HOST.
+        assert_eq!(host(options(None, false, None, false), "gpu-box"), "http://gpu-box:11434/v1");
+        assert_eq!(host(options(Some("ollama"), true, None, false), "gpu-box:11500"), "http://gpu-box:11500/v1");
+        // RAK_BASE_URL (from the file or environment) and --base-url win.
+        assert_eq!(host(options(Some("ollama"), false, Some("http://a:1/v1"), false), "gpu-box"), "http://a:1/v1");
+        assert_eq!(host(options(None, false, Some("http://b:2/v1"), true), "gpu-box"), "http://b:2/v1");
+        // Other providers ignore it, ollama-cloud included.
+        assert_eq!(host(options(Some("ollama-cloud"), true, None, false), "gpu-box"), "https://ollama.com/v1");
+        assert_eq!(host(options(Some("lmstudio"), true, None, false), "gpu-box"), "http://localhost:1234/v1");
+        // An empty value is not set.
+        assert_eq!(host(options(None, false, None, false), " "), "http://localhost:11434/v1");
     }
 
     #[test]

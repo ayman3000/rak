@@ -136,6 +136,8 @@ pub struct Options {
     pub provider: Option<String>,
     /// None: the provider's default address.
     pub base_url: Option<String>,
+    /// OLLAMA_HOST, as set: where the `ollama` provider goes when no address is given.
+    pub ollama_host: Option<String>,
     /// --provider / --base-url were on the command line, not defaults from
     /// RAK_PROVIDER / RAK_BASE_URL: a flag never mixes with the other's
     /// default, so one provider's key never reaches another's server.
@@ -245,6 +247,7 @@ pub fn parse_args(args: Vec<String>) -> Options {
         model: env("RAK_MODEL"),
         provider: env("RAK_PROVIDER"),
         base_url: env("RAK_BASE_URL"),
+        ollama_host: env("OLLAMA_HOST"),
         provider_flag: false,
         base_url_flag: false,
         model_flag: false,
