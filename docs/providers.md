@@ -113,13 +113,17 @@ and rak behaves as it always has.
   `mcp:<server>`. Only tools that exist are listed. With `--talk`, `send_message` and `wait_message` stay sent.
   With the shorter tool list and prompt, the first request at 8,192 tokens measured about 1,981 tokens instead of about 2,844.
 - **Tool results are capped** at three quarters of the window in characters (a quarter of the window in
-  tokens): 6,144 characters at 8,192. `read_file`, `run_shell` and `search_files` keep within it, and a file
-  that is longer comes back in parts, each saying where to continue.
+  tokens): 6,144 characters at 8,192. `read_file`, `run_shell`, `search_files` and `list_dir` keep within it,
+  and a file that is longer comes back in parts, each saying where to continue.
 - **A reply reserve**: an eighth of the window (at least 1,024 and at most 4,096 tokens) is kept free for the
   model's answer, so a request is fitted to what is left.
 - **Shortened, not stubbed**: when the conversation is still too big after old output is dropped and earlier
   steps are summarized, the newest tool results are cut (head and tail kept, with a note where they were cut)
-  instead of being replaced by a stub, and the summary keeps the newest step and the latest request.
+  instead of being replaced by a stub, and the summary keeps the newest step and the latest request. The same
+  order runs when the server says a request is too long (it may count more tokens than rak's estimate).
+- **Too small to fit**: when not even the shortest request fits (the prompt, the tools, the newest results cut
+  to a few hundred characters each and the reply reserve), rak sends nothing and stops with a note saying
+  what takes the room and what to do: a larger window, or a narrower request.
 - The prompt leaves out the notes for big projects and for `delegate`.
 
 `--context N` sets the window, so `--context 8192` turns this on with any model.

@@ -91,11 +91,15 @@ pub fn lines_within(text: &str, first: usize, last: Option<usize>, cap: usize) -
     let total = text.lines().count();
     let mut kept: Vec<String> = Vec::new();
     let mut used = 0;
+    let mut cut = String::new();
     for line in body.lines() {
         let len = line.chars().count() + 1;
         if used + len > cap {
             if kept.is_empty() {
                 kept.push(line.chars().take(cap).collect());
+                // The rest of this line is reachable only by character offset.
+                let start: usize = text.split_inclusive('\n').take(first - 1).map(|l| l.chars().count()).sum();
+                cut = format!("\n… [line {first} cut at {cap} characters; read the rest with offset {}]", start + cap);
             }
             break;
         }
@@ -104,7 +108,7 @@ pub fn lines_within(text: &str, first: usize, last: Option<usize>, cap: usize) -
     }
     let end = first + kept.len() - 1;
     let more = if end < total { format!(" — call again with start_line {} for more", end + 1) } else { String::new() };
-    format!("[lines {first}–{end} of {total}{more}]\n{}", kept.join("\n"))
+    format!("[lines {first}–{end} of {total}{more}]\n{}{cut}", kept.join("\n"))
 }
 
 /// Rows joined with newlines, dropping the last ones when they would pass the
@@ -593,6 +597,19 @@ mod tests {
         ctx.set_result_cap(None);
         let none = ReadFile(ctx).run(&json!({ "path": "big.txt", "start_line": 1, "end_line": 2000 }));
         assert!(none.text.chars().count() > 20_000);
+    }
+
+    #[test]
+    fn a_capped_single_long_line_says_it_was_cut_and_where_the_rest_is() {
+        let dir = crate::tools::testing::temp_dir("cap-one-line");
+        let line: String = (0..2_000).map(|i| format!("{i:04},")).collect();
+        std::fs::write(dir.join("min.js"), format!("// head\n{line}\n")).unwrap();
+        let ctx = Ctx::new(&dir, false);
+        ctx.set_result_cap(Some(2_000));
+        let r = ReadFile(ctx).run(&json!({ "path": "min.js", "start_line": 2 }));
+        assert!(r.text.contains("line 2 cut at 2000 characters"), "{}", &r.text[r.text.len() - 150..]);
+        // Line 2 starts at character 8 ("// head\n"), so the rest is at 8 + 2,000.
+        assert!(r.text.contains("offset 2008"), "{}", &r.text[r.text.len() - 150..]);
     }
 
     #[test]

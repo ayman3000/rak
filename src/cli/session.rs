@@ -468,7 +468,7 @@ const SMALL_WINDOW_GROUPS: [(&str, &str, &[&str]); 7] = [
     ("web", "fetch a page, search the web", &["fetch_url", "web_search"]),
     ("media", "look at an image", &["view_image"]),
     ("skills", "use a saved skill or an engine", &["use_skill", "use_engine", "save_skill", "set_skill"]),
-    ("memory", "remember facts, save routines and tools", &["remember", "save_routine", "save_tool", "past_chats", "ask", "snap"]),
+    ("memory", "remember facts, save routines and tools", &["remember", "save_routine", "save_tool", "past_chats"]),
 ];
 
 /// Added to the prompt in a small window only.

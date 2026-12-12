@@ -168,8 +168,7 @@ pub struct Ctx {
     result_cap: Arc<AtomicUsize>,
 }
 
-/// The largest window that counts as small, in tokens.
-const SMALL_WINDOW: usize = 16_384;
+use crate::agent::SMALL_WINDOW;
 
 /// A tool result's cap in a small window: a quarter of it, at 3 characters a
 /// token. None for any larger window: tools behave as they always have.

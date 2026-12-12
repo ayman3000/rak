@@ -1561,7 +1561,9 @@ pub fn image_message(images: &[Image]) -> Value {
     json!({ "role": "user", "content": parts })
 }
 
-/// A window this small or smaller is said at the start, with how to get more room.
+/// The largest window that counts as small, in tokens: small-window mode
+/// and the tool-result cap (`tools::small_window_cap`) switch here, and such
+/// a window is said at the start, with how to get more room.
 pub const SMALL_WINDOW: usize = 16_384;
 
 /// Whether a message carries an image.
@@ -2421,7 +2423,8 @@ mod tests {
         let rest: Vec<String> = agent.tools.iter().map(|t| t.name().to_string()).filter(|n| !six.contains(&n.as_str())).collect();
         let group = ToolGroup { id: "more".into(), description: "the other tools".into(), tools: rest };
         let cap_ctx = ctx.clone();
-        agent.small_window = Some(SmallWindow::new(vec![group], vec![note], "\n\nSMALL".into(), Box::new(move |cap| cap_ctx.set_result_cap(cap))));
+        agent.small_window =
+            Some(SmallWindow::new(vec![group], vec![note], "\n\nSMALL".into(), Box::new(move |cap| cap_ctx.set_result_cap(cap))));
         (agent, dir)
     }
 

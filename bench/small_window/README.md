@@ -49,6 +49,9 @@ python3 /path/to/run_ab.py --alpha72 /path/to/bin/rak-alpha.72-linux-aarch64 \
 
 `--runs` is the number of runs **per binary**: 3 to 5 (6 to 10 runs in all). The last lines it prints are per
 run and then totals per binary. `ab-scores.json` says which binary each `rak-<n>` directory was.
+If the copy still has `rak-<n>` folders from earlier runs, they are left alone and the new runs are numbered
+after them (it says so first); a fresh copy keeps `analyze.py rak-*` to this comparison. A run that fails
+(a grading timeout, say) is printed as such and counts as 0 out of 15, and the other runs go on.
 
 (By hand instead: `RAK_BIN=/path/rak-alpha.72-linux-aarch64` for one run, the other binary for the next, and
 so on; give each run its own `rak-<n>` directory. `score_benchmark.py` as it is groups by agent name, so it
@@ -71,7 +74,7 @@ For **every run** (do not drop bad ones, and do not send only the best):
 
 - which binary, and the hidden checks passed **out of 15** (your scorer's `hidden_passed`),
 - model calls, context summaries, refused requests (a 400 "exceeds the available context"), seconds,
-- the `analyze.py` output (its rows: calls, summaries, dropped/shortened notes, refused, reads and their
+- the `analyze.py` output (its rows: calls, summaries, dropped/shortened notes, refused, stopped too small, reads and their
   classes: first, next part, re-read after a summary, re-read, other).
 
 Then the **totals per binary, labelled as totals**, out of **15 x the number of runs** (45 for three runs per
