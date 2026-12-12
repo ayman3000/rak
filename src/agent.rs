@@ -947,6 +947,14 @@ impl Agent {
     /// One last call without tools, for an answer from what the model has.
     fn last_word(&mut self, turns: usize, outcome: Outcome, note: &str) -> RunResult {
         self.messages.push(json!({ "role": "user", "content": note }));
+        // A small window: this call goes without tools, but within the budget too.
+        let window = self.config.context_window;
+        if window <= SMALL_WINDOW {
+            let budget = window.saturating_sub(reply_reserve(window)).saturating_mul(CHARS_PER_TOKEN).max(1);
+            if let Err(why) = self.fit_small(budget, 0) {
+                return RunResult { outcome: Outcome::Failed(why), answer: String::new(), turns };
+            }
+        }
         let answer = match self.call_model(turns.saturating_add(1), &[]) {
             Ok(reply) => reply.content,
             Err(_) if self.stop.requested() => return self.stopped(turns),
@@ -995,8 +1003,12 @@ impl Agent {
     /// `fit` for a small window: the same first two steps (old outputs
     /// stubbed, then the older part summarized), but the newest step's
     /// results are shortened (head and tail, each keeping its tool-call id)
-    /// rather than replaced by stubs. When even the smallest valid request is
-    /// over the window, nothing is changed and Err says why.
+    /// rather than replaced by stubs, and the summary keeps the newest part
+    /// and the latest request word for word. Err says why when even the
+    /// smallest valid request is over the window (checked first, before
+    /// anything changes), or when the request is still over budget after
+    /// summarizing and shortening (then the conversation has been changed,
+    /// but nothing is sent).
     fn fit_small(&mut self, budget: usize, definitions_size: usize) -> Result<(), String> {
         if conversation_size(&self.messages) <= budget {
             return Ok(());
@@ -1022,7 +1034,7 @@ impl Agent {
             (self.on_event)(&Event::Note(&format!("context is filling up: dropped {dropped} old tool outputs")));
         }
         if conversation_size(&self.messages) > budget {
-            self.compact(budget / 4);
+            self.compact((budget / 4).max(self.newest_tail()));
         }
         // Older outputs still go before the newest step's results: those are never stubbed.
         let newest = newest_start(&self.messages);
@@ -1056,7 +1068,7 @@ impl Agent {
     /// again; Err: the diagnostic, when nothing could.
     fn shrink_small_after_overflow(&mut self, definitions_size: usize) -> Result<(), String> {
         let size = conversation_size(&self.messages);
-        if self.compact(size / 4) {
+        if self.compact((size / 4).max(self.newest_tail())) {
             return Ok(());
         }
         let target = size / 2;
@@ -1073,6 +1085,16 @@ impl Agent {
             (self.on_event)(&Event::Note(&format!("shortened {shortened} new tool outputs to fit")));
         }
         Ok(())
+    }
+
+    /// In a small window, how much the summary must keep word for word: from
+    /// the newest step or the latest request, whichever is earlier, to the
+    /// end. A note rak adds after the step would otherwise be the whole kept
+    /// part, and the step's results and the request summarized away.
+    fn newest_tail(&self) -> usize {
+        let request = self.messages.iter().rposition(is_request).unwrap_or(usize::MAX);
+        let keep_from = newest_start(&self.messages).min(request);
+        conversation_size(&self.messages[keep_from..])
     }
 
     /// Why a small window can't take the next request: the window, what
@@ -1517,7 +1539,14 @@ const CUT_NOTE_ROOM: usize = 160;
 
 /// Notes rak itself adds between a tool step and the next call: they don't
 /// end the step the way a new request does.
-const IN_RUN_NOTES: [&str; 4] = ["[budget note]", "[time note]", "[progress note]", "You sent an empty reply."];
+const IN_RUN_NOTES: [&str; 6] = [
+    "[budget note]",
+    "[time note]",
+    "[progress note]",
+    "You sent an empty reply.",
+    "You have used this task's token budget.",
+    "You have reached the turn limit.",
+];
 
 /// A request from the person: a user message that is not one of rak's
 /// in-run notes nor the images a tool brought.
@@ -3411,6 +3440,86 @@ mod tests {
         assert!(why.contains("your latest message"), "{why}");
         assert!(!why.contains("the newest results"), "{why}");
         assert_eq!(s.seen.borrow().len(), 0);
+        let _ = std::fs::remove_dir_all(&s.dir);
+    }
+
+    /// The 8K scenario of `a_nearly_full_8k_window_…`, with `configure`
+    /// applied before the run; the requests sent come back.
+    fn small_full_with(label: &str, configure: impl FnOnce(&mut Agent)) -> Vec<Vec<Value>> {
+        let shell = "printf '%.0s0123456789' $(seq 1 500)";
+        let step = calls(vec![
+            ("read_file", json!({ "path": "a.txt" })),
+            ("read_file", json!({ "path": "b.txt" })),
+            ("run_shell", json!({ "command": shell })),
+        ]);
+        let mut s = setup(label, vec![Ok(step), Ok(text("SUMMARY")), Ok(text("done"))], 10);
+        s.agent.set_context_window(8_192);
+        std::fs::write(s.dir.join("a.txt"), numbered("a", 5_000)).unwrap();
+        std::fs::write(s.dir.join("b.txt"), numbered("b", 5_000)).unwrap();
+        let mut history = vec![json!({ "role": "user", "content": "read the project" })];
+        for i in 0..4 {
+            history.extend(read_step(&format!("old{i}"), &format!("src/old{i}.rs"), 2_500));
+        }
+        s.agent.restore(history);
+        configure(&mut s.agent);
+        let result = s.agent.run("go on");
+        assert_eq!(result.outcome, Outcome::Done, "{label}");
+        let seen = s.seen.borrow().clone();
+        let _ = std::fs::remove_dir_all(&s.dir);
+        seen
+    }
+
+    #[test]
+    fn a_note_after_the_newest_step_does_not_let_the_summary_take_its_results() {
+        let timed = |agent: &mut Agent| {
+            agent.time_limit = Some((Instant::now() - Duration::from_secs(540), Duration::from_secs(600)));
+        };
+        let budgeted = |agent: &mut Agent| agent.input_budget = Some(12);
+        for (label, seen) in [
+            ("small-time-note", small_full_with("small-time-note", timed)),
+            ("small-budget-note", small_full_with("small-budget-note", budgeted)),
+        ] {
+            let sent = seen.last().unwrap();
+            for id in ["c0", "c1", "c2"] {
+                let results: Vec<&str> = sent
+                    .iter()
+                    .filter(|m| m["role"] == "tool" && m["tool_call_id"] == id)
+                    .map(|m| m["content"].as_str().unwrap())
+                    .collect();
+                assert_eq!(results.len(), 1, "{label}: {id} answered once in {sent:?}");
+                assert!(!results[0].starts_with("[output of ") && results[0].contains("[cut here:"), "{label}: {id}: {}", results[0]);
+            }
+            let request = sent.iter().any(|m| m["role"] == "user" && m["content"].as_str().is_some_and(|c| c.starts_with("go on")));
+            assert!(request, "{label}: the person's request is kept");
+        }
+    }
+
+    #[test]
+    fn a_conversation_too_big_for_a_4000_window_stops_after_the_summary() {
+        let mut s = setup("compact-ahead-4k", vec![Err(ModelError::Fatal("down".into())), Ok(text("never"))], 10);
+        s.agent.set_context_window(4_000);
+        s.agent.restore(earlier_chat());
+        let result = s.agent.run("request 4");
+        let Outcome::Failed(why) = result.outcome else { panic!("{:?}", result.outcome) };
+        assert!(why.contains("4,000-token window is too small"), "{why}");
+        assert_eq!(s.seen.borrow().len(), 1, "the summary call only");
+        let _ = std::fs::remove_dir_all(&s.dir);
+    }
+
+    #[test]
+    fn the_last_word_in_a_small_window_is_fitted_first() {
+        // One turn: six reads of 4,000 characters, then the turn limit's
+        // last call, which is over the 8K window's budget unless fitted.
+        let mut s = many_reads("small-last-word", 6, 4_000, vec![Ok(text("where things stand"))]);
+        s.agent.config.max_turns = 1;
+        let result = s.agent.run("read them all");
+        assert_eq!((result.outcome, result.answer.as_str()), (Outcome::MaxTurns, "where things stand"));
+        let seen = s.seen.borrow();
+        let sent = seen.last().unwrap();
+        assert!(conversation_size(sent) <= (8_192 - 1_024) * CHARS_PER_TOKEN, "{}", conversation_size(sent));
+        let results: Vec<&str> = sent.iter().filter(|m| m["role"] == "tool").map(|m| m["content"].as_str().unwrap()).collect();
+        assert_eq!(results.len(), 6);
+        assert!(results.iter().all(|c| !c.starts_with("[output of ") && c.contains("[cut here:")), "{results:?}");
         let _ = std::fs::remove_dir_all(&s.dir);
     }
 
