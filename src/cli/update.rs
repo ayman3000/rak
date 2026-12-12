@@ -309,18 +309,20 @@ pub fn notice() -> Option<String> {
 /// Looks for a newer release on a thread of its own, when the last look was
 /// due (see `check_due`), and saves what it saw for the next chat. Any failure
 /// (no network, GitHub busy) saves nothing and says nothing.
-pub fn check_in_background() {
+pub fn check_in_background(shown: Option<String>) -> Found {
+    let found = Found::default();
     if check_off(super::settings::key("RAK_UPDATE_CHECK").as_deref()) {
-        return;
+        return found;
     }
-    let Some(file) = check_file() else { return };
+    let Some(file) = check_file() else { return found };
     let now = rak::sessions::now_seconds();
     let (checked, saved) = parse_check(&std::fs::read_to_string(&file).unwrap_or_default());
     let current = format!("v{}", env!("CARGO_PKG_VERSION"));
     let found_newer = saved.is_some_and(|newest| compare(&newest, &current) == Ordering::Greater);
     if !check_due(checked, now, found_newer) {
-        return;
+        return found;
     }
+    let handle = found.clone();
     std::thread::spawn(move || {
         let Ok(tags) = release_tags_page(5) else { return };
         let Some(newest) = newest(&tags) else { return };
@@ -328,7 +330,32 @@ pub fn check_in_background() {
             let _ = std::fs::create_dir_all(dir);
         }
         let _ = std::fs::write(&file, format!("checked={now}\nnewest={newest}\n"));
+        leave_notice(&handle, newest, &current, shown.as_deref());
     });
+    found
+}
+
+/// Where the background look leaves the notice it found for this chat. The
+/// thread never prints: the chat takes it just before it draws a prompt.
+pub type Found = std::sync::Arc<std::sync::Mutex<Option<String>>>;
+
+/// Pure — unit-tested. The notice to show now for a release the background
+/// look just found: only when it is newer than this rak and not the very line
+/// already shown at the start of the chat.
+pub fn fresh_notice(newest: &str, current: &str, shown: Option<&str>) -> Option<String> {
+    notice_for(Some(newest), current).filter(|line| shown != Some(line.as_str()))
+}
+
+/// Leaves the notice for `fresh_notice` in the handle, if there is one.
+fn leave_notice(found: &Found, newest: &str, current: &str, shown: Option<&str>) {
+    if let (Some(line), Ok(mut slot)) = (fresh_notice(newest, current, shown), found.lock()) {
+        *slot = Some(line);
+    }
+}
+
+/// The notice a background look left, once: a second call gets None.
+pub fn take_notice(found: &Found) -> Option<String> {
+    found.lock().ok()?.take()
 }
 
 #[cfg(test)]
@@ -371,6 +398,29 @@ mod tests {
         // Never checked is due either way; a clock gone backwards is not.
         assert!(check_due(0, now, true) && check_due(0, now, false));
         assert!(!check_due(now + 100, now, false));
+    }
+
+    #[test]
+    fn a_release_found_during_the_chat_is_said_once_unless_the_start_already_said_it() {
+        let (a45, a46, a47) = ("v0.1.0-alpha.45", "v0.1.0-alpha.46", "v0.1.0-alpha.47");
+        let line46 = notice_for(Some(a46), a45);
+        // Newer and nothing said at the start: shown.
+        assert_eq!(fresh_notice(a46, a45, None), line46);
+        // Same version already said at the start: not again.
+        assert_eq!(fresh_notice(a46, a45, line46.as_deref()), None);
+        // An even newer one than the one said at the start: shown.
+        assert_eq!(fresh_notice(a47, a45, line46.as_deref()), notice_for(Some(a47), a45));
+        // Equal or older: nothing.
+        assert_eq!(fresh_notice(a45, a45, None), None);
+        assert_eq!(fresh_notice("v0.1.0-alpha.9", a45, None), None);
+        // The handle: filled by the look, taken once.
+        let found = Found::default();
+        assert_eq!(take_notice(&found), None);
+        leave_notice(&found, a45, a45, None);
+        assert_eq!(take_notice(&found), None);
+        leave_notice(&found, a46, a45, None);
+        assert_eq!(take_notice(&found), line46);
+        assert_eq!(take_notice(&found), None, "said once");
     }
 
     fn tags(list: &[&str]) -> Vec<String> {

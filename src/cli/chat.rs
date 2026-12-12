@@ -151,16 +151,21 @@ pub fn run(s: &mut Session, editor: &mut Editor) {
     let color = s.ui.borrow().out_color;
     tip_notes(s, color);
     // A newer release, as the last check saw it; then a new look behind the prompt, every 6 hours (1 hour while nothing newer is known).
-    if let Some(newer) = super::update::notice() {
-        println!("{}", paint(color, Style::Yellow, &newer));
+    let at_start = super::update::notice();
+    if let Some(newer) = &at_start {
+        println!("{}", paint(color, Style::Yellow, newer));
     }
-    super::update::check_in_background();
+    // A release this look finds is said in this chat too, once, before the next prompt.
+    let found = super::update::check_in_background(at_start);
     // Once ever: offer to fill in the person's profile (user.md).
     super::me::offer(s);
     if s.o.remote {
         super::remote::attach(s);
     }
     loop {
+        if let Some(newer) = super::update::take_notice(&found) {
+            println!("{}", paint(color, Style::Yellow, &newer));
+        }
         // The phone (with /remote): its requests come in at the prompt.
         super::remote::check_taken(s);
         let link = super::remote::live(s);
