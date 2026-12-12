@@ -164,4 +164,119 @@ sleep 30"#,
         assert_server_stopped(&pid_file);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// What rak sent in its first chat request: the system prompt (with the
+    /// project and home folders written as <PROJECT> and <HOME>) and the tool
+    /// definitions. A one-off run in an empty project with a home of its own,
+    /// no keys and an empty PATH, so nothing of this machine shows.
+    fn first_request(label: &str, args: &[&str], env: &[(&str, &str)]) -> (String, Vec<serde_json::Value>) {
+        let dir = temp_dir(label);
+        let (project, home, bin) = (dir.join("project"), dir.join("home"), dir.join("bin"));
+        for folder in [&project, &home, &bin] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let (sender, arrived) = std::sync::mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            use std::io::{BufRead, BufReader, Read, Write};
+            for mut stream in listener.incoming().map_while(Result::ok) {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut first = String::new();
+                let _ = reader.read_line(&mut first);
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = n.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut body = vec![0; length];
+                let _ = reader.read_exact(&mut body);
+                let body = String::from_utf8_lossy(&body).to_string();
+                if !first.contains("/chat/completions") {
+                    let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    continue;
+                }
+                let streamed = body.contains("\"stream\":true");
+                let _ = sender.send(body);
+                let (kind, answer) = if streamed {
+                    (
+                        "text/event-stream",
+                        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+                            .to_string(),
+                    )
+                } else {
+                    ("application/json", r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}"#.to_string())
+                };
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                        answer.len()
+                    )
+                    .as_bytes(),
+                );
+            }
+        });
+        let output = Command::new(env!("CARGO_BIN_EXE_rak"))
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", &bin)
+            .envs(env.iter().copied())
+            .args(["-m", "test-model", "--base-url", &url, "-q"])
+            .args(args)
+            .arg("-C")
+            .arg(&project)
+            .arg("hi")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let body = arrived
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap_or_else(|_| panic!("no request: {}", String::from_utf8_lossy(&output.stderr)));
+        let request: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let mut prompt = request["messages"][0]["content"].as_str().unwrap().to_string();
+        for (path, name) in [(&project, "<PROJECT>"), (&home, "<HOME>")] {
+            let real = std::fs::canonicalize(path).unwrap();
+            prompt = prompt.replace(&real.display().to_string(), name).replace(&path.display().to_string(), name);
+        }
+        let tools = request["tools"].as_array().cloned().unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&dir);
+        (prompt, tools)
+    }
+
+    fn names(tools: &[serde_json::Value]) -> Vec<String> {
+        tools.iter().map(|t| t["function"]["name"].as_str().unwrap_or("").to_string()).collect()
+    }
+
+    #[test]
+    fn the_terminal_group_is_offered_and_can_be_switched_off() {
+        // On: run_terminal isn't sent until loaded; the group line and the checking line are in the prompt.
+        let (prompt, tools) = first_request("terminal-on", &[], &[]);
+        assert!(!names(&tools).contains(&"run_terminal".to_string()), "{:?}", names(&tools));
+        assert!(names(&tools).contains(&"load_tools".to_string()), "{:?}", names(&tools));
+        assert!(
+            prompt.contains("- terminal: run an interactive program in a real terminal, send keys, read the screen (1 tools)"),
+            "{prompt}"
+        );
+        assert!(
+            prompt.contains("An interactive terminal program (full-screen, or reading keys) is checked only in a real terminal"),
+            "{prompt}"
+        );
+        // Off, by flag and by setting: neither line, and no load_tools (no other group exists here).
+        for (label, args, env) in
+            [("terminal-flag", &["--no-terminal-check"][..], &[][..]), ("terminal-env", &[][..], &[("RAK_TERMINAL_CHECK", "0")][..])]
+        {
+            let (prompt, tools) = first_request(label, args, env);
+            assert!(!prompt.contains("- terminal:"), "{label}: {prompt}");
+            assert!(!prompt.contains("checked only in a real terminal"), "{label}: {prompt}");
+            assert!(!names(&tools).contains(&"load_tools".to_string()), "{label}");
+        }
+        // Read-only: not offered.
+        let (prompt, _) = first_request("terminal-ro", &["--read-only"], &[]);
+        assert!(!prompt.contains("- terminal:"), "{prompt}");
+    }
 }

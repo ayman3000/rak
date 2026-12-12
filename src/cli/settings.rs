@@ -231,6 +231,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("RAK_BASE_URL", "the default provider's address, if not its usual one"),
     ("RAK_ALLOW_HOURS", "hours a continued chat keeps what you allowed (default 24; 0: never)"),
     ("RAK_UPDATE_CHECK", "0 stops a chat from looking for a newer release (every few hours, behind the prompt)"),
+    ("RAK_TERMINAL_CHECK", "0 stops rak from checking interactive programs in a real terminal (run_terminal)"),
     ("RAK_VISION_PROVIDER", "the provider of the model that reads images"),
     ("RAK_VISION_MODEL", "the model that reads images for one that can't"),
     ("RAK_API_KEY", "the key for a server named only by --base-url"),
@@ -254,6 +255,7 @@ pub fn shows_value(name: &str) -> bool {
             | "RAK_BASE_URL"
             | "RAK_ALLOW_HOURS"
             | "RAK_UPDATE_CHECK"
+            | "RAK_TERMINAL_CHECK"
             | "RAK_VISION_PROVIDER"
             | "RAK_VISION_MODEL"
             | "RAK_REMOTE_WAIT_MINUTES"

@@ -103,6 +103,14 @@ pub const SETTINGS: &[Setting] = &[
         kind: Kind::OnOff,
     },
     Setting {
+        name: "RAK_TERMINAL_CHECK",
+        label: "Terminal check",
+        about: "check interactive programs in a real terminal (run_terminal)",
+        default: "on",
+        now: false,
+        kind: Kind::OnOff,
+    },
+    Setting {
         name: "RAK_ALLOW_HOURS",
         label: "Allowed actions last",
         about: "hours a continued chat keeps what you allowed (0: asks again)",

@@ -34,6 +34,8 @@ pub struct RunShell {
     /// write inside the project and the folders added to it. False: commands
     /// may write anywhere they normally could.
     pub guarded: bool,
+    /// The note about a program that needs a terminal has been given.
+    tty_noted: AtomicBool,
 }
 
 impl Drop for RunShell {
@@ -48,6 +50,23 @@ impl Drop for RunShell {
     }
 }
 
+/// What a program prints when it wanted a terminal and got a pipe.
+const NEEDS_TERMINAL: [&str; 8] = [
+    "not a tty",
+    "Inappropriate ioctl for device",
+    "_curses.error",
+    "setupterm",
+    "Error opening terminal",
+    "termios.error",
+    "stdin is not a terminal",
+    "Input is not a terminal",
+];
+
+/// Pure: unit-tested.
+pub fn needs_terminal(output: &str) -> bool {
+    NEEDS_TERMINAL.iter().any(|sign| output.contains(sign))
+}
+
 impl RunShell {
     pub fn new(ctx: Arc<Ctx>) -> Self {
         RunShell {
@@ -58,6 +77,7 @@ impl RunShell {
             log_dir: std::env::temp_dir(),
             logs: Mutex::new(Vec::new()),
             guarded: false,
+            tty_noted: AtomicBool::new(false),
         }
     }
 
@@ -296,7 +316,15 @@ fn exit_code(status: ExitStatus) -> i32 {
 
 impl RunShell {
     fn run_foreground(&self, command: &str, cwd: &Path, timeout: Duration) -> ToolResult {
-        self.run_command(&mut shell_command(command, cwd), timeout)
+        let mut result = self.run_command(&mut shell_command(command, cwd), timeout);
+        if needs_terminal(&result.text) && !self.tty_noted.swap(true, Ordering::SeqCst) {
+            result.text.push_str(if self.ctx.terminal_check.load(Ordering::SeqCst) {
+                "\nThis program needs a terminal, so this run didn't check it. Use run_terminal, or say it wasn't checked."
+            } else {
+                "\nThis program needs a terminal, so this run didn't check it; say it wasn't checked."
+            });
+        }
+        result
     }
 
     /// Runs a prepared command to its end or `timeout`, with its output.
@@ -630,6 +658,46 @@ mod tests {
 
     fn shell(label: &str) -> RunShell {
         RunShell::new(Ctx::new(&temp_dir(label), false))
+    }
+
+    #[test]
+    fn a_program_that_wanted_a_terminal_is_recognised() {
+        for sign in [
+            "stty: stdin: not a tty",
+            "stty: stdin: Inappropriate ioctl for device",
+            "_curses.error: setupterm: could not find terminal",
+            "Error opening terminal: dumb.",
+            "termios.error: (25, 'Inappropriate ioctl for device')",
+            "stdin is not a terminal",
+            "Input is not a terminal (fd=0).",
+        ] {
+            assert!(needs_terminal(sign), "{sign}");
+        }
+        for plain in ["exit 0", "3 passed", "terminal velocity", "a tty-like word", "the input device is not a TTY"] {
+            assert!(!needs_terminal(plain), "{plain}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_terminal_note_comes_once_with_the_right_wording() {
+        let ctx = crate::tools::Ctx::new(&std::env::temp_dir(), false);
+        let shell = RunShell::new(ctx.clone());
+        let cmd = json!({ "command": "echo 'Error opening terminal: unknown.'" });
+        let first = shell.run(&cmd).text;
+        assert!(
+            first.contains("This program needs a terminal, so this run didn't check it. Use run_terminal, or say it wasn't checked."),
+            "{first}"
+        );
+        assert!(!shell.run(&cmd).text.contains("needs a terminal"), "only once");
+        let off = RunShell::new({
+            let c = crate::tools::Ctx::new(&std::env::temp_dir(), false);
+            c.terminal_check.store(false, std::sync::atomic::Ordering::SeqCst);
+            c
+        });
+        let text = off.run(&cmd).text;
+        assert!(text.contains("This program needs a terminal, so this run didn't check it; say it wasn't checked."), "{text}");
+        assert!(!RunShell::new(ctx).run(&json!({ "command": "echo fine" })).text.contains("needs a terminal"));
     }
 
     #[cfg(target_os = "macos")]

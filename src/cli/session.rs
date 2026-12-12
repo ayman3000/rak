@@ -508,6 +508,7 @@ pub fn run(mut o: Options) -> i32 {
     o.base_url = o.base_url.or_else(|| key("RAK_BASE_URL"));
     o.ollama_host = o.ollama_host.or_else(|| key("OLLAMA_HOST"));
     o.no_suggest = o.no_suggest || super::settings_command::is_off(key("RAK_SUGGEST").as_deref());
+    o.no_terminal_check = o.no_terminal_check || super::settings_command::is_off(key("RAK_TERMINAL_CHECK").as_deref());
     if let Some(pick) = pick.as_ref().filter(|_| !named) {
         let is_set = |name: &str| match name {
             providers::CHATGPT_SIGN_IN => rak::chatgpt::auth::status().is_some(),
@@ -853,6 +854,19 @@ pub fn run(mut o: Options) -> i32 {
     let mcp_summary = connected.summary();
     let mut deferred = connected.to_defer();
     tools.append(&mut connected.tools);
+    // Checking interactive programs in a real terminal: a group, so its
+    // definition is sent only when the model loads it.
+    let terminal = cfg!(unix) && !o.no_terminal_check && !o.read_only && !o.check_only && allowed("run_terminal");
+    ctx.terminal_check.store(terminal, std::sync::atomic::Ordering::SeqCst);
+    if terminal {
+        tools.push(Box::new(rak::tools::terminal::RunTerminal::new(ctx.clone())));
+        deferred.push(rak::agent::ToolGroup {
+            id: rak::tools::terminal::GROUP_ID.to_string(),
+            description: rak::tools::terminal::GROUP_DESCRIPTION.to_string(),
+            tools: vec!["run_terminal".to_string()],
+        });
+        config.system_prompt.push_str(rak::tools::terminal::TERMINAL_LINE);
+    }
     if let Some(list) = &o.tools {
         // A name that matches nothing is said, not silently ignored.
         let mut known: Vec<String> = tools.iter().map(|t| t.name().to_string()).collect();

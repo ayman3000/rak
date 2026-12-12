@@ -164,6 +164,9 @@ pub struct Ctx {
     pub write_limit: Option<Vec<PathBuf>>,
     /// The files each request wrote, as they were before: for /undo.
     pub undo: Arc<Mutex<crate::undo::Journal>>,
+    /// run_terminal is offered (RAK_TERMINAL_CHECK, --no-terminal-check):
+    /// decides the wording of run_shell's note about programs that want a terminal.
+    pub terminal_check: std::sync::atomic::AtomicBool,
 }
 
 impl Ctx {
@@ -177,6 +180,7 @@ impl Ctx {
             jobs: Default::default(),
             write_limit: None,
             undo: Default::default(),
+            terminal_check: std::sync::atomic::AtomicBool::new(true),
         })
     }
 
@@ -194,6 +198,7 @@ impl Ctx {
             write_limit: Some(paths.iter().map(|p| real_path(&self.resolve(p))).collect()),
             // A helper's writes are the request's, undone with it.
             undo: self.undo.clone(),
+            terminal_check: std::sync::atomic::AtomicBool::new(self.terminal_check.load(std::sync::atomic::Ordering::SeqCst)),
         })
     }
 

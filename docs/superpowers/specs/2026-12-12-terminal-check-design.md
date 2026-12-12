@@ -103,8 +103,10 @@ device`, `_curses.error`, `setupterm`, `Error opening terminal`, `termios.error`
 ## Side effects, and how each is handled
 
 - **Fixed cost:** the group line and the checking line, plus `load_tools`'s definition when no other group (an MCP
-  server) already brings it: about 1,000 characters, roughly 300 tokens per request, and less after the prompt
-  cache. Measured below; the measured number replaces this estimate.
+  server) already brings it: measured on the first request with no MCP server: 910 characters (378 of prompt,
+  532 of tool definitions: `load_tools` is the one tool sent that wasn't), about 300 tokens per request at 3 characters per
+  token, and less after the prompt cache. With an MCP server configured `load_tools` is sent anyway, so the cost is the
+  two lines alone (378 characters, about 125 tokens).
 - **Normal behaviour:** tasks without interactive programs: the same tools sent, the two lines added; the
   small-task benchmark checks the results don't change.
 - **A program that never exits:** the keys run out or the timeout hits; the whole process group is killed and

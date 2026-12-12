@@ -440,6 +440,10 @@ impl Tool for RunTerminal {
     }
 }
 
+/// Added to the prompt when the terminal group is offered.
+pub const TERMINAL_LINE: &str = "\nAn interactive terminal program (full-screen, or reading keys) is checked only in a real \
+     terminal: use run_terminal (load the terminal group). Piping input into it checks neither the screen nor the keys.";
+
 #[cfg(test)]
 mod tests {
     use super::*;
