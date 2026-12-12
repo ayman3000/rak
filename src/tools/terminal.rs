@@ -64,6 +64,7 @@ pub fn parse_keys(keys: &[String]) -> Vec<Step> {
 
 pub enum Ended {
     Exited(i32),
+    Signaled(i32),
     KilledAfterKeys,
     KilledAtTimeout,
     Stopped,
@@ -73,6 +74,71 @@ pub struct Run {
     pub snapshots: Vec<String>,
     pub final_screen: String,
     pub ended: Ended,
+    /// Steps not run because the program had already exited.
+    pub unsent: usize,
+}
+
+/// Opens a terminal of the given size: (our end, the program's end), both close-on-exec.
+#[cfg(target_os = "linux")]
+fn open_pty(rows: u16, cols: u16) -> std::io::Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)> {
+    use std::io::Error;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    // SAFETY: plain libc calls on fds owned here; every fd is wrapped as soon as it exists.
+    // O_CLOEXEC at open: no window in which another thread's spawn inherits either end.
+    unsafe {
+        let m = libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC);
+        if m < 0 {
+            return Err(Error::last_os_error());
+        }
+        let master = OwnedFd::from_raw_fd(m);
+        if libc::grantpt(m) != 0 || libc::unlockpt(m) != 0 {
+            return Err(Error::last_os_error());
+        }
+        let mut name = [0 as libc::c_char; 128];
+        let e = libc::ptsname_r(m, name.as_mut_ptr(), name.len());
+        if e != 0 {
+            return Err(Error::from_raw_os_error(e));
+        }
+        let s = libc::open(name.as_ptr(), libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC);
+        if s < 0 {
+            return Err(Error::last_os_error());
+        }
+        let slave = OwnedFd::from_raw_fd(s);
+        let size = libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
+        if libc::ioctl(master.as_raw_fd(), libc::TIOCSWINSZ as _, &size) != 0 {
+            return Err(Error::last_os_error());
+        }
+        Ok((master, slave))
+    }
+}
+
+/// Opens a terminal of the given size: (our end, the program's end), both close-on-exec.
+#[cfg(all(unix, not(target_os = "linux")))]
+fn open_pty(rows: u16, cols: u16) -> std::io::Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let (mut master, mut slave): (libc::c_int, libc::c_int) = (-1, -1);
+    let mut size = libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
+    // SAFETY: openpty writes two fds; on failure it returns -1 and writes nothing we use.
+    if unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null_mut(), &mut size) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: both fds were just opened and are owned here only.
+    let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+    // openpty has no close-on-exec flag, so the flag is set just after: a thread
+    // that spawns in these few microseconds could still inherit an end. macOS
+    // has no atomic way short of a process-wide spawn lock; the window is tiny.
+    for fd in [&master, &slave] {
+        // SAFETY: setting a flag on an fd we own.
+        unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
+    }
+    Ok((master, slave))
+}
+
+/// What the reader thread keeps: the screen so far and when output last came.
+#[cfg(unix)]
+struct Shared {
+    screen: Screen,
+    last: Instant,
 }
 
 #[cfg(unix)]
@@ -86,24 +152,20 @@ pub fn run_in_pty(
     stopped: &dyn Fn() -> bool,
 ) -> Result<Run, String> {
     use std::fs::File;
-    use std::io::{Read, Write};
-    use std::os::fd::{FromRawFd, OwnedFd};
-    use std::os::unix::process::CommandExt;
+    use std::io::{ErrorKind, Read, Write};
+    use std::os::fd::{AsRawFd, OwnedFd};
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
     use std::process::{Command, Stdio};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
 
-    let mut master: libc::c_int = -1;
-    let mut slave: libc::c_int = -1;
-    let mut size = libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
-    // SAFETY: openpty writes two fds; on failure it returns -1 and writes nothing we use.
-    if unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null_mut(), &mut size) } != 0 {
-        return Err(format!("Could not open a terminal: {}", std::io::Error::last_os_error()));
-    }
-    // SAFETY: both fds were just opened and are owned here only.
-    let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
-    for fd in [&master, &slave] {
-        // SAFETY: setting a flag on an fd we own. Keeps the terminal's ends out of the child.
-        unsafe { libc::fcntl(std::os::fd::AsRawFd::as_raw_fd(fd), libc::F_SETFD, libc::FD_CLOEXEC) };
+    let (master, slave) = open_pty(rows, cols).map_err(|e| format!("Could not open a terminal: {e}"))?;
+    // Non-blocking, so neither a write nor a read can hang past a timeout or a
+    // stop; both loops poll. (The reader's clone shares this flag.)
+    // SAFETY: changing the status flags of an fd we own.
+    unsafe {
+        let fd = master.as_raw_fd();
+        libc::fcntl(fd, libc::F_SETFL, libc::fcntl(fd, libc::F_GETFL) | libc::O_NONBLOCK);
     }
     let io = |fd: &OwnedFd| fd.try_clone().map(Stdio::from).map_err(|e| format!("Could not open a terminal: {e}"));
     let mut cmd = Command::new(super::shell::shell_program());
@@ -127,113 +189,171 @@ pub fn run_in_pty(
     drop(cmd); // closes our copies of the terminal's child side
     drop(slave);
     let pid = child.id() as libc::pid_t;
-    let kill = || unsafe {
+    // The program leads its own group (setsid), so this ends it and all it started.
+    let kill_group = || unsafe {
         libc::kill(-pid, libc::SIGKILL);
+    };
+    // Whether the program has exited, without reaping it: until it is reaped
+    // its pid, and so its group id, cannot be reused, which keeps the group
+    // kill safe at the end.
+    let exited = || {
+        // SAFETY: waitid fills a zeroed siginfo_t; WNOWAIT leaves the child to wait() later.
+        unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) == 0
+                && info.si_pid() != 0
+        }
     };
 
     let mut writer = File::from(master.try_clone().map_err(|e| e.to_string())?);
     let mut reader = File::from(master);
-    let output: Arc<Mutex<(Vec<u8>, Instant)>> = Arc::new(Mutex::new((Vec::new(), Instant::now())));
-    {
-        let output = output.clone();
+    // The reader feeds the screen as output comes, so memory stays the size of
+    // the screen however much the program prints.
+    let shared = Arc::new(Mutex::new(Shared { screen: Screen::new(rows as usize, cols as usize), last: Instant::now() }));
+    let quit = Arc::new(AtomicBool::new(false));
+    let reading = {
+        let (shared, quit) = (shared.clone(), quit.clone());
         std::thread::spawn(move || {
             let mut chunk = [0u8; 8192];
-            // Ends when the child side closes (EIO on Linux, 0 on macOS).
-            while let Ok(n) = reader.read(&mut chunk) {
-                if n == 0 {
-                    break;
+            // Ends when the child side closes (EIO on Linux, 0 on macOS), or when told to.
+            while !quit.load(Ordering::Relaxed) {
+                match reader.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let mut s = shared.lock().unwrap();
+                        s.screen.feed(&chunk[..n]);
+                        s.last = Instant::now();
+                    }
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(5)),
+                    Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                    Err(_) => break,
                 }
-                let mut out = output.lock().unwrap();
-                out.0.extend_from_slice(&chunk[..n]);
-                out.1 = Instant::now();
             }
-        });
-    }
+        })
+    };
 
     let started = Instant::now();
-    let mut screen = Screen::new(rows as usize, cols as usize);
-    let mut fed = 0;
-    let mut feed = |screen: &mut Screen| {
-        let out = output.lock().unwrap();
-        screen.feed(&out.0[fed..]);
-        fed = out.0.len();
-    };
-    let mut status: Option<i32> = None;
-    let exited = |child: &mut std::process::Child, status: &mut Option<i32>| {
-        if status.is_none() {
-            if let Ok(Some(s)) = child.try_wait() {
-                *status = Some(s.code().unwrap_or(-1));
-            }
+    let limit = || {
+        if stopped() {
+            Some(Ended::Stopped)
+        } else if started.elapsed() >= timeout {
+            Some(Ended::KilledAtTimeout)
+        } else {
+            None
         }
-        status.is_some()
     };
     // Waits for output to go quiet, the child to exit, the timeout or a stop.
-    let settle = |child: &mut std::process::Child, status: &mut Option<i32>| -> Option<Ended> {
+    let settle = || -> Option<Ended> {
         let since = Instant::now();
         loop {
-            if stopped() {
-                return Some(Ended::Stopped);
+            if let Some(e) = limit() {
+                return Some(e);
             }
-            if started.elapsed() >= timeout {
-                return Some(Ended::KilledAtTimeout);
-            }
-            if exited(child, status) {
+            if exited() {
                 return None;
             }
-            let quiet = output.lock().unwrap().1.elapsed() >= QUIET && since.elapsed() >= QUIET;
+            let quiet = shared.lock().unwrap().last.elapsed() >= QUIET && since.elapsed() >= QUIET;
             if quiet || since.elapsed() >= MAX_SETTLE {
                 return None;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
     };
+    // Writes as much as the program takes, a piece at a time, giving way to the
+    // timeout or a stop when it takes no more (a program that isn't reading).
+    let mut type_in = |bytes: &[u8]| -> Option<Ended> {
+        let mut off = 0;
+        while off < bytes.len() {
+            if let Some(e) = limit() {
+                return Some(e);
+            }
+            if exited() {
+                return None;
+            }
+            match writer.write(&bytes[off..]) {
+                Ok(n) if n > 0 => off += n,
+                Ok(_) => std::thread::sleep(Duration::from_millis(5)),
+                Err(e) if e.kind() == ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(5)),
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(_) => return None,
+            }
+        }
+        None
+    };
 
     let mut snapshots = Vec::new();
-    let mut end = settle(&mut child, &mut status);
-    for step in steps {
+    let mut unsent = 0;
+    let mut end = settle();
+    for (i, step) in steps.iter().enumerate() {
         if end.is_some() {
             break;
         }
         match step {
-            Step::Screen => {
-                feed(&mut screen);
-                snapshots.push(screen.text());
-            }
+            Step::Screen => snapshots.push(shared.lock().unwrap().screen.text()),
             Step::Wait(d) => {
                 let until = Instant::now() + *d;
-                while Instant::now() < until && end.is_none() {
-                    if stopped() {
-                        end = Some(Ended::Stopped);
-                    } else if started.elapsed() >= timeout {
-                        end = Some(Ended::KilledAtTimeout);
-                    }
+                while Instant::now() < until && end.is_none() && !exited() {
+                    end = limit();
                     std::thread::sleep(Duration::from_millis(10));
                 }
             }
             Step::Bytes(bytes) => {
-                if status.is_some() {
-                    break; // nobody left to type to
+                if exited() {
+                    unsent = steps.len() - i; // nobody left to type to
+                    break;
                 }
-                let _ = writer.write_all(bytes);
-                end = settle(&mut child, &mut status);
+                end = type_in(bytes).or_else(&settle);
             }
         }
     }
+    let gone = end.is_none() && exited();
+    // Always: whatever the program started and left running (a server sent to
+    // the background, a child ignoring the hangup) ends with the call.
+    kill_group();
+    let status = child.wait().map_err(|e| e.to_string())?;
     let ended = match end {
-        Some(e) => {
-            kill();
-            e
-        }
-        None if exited(&mut child, &mut status) => Ended::Exited(status.unwrap_or(-1)),
-        None => {
-            kill();
-            Ended::KilledAfterKeys
-        }
+        Some(e) => e,
+        None if gone => match (status.code(), status.signal()) {
+            (Some(code), _) => Ended::Exited(code),
+            (None, Some(sig)) => Ended::Signaled(sig),
+            (None, None) => Ended::Exited(-1),
+        },
+        None => Ended::KilledAfterKeys,
     };
-    let _ = child.wait();
-    std::thread::sleep(Duration::from_millis(50)); // the last output in flight
-    feed(&mut screen);
-    Ok(Run { snapshots, final_screen: screen.text(), ended })
+    // With the group gone the child side closes and the reader reaches the end
+    // of the output. A short deadline covers a stray process elsewhere that
+    // still holds the child side; the reader is then told to stop.
+    let deadline = Instant::now() + Duration::from_millis(300);
+    while !reading.is_finished() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    quit.store(true, Ordering::Relaxed);
+    let _ = reading.join();
+    let final_screen = shared.lock().unwrap().screen.text();
+    Ok(Run { snapshots, final_screen, ended, unsent })
+}
+
+#[cfg(unix)]
+fn signal_name(sig: i32) -> Option<&'static str> {
+    Some(match sig {
+        libc::SIGHUP => "SIGHUP",
+        libc::SIGINT => "SIGINT",
+        libc::SIGQUIT => "SIGQUIT",
+        libc::SIGILL => "SIGILL",
+        libc::SIGABRT => "SIGABRT",
+        libc::SIGBUS => "SIGBUS",
+        libc::SIGFPE => "SIGFPE",
+        libc::SIGKILL => "SIGKILL",
+        libc::SIGSEGV => "SIGSEGV",
+        libc::SIGPIPE => "SIGPIPE",
+        libc::SIGTERM => "SIGTERM",
+        _ => return None,
+    })
+}
+
+#[cfg(not(unix))]
+fn signal_name(_sig: i32) -> Option<&'static str> {
+    None
 }
 
 pub struct RunTerminal {
@@ -254,8 +374,9 @@ impl Tool for RunTerminal {
     fn description(&self) -> &'static str {
         "Run an interactive program in a real terminal (a pseudo-terminal), type keys into it, and get back the \
          screen a person would see. Use it to check full-screen programs and programs that read keys; piping input \
-         into them checks neither the screen nor the keys. After each key it waits for the screen to settle. When \
-         the keys run out, a program still running is stopped."
+         into them checks neither the screen nor the keys. After each key it waits for the screen to settle. A \
+         program slow to start may need a <wait N> first. When the keys run out, a program still running is \
+         stopped, along with anything it started."
     }
 
     fn parameters(&self) -> Value {
@@ -300,13 +421,17 @@ impl Tool for RunTerminal {
             Ok(run) => run,
             Err(e) => return ToolResult::err(e),
         };
-        let header = match run.ended {
+        let mut text = match run.ended {
             Ended::Exited(code) => format!("Exited with code {code}."),
+            Ended::Signaled(sig) => format!("Killed by signal {sig}{}.", signal_name(sig).map(|n| format!(" ({n})")).unwrap_or_default()),
             Ended::KilledAfterKeys => "Still running when the keys ran out: stopped.".to_string(),
             Ended::KilledAtTimeout => format!("Stopped after {} s (timeout).", timeout.as_secs()),
             Ended::Stopped => return ToolResult::err("Stopped by the user before it finished."),
         };
-        let mut text = header;
+        if run.unsent > 0 {
+            let what = if run.unsent == 1 { "step was".to_string() } else { format!("{} steps were", run.unsent) };
+            text.push_str(&format!(" It exited before the keys ran out: the last {what} not run."));
+        }
         for (i, snap) in run.snapshots.iter().enumerate() {
             text.push_str(&format!("\n[screen {}]\n{snap}", i + 1));
         }
@@ -439,5 +564,77 @@ mod tests {
         assert!(out.text.starts_with("Exited with code 0."), "{}", out.text);
         assert!(out.text.contains("[final screen]\n  one\n> two\nbye"), "{}", out.text);
         assert!(!tool.run(&serde_json::json!({})).ok);
+    }
+
+    // C1: a program that never reads fills the terminal's input queue; the
+    // write must still give way to the timeout.
+    #[cfg(unix)]
+    #[test]
+    fn keys_a_program_never_reads_do_not_outlast_the_timeout() {
+        let text = "a".repeat(100_000);
+        let started = std::time::Instant::now();
+        let r = run("stty raw -echo; sleep 10", &[text.as_str()], 1);
+        assert!(started.elapsed() < Duration::from_secs(3), "took {:?}", started.elapsed());
+        assert!(matches!(r.ended, Ended::KilledAtTimeout));
+    }
+
+    // I1: whatever the program left behind in its group is gone when the call returns.
+    #[cfg(unix)]
+    #[test]
+    fn leftovers_of_a_program_that_exits_are_killed() {
+        let file = std::env::temp_dir().join(format!("rak-pgid-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let command = format!("echo $$ > '{}'; (trap '' HUP; sleep 30) & echo started", file.display());
+        let started = std::time::Instant::now();
+        let r = run(&command, &[], 10);
+        assert!(started.elapsed() < Duration::from_secs(2), "took {:?}", started.elapsed());
+        assert!(matches!(r.ended, Ended::Exited(0)));
+        let pgid: libc::pid_t = std::fs::read_to_string(&file).unwrap().trim().parse().unwrap();
+        let _ = std::fs::remove_file(&file);
+        let gone = || unsafe { libc::kill(-pgid, 0) } == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        let until = std::time::Instant::now() + Duration::from_secs(2);
+        while !gone() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(gone(), "process group {pgid} still has members");
+    }
+
+    // I2: a program that never stops printing ends on time, and only the screen is kept.
+    #[cfg(unix)]
+    #[test]
+    fn a_flood_of_output_ends_on_time() {
+        let started = std::time::Instant::now();
+        let r = run("yes", &[], 2);
+        assert!(started.elapsed() < Duration::from_secs(4), "took {:?}", started.elapsed());
+        let lines: Vec<&str> = r.final_screen.lines().collect();
+        assert!(lines.len() >= 20 && lines.iter().all(|l| *l == "y" || l.is_empty()), "{}", r.final_screen);
+    }
+
+    // M2: a wait ends when the program does.
+    #[cfg(unix)]
+    #[test]
+    fn a_wait_ends_when_the_program_exits() {
+        let started = std::time::Instant::now();
+        let r = run("sleep 0.2; exit 3", &["<wait 2000>"], 10);
+        assert!(matches!(r.ended, Ended::Exited(3)));
+        assert!(started.elapsed() < Duration::from_millis(1500), "took {:?}", started.elapsed());
+    }
+
+    // M3: a death by a signal is named as one.
+    #[cfg(unix)]
+    #[test]
+    fn a_death_by_signal_is_reported() {
+        let tool = RunTerminal::new(crate::tools::Ctx::new(&std::env::temp_dir(), false));
+        let out = tool.run(&serde_json::json!({ "command": "kill -9 $$" }));
+        assert!(out.text.starts_with("Killed by signal 9"), "{}", out.text);
+    }
+
+    // M6: keys left unsent because the program had exited are mentioned.
+    #[cfg(unix)]
+    #[test]
+    fn keys_after_the_program_exits_are_mentioned() {
+        let tool = RunTerminal::new(crate::tools::Ctx::new(&std::env::temp_dir(), false));
+        let out = tool.run(&serde_json::json!({ "command": "echo hi", "keys": ["a", "<screen>"] }));
+        assert!(out.text.starts_with("Exited with code 0."), "{}", out.text);
+        assert!(out.text.contains("2 steps were not run"), "{}", out.text);
     }
 }
