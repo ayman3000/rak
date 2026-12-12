@@ -227,7 +227,7 @@ The first checks the tasks (including that `receipts/naive`, a tempting solution
 
 ## A friend's task (2026-12-11)
 
-A friend ran rak on a CSV ledger task (15 hidden checks) with Qwen4 35B and a context window of 8K, and it did badly: a median of 54 model calls, 22 summaries and 195K input tokens, 34 of 45 checks over three attempts, where Pi took 7 calls for 37 of 45. rak alpha.71 was the build. With a normal window the same rak takes 5 or 6 calls (below), so the 8K window is what went wrong. The real-context-window change (rak finds the window the server really runs and keeps within it) is meant to fix that case; it has not yet been rerun at 8K.
+A friend ran rak on a CSV ledger task (15 hidden checks) with Qwen4 35B and a context window of 8K, and it did badly: a median of 54 model calls, 22 summaries and 195K input tokens, 34 of 45 checks over three attempts, where Pi took 7 calls for 37 of 45. rak alpha.71 was the build. With a normal window the same rak takes 5 or 6 calls (below), so the small window is what went wrong. Not a wrong guess about it, though: his runner gave rak `--context 8192`, so rak knew the window, and his server (llama.cpp) answers an over-long prompt with an error rather than cutting it. The cause is rak's fixed cost: its first request was 3,511 tokens (the prompt and 14 tools), 43% of the window before any work, so each file it read made it summarize again (27 summaries in one run). The real-context-window change doesn't touch this case; a smaller fixed cost at small windows would.
 
 We reran the task through the cloud models, three attempts each. The task is the friend's and is not in the repository, so the command takes its folder:
 

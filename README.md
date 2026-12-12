@@ -41,6 +41,50 @@ curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh | sh
 > [!NOTE]
 > **Early alpha.** The core works and is tested on every push. See [Status](#status) for what isn't there yet.
 
+## See it work
+
+A small project: `calc.py` has two bugs, and `test_calc.py` has three tests, two of them failing. One request, recorded as it ran (alpha.72, kimi-k2.6 through Ollama):
+
+```
+$ rak "Make the tests pass."
+→ list_dir path=.
+  ✓ calc.py test_calc.py
+→ run_shell find . -name "*test*" -o -name "*Test*" | head -20
+? allow run_shell:
+    find . -name "*test*" -o -name "*Test*" | head -20
+  [y]es  [n]o  [a]lways for run_shell  [A] everything this session › y
+  ✓ exit 0 ./test_calc.py
+→ read_file path=calc.py
+  ✓ def average(numbers): """The mean of a list of numbers; 0 for an empty lis…
+→ read_file path=test_calc.py
+  ✓ import unittest from calc import average, percent class CalcTests(unittest…
+→ edit_file calc.py  (2 edits)
+? allow edit_file calc.py  (2 edits):
+      edit 1 of 2
+      def average(numbers):
+          """The mean of a list of numbers; 0 for an empty list."""
+    +     if not numbers:
+    +         return 0
+          return sum(numbers) / len(numbers)
+      edit 2 of 2
+    -     return round(part / whole * 10, 1)
+    +     return round(part / whole * 100, 1)
+  [y]es  [n]o  [a]lways for edit_file  [A] everything this session › y
+  ✓ Applied 2 edits (2 replacements) in calc.py.
+→ run_shell python3 -m unittest test_calc
+? allow run_shell:
+    python3 -m unittest test_calc
+  [y]es  [n]o  [a]lways for run_shell  [A] everything this session › y
+  ✓ exit 0 ... ---------------------------------------------------------------…
+All 3 tests pass. Here's what I fixed in `calc.py`:
+
+1. `average([])` – added a guard so the empty list returns `0` instead of raising `ZeroDivisionError`.
+2. `percent(1, 4)` – changed `* 10` to `* 100` so it computes a proper percentage.
+  5 turns · 6 tool calls · 18966 tokens in (18144 cached) · 496 out · 8.3 s
+```
+
+Every command and edit waited for a yes. The edit showed the exact lines it removes (`-`) and adds (`+`) before anything was written.
+
 ## What's new
 
 **v0.1.0-alpha.72** (2026-12-11): rak uses the context window a local server really runs (Ollama, llama.cpp, LM Studio, vLLM) and notices a prompt that was cut without a word, so a small window no longer loses the conversation's start; fewer wasted model calls: task-list steps are marked done with `[done: n]` in the reply instead of a `todo` call each, and `edit_file` takes several changes to one file in one call; editing a test that existed before the request carries a reminder to fix the code instead (nothing is blocked). On a kimi task set, calls fell from 112 to 83 ([numbers](docs/benchmarks.md#fewer-wasted-calls-2026-12-11)).
@@ -104,26 +148,6 @@ curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh | sh
 Every release is on the [releases page](https://github.com/ayman3000/rak/releases).
 
 </details>
-
-## See it work
-
-```
-$ rak -m kimi-k2.6:cloud "Make the tests pass."
-→ list_dir path=.
-  ✓ calc.py test_calc.py
-→ read_file path=calc.py
-→ read_file path=test_calc.py
-→ run_shell python3 -m unittest test_calc -v
-? allow run_shell python3 -m unittest test_calc -v
-  [y]es  [n]o  [a]lways for run_shell  [A] everything this session › y
-  ✓ exit 1 test_average ... ok test_average_of_nothing_is_zero ... ERROR …
-→ edit_file calc.py  (7 → 9 lines)
-  ✓ Replaced 1 occurrence in calc.py.
-→ run_shell python3 -m unittest test_calc -v
-  ✓ exit 0 …
-All 3 tests pass. I fixed two bugs in `calc.py`: …
-  8 turns · 8 tool calls · 12127 tokens in · 653 out
-```
 
 ## Make your own tools
 
