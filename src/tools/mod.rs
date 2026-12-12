@@ -7,6 +7,7 @@ pub mod fs;
 pub mod image;
 pub mod map;
 pub mod patch;
+pub mod screen;
 pub mod shell;
 pub mod todo;
 pub mod user;
