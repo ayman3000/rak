@@ -110,10 +110,69 @@ if [ -n "$before" ] && [ "$before" != "$now" ]; then
 else
     say "Installed rak $now to $INSTALL_DIR/rak"
 fi
+# The profile file for the user's shell, or "fish" (which is not edited).
+profile_file() {
+    case "${SHELL:-}" in
+        */zsh) say "$HOME/.zshrc" ;;
+        */bash)
+            if [ "$(uname -s)" = Darwin ] && [ ! -f "$HOME/.bashrc" ]; then
+                say "$HOME/.bash_profile"
+            else
+                say "$HOME/.bashrc"
+            fi ;;
+        */fish) say fish ;;
+        *) say "$HOME/.profile" ;;
+    esac
+}
+
+# Where the answer is read from: stdin is this script when it runs as
+# `curl ... | sh`, so a person is asked through the terminal. Without one (CI,
+# Docker without -t) nobody is asked and nothing is edited.
+tty=/dev/tty
+have_tty() { (: <"$tty") 2>/dev/null; }
+
+# Asks once to put the install folder on PATH in the shell's profile. Succeeds
+# when it is there now (added, or already in the file); fails on no.
+offer_path() {
+    profile=$1
+    shown=$(printf '%s' "$profile" | sed "s|^$HOME/|~/|")
+    printf 'Add it to %s now? [Y/n] ' "$shown"
+    answer=""
+    read -r answer <"$tty" || answer=n
+    case "$answer" in
+        "" | [Yy] | [Yy][Ee][Ss]) ;;
+        *) return 1 ;;
+    esac
+    if grep -F -q -- "$INSTALL_DIR" "$profile" 2>/dev/null; then
+        say "$shown already mentions $INSTALL_DIR; left as it is."
+    else
+        printf '\n# Added by the rak installer: rak'"'"'s folder on PATH\nexport PATH="%s:$PATH"\n' "$INSTALL_DIR" >>"$profile" \
+            || return 1
+        say "Added it to $shown."
+    fi
+}
+
 case ":$PATH:" in
     *":$INSTALL_DIR:"*) ;;
-    *) say "" && say "$INSTALL_DIR is not on your PATH. Add this line to your shell's profile:" \
-        && say "  export PATH=\"$INSTALL_DIR:\$PATH\"" ;;
+    *)
+        say ""
+        profile=$(profile_file)
+        if ! have_tty; then
+            say "$INSTALL_DIR is not on your PATH. Add this line to your shell's profile:"
+            say "  export PATH=\"$INSTALL_DIR:\$PATH\""
+        elif [ "$profile" = fish ]; then
+            say "$INSTALL_DIR is not on your PATH. In fish, add it with:"
+            say "  fish_add_path $INSTALL_DIR"
+        else
+            say "$INSTALL_DIR is not on your PATH."
+            if offer_path "$profile"; then
+                say "Open a new terminal, or run: export PATH=\"$INSTALL_DIR:\$PATH\""
+            else
+                say "Add this line to your shell's profile:"
+                say "  export PATH=\"$INSTALL_DIR:\$PATH\""
+            fi
+        fi
+        say "To run it right now: $INSTALL_DIR/rak" ;;
 esac
 # Set up already (a key file): nothing more to do. Only whether the file
 # exists is checked; it is never read.
