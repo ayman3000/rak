@@ -12,6 +12,29 @@ USAGE
   echo \"what to do\" | rak         the request from a pipe
   rak setup                       pick a provider, give its key, pick a model (asked
                                   on the first chat too)
+
+OPTIONS (the ones you will use first; the rest are under MORE)
+  -m, --model NAME        model to use                      [env RAK_MODEL]
+      --provider NAME     who runs the model; each gets its own address and key
+                          ollama, ollama-cloud, anthropic, openai, chatgpt,
+                          openrouter, huggingface, groq, deepseek, mistral, gemini,
+                          zai, zai-coding, lmstudio, llamacpp, vllm
+                          (chatgpt: your ChatGPT plan, after `rak login chatgpt`)
+                                                              [env RAK_PROVIDER]
+                          default: ollama, or anthropic for a claude-* model
+                          when ANTHROPIC_API_KEY is set
+      --base-url URL      another address: a server rak doesn't know by name,
+                          or a provider somewhere else            [env RAK_BASE_URL]
+      --context N         the model's context window in tokens
+                          default: what an Ollama server reports, else 128000
+  -y, --yes               run every tool without asking
+      --read-only         no edits and no commands: read and report
+  -c, --continue          continue this folder's last chat (chats are saved
+                          after every request; /resume lists them)
+  -h, --help              this text
+  -V, --version           the version
+
+MORE COMMANDS
   rak settings                    change any setting from a list, no file to open
                                   (/settings in a chat; rak settings list prints them)
   rak keys                        create ~/.config/rak/.env and see which keys are set
@@ -29,18 +52,9 @@ USAGE
   rak engines [install|remove]    engines kept once for every project: remotion for
                                   videos, typst for PDFs (see `rak engines --help`)
 
+MORE OPTIONS, BY KIND
+
 MODEL
-  -m, --model NAME        model to use                      [env RAK_MODEL]
-      --provider NAME     who runs the model; each gets its own address and key
-                          ollama, ollama-cloud, anthropic, openai, chatgpt,
-                          openrouter, huggingface, groq, deepseek, mistral, gemini,
-                          zai, zai-coding, lmstudio, llamacpp, vllm
-                          (chatgpt: your ChatGPT plan, after `rak login chatgpt`)
-                                                              [env RAK_PROVIDER]
-                          default: ollama, or anthropic for a claude-* model
-                          when ANTHROPIC_API_KEY is set
-      --base-url URL      another address: a server rak doesn't know by name,
-                          or a provider somewhere else            [env RAK_BASE_URL]
       --api-key-env NAME  the variable holding the key to send
                           default: the provider's own key (`rak keys` lists
                           them); RAK_API_KEY for a server named by --base-url
@@ -48,8 +62,6 @@ MODEL
                           default (none sent). A chat starts at medium, a
                           one-off run sends none                [env RAK_EFFORT]
       --max-tokens N      longest reply to ask for
-      --context N         the model's context window in tokens
-                          default: what an Ollama server reports, else 128000
       --no-stream         wait for each whole reply instead of showing it as it arrives
 
   In a chat, the model can be left out: rak uses the one picked last with
@@ -67,8 +79,6 @@ KEYS (run `rak keys` to create the key file from a template)
   TAVILY_API_KEY                                   web_search (https://tavily.com)
 
 BEHAVIOUR
-  -y, --yes               run every tool without asking
-      --read-only         no edits and no commands: read and report
       --check-only        read-only, plus run_shell for tests and builds; on macOS the
                           sandbox refuses any write to the project (elsewhere: read-only)
       --add-dir PATH      let file tools reach this folder too (repeatable); in a chat,
@@ -83,8 +93,6 @@ BEHAVIOUR
       --no-memory         no notes from earlier sessions, and no `remember`
       --no-notes          don't update rak/journal.md and rak/roadmap.md after a request
       --no-suggest        don't guess the next request in a chat's prompt (Tab takes the guess)
-  -c, --continue          continue this folder's last chat (chats are saved
-                          after every request; /resume lists them)
   -C, --cwd DIR           the project folder (default: where rak was started)
       --max-turns N       model calls allowed per request (default: 30 in a chat,
                           no limit for one request; 0: no limit)
@@ -120,8 +128,6 @@ OUTPUT
       --record FILE       write the model's replies to FILE (for --replay)
       --replay FILE       play recorded replies instead of asking a model
   -q, --quiet             no progress lines, only the answer
-  -h, --help              this text
-  -V, --version           the version
 
 EXIT CODES
   0 done   1 failed   2 bad usage   3 a tool was not approved   4 turn limit   5 stuck repeating a call
