@@ -84,9 +84,16 @@ prompt, the tool definitions and the conversation. So before each call rak check
   summarize the older part of the conversation (as today); then, if the step's own new results still don't
   fit together, **shorten them instead of dropping them**: each keeps its head and tail in a share of the
   space left, proportional to its size, with a note saying where it was cut and how to read the rest
-  (`offset`, `start_line`, or a narrower command). The newest results are never replaced whole by a stub.
-- This applies in every mode; with a normal window it rarely triggers, because results are small next to
-  the window. Its behaviour at a normal window is part of the regression test below.
+  (`offset`, `start_line`, or a narrower command). Each result keeps its tool-call id.
+- **When even that isn't enough:** if the smallest valid request (the prompt, the tool definitions, the
+  newest results each at its minimum excerpt with its id, and the reply reserve) is still over the window,
+  rak doesn't send a request it knows won't fit. It stops the request with a plain diagnostic: the window,
+  what takes the room (the prompt and tools, the conversation, the newest results), and what to do (a
+  larger window, `--context` if the number is wrong, or a narrower request). The newest results are never
+  replaced whole by a stub.
+- **Only in small-window mode** (16,384 tokens or fewer). Above it, the budget, the summarizing and the
+  dropping work exactly as today; a regression test checks when rak summarizes in a nearly full normal
+  window, not just the prompt and tools.
 
 ### 5. Said once at the start
 
@@ -117,8 +124,11 @@ Unit tests:
 
 - The mode switches at 16,384 (on) and 16,385 (off); the tool list and the groups in small mode; the mode
   applies from the next request when the re-check lowers the window.
-- **The normal-window regression test:** for a window above 16,384, the tool definitions, the prompt and
-  the caps are exactly today's.
+- **The normal-window regression tests:** for a window above 16,384, the tool definitions, the prompt and
+  the caps are exactly today's; and with a nearly full normal window (e.g. 32,768), the same conversation
+  is trimmed and summarized at the same point and to the same result as before this change.
+- **The minimum-request diagnostic:** an 8K window where even the shortest valid request is over: no
+  request is sent, the run stops with the diagnostic.
 - The caps at 8K (6,144) and at 16K (12,288), never above today's; a read of a 30,000-character file at 8K
   comes back in parts with the "call again" note.
 - **The whole-request budget:** with an 8K window nearly full of earlier conversation, a step returning
@@ -135,7 +145,8 @@ at least as much of the task.
 2. **On the friend's GPU, the deciding run** (Qwen4 35B, llama.cpp, the ledger task with 15 hidden checks,
    his runner, both correctly configured with `--context 8192`): fresh rak alpha.72 runs against this
    change, alternating, 3 to 5 runs each. For every run, not just the best: hidden checks passed out of
-   45 (summed over the runs) and per run, model calls, summaries, refused requests, elapsed time; and for
+   15 (the ledger task has 15 per run), the total over the runs labelled as such (out of 15 × the number of
+   runs: 45 for three, 75 for five), model calls, summaries, refused requests, elapsed time; and for
    every `read_file`, its path, range and result size, to tell reading the next part from re-reading after
    a summary. Treated as evidence about that model on that task.
 3. **On this Mac, a rehearsal:** the same comparison with a local model at 8K (a Modelfile with

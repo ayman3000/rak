@@ -681,6 +681,8 @@ that ships files (anthropics/skills pdf) came with its 11 files.
 
 ## Next steps
 
+**In progress (branch `small-window-mode`):** small-window mode — [plan](docs/superpowers/plans/2026-12-12-small-window-mode.md), [spec](docs/superpowers/specs/2026-12-12-small-window-mode-design.md).
+
 ### 1. Test what has not been tried
 
 - [x] `code_map` on a codebase with thousands of files (for example a clone of

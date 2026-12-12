@@ -15,8 +15,9 @@
 - Small-window mode: window in use ≤ 16,384 (`rak::agent::SMALL_WINDOW`). Decided at the start; when the re-check lowers the window into range, applies from the next request.
 - Tools always sent in small mode: `read_file`, `edit_file`, `write_file`, `run_shell`, `search_files`, `todo`. Everything else is deferred in groups (existing `load_tools`); MCP servers' tools all deferred. A deferred tool called directly still runs.
 - Result cap in small mode: `window × 3 / 4` characters (rak's estimate is 3 characters per token), never above today's caps (read_file 40,000, run_shell 10,000, search output today's). 6,144 at 8K; 12,288 at 16K.
-- Reply reserve: `clamp(window / 8, 1_024, 4_096)` tokens, in every mode.
-- When the next request doesn't fit: oldest outputs first (as today), then summarize (as today), then **shorten** the newest step's results proportionally, head and tail, each with a note on where it was cut and how to read the rest. Never replace the newest results whole by a stub.
+- **Only in small-window mode (window ≤ 16,384):** a reply reserve of `clamp(window / 8, 1_024, 4_096)` tokens (1,024 at 8K; 2,048 at 16K); and when the next request doesn't fit: oldest outputs first (as today), then summarize (as today), then **shorten** the newest step's results proportionally (head and tail, each keeping its tool-call id, with a note on where it was cut and how to read the rest).
+- **Never a stub for the newest results.** If the smallest valid request (prompt + definitions + newest results each at its minimum excerpt + reserve) is still over the window, no request is sent: the run stops with a plain diagnostic (the window, what takes the room, what to do).
+- **Above 16,384, the budget, the summarizing and the dropping are exactly today's.** Two regression tests: definitions/prompt/caps unchanged; and a nearly full normal window (32,768) is trimmed and summarized at the same point and to the same result as before.
 - **Normal windows (> 16,384): tool definitions, prompt and caps exactly today's** — a regression test checks it.
 - **No README performance claim** in this plan. The README changes only after the GPU comparison, and only with what it showed (completion first).
 - Judge by task completion first, efficiency second.
@@ -34,95 +35,64 @@
 
 ---
 
-### Task 1: A budget for the whole next request
+### Task 1: A budget for the whole next request (small windows only)
 
-**Files:** `src/agent.rs` (the turn loop's `budget_for` ~line 645; `fit` ~line 946; tests).
+**Files:** `src/agent.rs` (the turn loop's `budget_for` ~line 645; `fit` ~line 946; a new outcome or failure message for the diagnostic; tests).
 
-**Interfaces — produces:** `pub fn reply_reserve(window: usize) -> usize` (tokens); `pub fn shrink_newest_results(messages: &mut [Value], over_chars: usize) -> usize` (pure; returns how many results it shortened).
+**Interfaces — produces:** `pub fn reply_reserve(window: usize) -> usize` (tokens; used only when `window <= SMALL_WINDOW`); `pub fn shrink_newest_results(messages: &mut [Value], over_chars: usize, floor_chars: usize) -> usize` (pure; shortens the results after the last assistant message with `tool_calls`; returns how many chars it freed); `pub fn minimum_request_chars(messages: &[Value], definitions_size: usize, floor_chars: usize) -> usize` (pure: the smallest valid request in chars, with the newest results at the floor).
 
-- [ ] **Step 1: Tests first**
+Order matters here: the owner asked to **write the concrete nearly-full-8K test first and see it fail**, and to have a normal-window regression test against the old behaviour **before** changing `fit`.
+
+- [ ] **Step 1: The normal-window regression test, against the old behaviour (must PASS before any change)**
+
+Build a nearly full conversation at window 32,768 with the module's `setup` (a Script model; the summary call answers "SUMMARY"): enough earlier tool outputs that `fit` must drop some and then summarize. Run the agent's budget computation and `fit` exactly as `run` does (read `run` ~line 640-660), and record the result: which messages became stubs, whether a summary happened, the final message count and total size, the notes emitted. Assert those recorded values literally in the test (they are today's behaviour). Run it on the current code: it must pass. Commit it alone: "Test: a nearly full normal window is trimmed and summarized as today".
+
+- [ ] **Step 2: The nearly-full-8K test (must FAIL now)**
 
 ```rust
     #[test]
-    fn a_reply_reserve_is_kept_in_every_window() {
-        assert_eq!(reply_reserve(8_192), 1_024);
-        assert_eq!(reply_reserve(16_384), 2_048);
-        assert_eq!(reply_reserve(32_768), 4_096);
-        assert_eq!(reply_reserve(262_144), 4_096);
-        assert_eq!(reply_reserve(4_096), 1_024);
-    }
-
-    #[test]
-    fn the_newest_results_are_shortened_not_dropped() {
-        // An assistant step with three calls, then their three results.
-        let big = |c: char| c.to_string().repeat(6_000);
-        let mut messages = vec![
-            json!({ "role": "system", "content": "s" }),
-            json!({ "role": "user", "content": "go" }),
-            json!({ "role": "assistant", "content": null, "tool_calls": [
-                { "id": "a", "type": "function", "function": { "name": "read_file", "arguments": "{\"path\":\"a.py\"}" } },
-                { "id": "b", "type": "function", "function": { "name": "read_file", "arguments": "{\"path\":\"b.py\"}" } },
-                { "id": "c", "type": "function", "function": { "name": "run_shell", "arguments": "{\"command\":\"pytest\"}" } }] }),
-            json!({ "role": "tool", "tool_call_id": "a", "content": big('a') }),
-            json!({ "role": "tool", "tool_call_id": "b", "content": big('b') }),
-            json!({ "role": "tool", "tool_call_id": "c", "content": big('c') }),
-        ];
-        let before = conversation_size(&messages);
-        let shortened = shrink_newest_results(&mut messages, 9_000);
-        assert_eq!(shortened, 3);
-        assert!(conversation_size(&messages) <= before - 9_000, "freed at least what was asked");
-        for m in &messages[3..] {
-            let text = m["content"].as_str().unwrap();
-            assert!(text.len() < 6_000 && text.contains("cut"), "shortened with a note, not a stub: {}", &text[..80.min(text.len())]);
-            assert!(!text.starts_with("[output of "), "never the drop stub");
-        }
-        // The notes say how to get the rest.
-        assert!(messages[3]["content"].as_str().unwrap().contains("offset") || messages[3]["content"].as_str().unwrap().contains("start_line"));
-    }
-
-    #[test]
-    fn a_nearly_full_8k_window_keeps_room_for_the_reply() {
-        // Window 8,192; earlier conversation nearly fills it; the last step returns three results that each fit
-        // the per-result cap (6,144 chars) but not together. After `fit`, the request (prompt + definitions +
-        // conversation) is at most (8,192 - 1,024) * 3 chars, older outputs went first, and the three new
-        // results are shortened (with "cut" notes), not stubbed.
-        // Build it with the module's `setup` and a Script model whose summary call answers a short summary;
-        // call the agent's budget function and `fit` the way `run` does (read `run` ~line 640-660 first).
+    fn a_nearly_full_8k_window_keeps_room_for_the_reply_and_shortens_new_results() {
+        // window 8,192; reserve 1,024 tokens; budget (8,192 - 1,024) * 3 chars minus the definitions.
+        // Earlier conversation: user request + several old read results that nearly fill the budget.
+        // Last step: an assistant message with three tool calls (two read_file, one run_shell), then three
+        // results of 5,000 characters each: each under the 6,144 per-result cap, together over the budget.
+        // After `fit` (as `run` calls it):
+        //   - conversation_size + definitions <= (8,192 - 1,024) * 3            (room for the reply)
+        //   - the old outputs were dropped/summarized first                     (as today)
+        //   - the three new results are shortened, each still answering its tool_call_id,
+        //     each containing the "cut" note, none equal to a drop stub ("[output of ...")
     }
 ```
 
-Write the third test fully, following how `run` computes the budget and calls `fit` (it is the owner's required case; make it concrete, not a comment).
+Write it fully (build the messages with `json!`, as other tests in the file do). Run it: it must fail on today's code (today there is no reserve, and the last fallback stubs the newest outputs). Paste the failing output in the task report.
 
-- [ ] **Step 2: See them fail** — `cargo test --lib reply_reserve`, `cargo test --lib newest_results`, `cargo test --lib nearly_full_8k`.
+- [ ] **Step 3: The minimum-request test (must FAIL now)**
 
-- [ ] **Step 3: Implement**
+An 8K window where the prompt + definitions + the three newest results at the floor (say 400 chars each) + the reserve are already over the window (make the newest results' calls many, or the system prompt long). Run one `run` step with a Script model: assert no model call is made after the step (the Script records calls), and the run ends with `Outcome::Failed(msg)` where `msg` names the window and says what takes the room and what to do. Run it: must fail today.
+
+- [ ] **Step 4: Implement, small windows only**
 
 ```rust
-/// Tokens kept free for the model's reply: an eighth of the window, at least
-/// 1,024 and at most 4,096 (so normal windows stay close to before).
+/// Tokens kept free for the model's reply in a small window: an eighth of
+/// it, at least 1,024 and at most 4,096.
 pub fn reply_reserve(window: usize) -> usize {
     (window / 8).clamp(1_024, 4_096)
 }
 ```
 
-In `run`, the budget becomes:
+Budget in `run`:
 
 ```rust
         let budget_for = |window: usize, definitions_size: usize| {
-            window.saturating_sub(reply_reserve(window)).saturating_mul(CHARS_PER_TOKEN).saturating_sub(definitions_size).max(1)
+            let usable = if window <= SMALL_WINDOW { window.saturating_sub(reply_reserve(window)) } else { window };
+            usable.saturating_mul(CHARS_PER_TOKEN).saturating_sub(definitions_size).max(1)
         };
 ```
 
-`shrink_newest_results`: find the last assistant message with `tool_calls`; take the `tool` messages after it; while the total to free (`over_chars`) isn't freed, give each result a share of the space proportional to its length, keep head and tail within its share, and join them with a note, e.g.
+`fit`: keep today's three stages for windows above `SMALL_WINDOW` unchanged (the same calls, in the same order). For small windows, the last stage becomes: compute what's over; `shrink_newest_results(&mut self.messages, over, FLOOR)` with `FLOOR = 400`; each shortened result keeps head and tail in a share proportional to its length, joined by `[cut here: N characters left out. Read the rest with offset/limit or start_line/end_line, or run a narrower command.]` (for `read_file` results name offset/start_line; for others "a narrower command"); note `context is still full: shortened {n} new tool outputs to fit`. If still over, check `minimum_request_chars(...) + reserve_chars > window_chars`: if so, stop the run with `Outcome::Failed` and the diagnostic, e.g. "The {window}-token window is too small for this step: the prompt and tools take about {a} tokens, the conversation {b}, the newest results {c} even when shortened, and {reserve} are kept for the reply. Use a larger window (or --context if the number is wrong), or ask for something narrower." (`fit` may need to return a result the loop checks; adapt.) Never stub the newest results in small mode.
 
-`[cut here: {n} characters left out. Read the rest with offset/limit or start_line/end_line, or a narrower command.]`
-
-(for `read_file` results say offset/start_line; for others "a narrower command"). Never cut below about 400 characters per result; return how many were shortened.
-
-In `fit`, replace the last fallback (the `trim_keeping(..., 0, ...)` that stubs recent outputs) with: if the conversation is still over budget, `shrink_newest_results(&mut self.messages, over)`; if still over after that (results already at the floor), fall back to today's stub behaviour as a last resort, and say so in the note. Set `trimmed_since_call` whenever anything was shortened. Keep the note text style: `context is still full: shortened {n} new tool outputs to fit`.
-
-- [ ] **Step 4: Tests pass**, then the full suite, clippy, fmt.
-- [ ] **Step 5: Commit** — "A budget for the whole next request: a reply reserve, and new results shortened instead of dropped".
+- [ ] **Step 5: All three new tests pass, and the Step-1 regression test still passes unchanged**, then the full suite, clippy, fmt.
+- [ ] **Step 6: Commit** — "Small windows: room kept for the reply, new results shortened instead of dropped, and a clear stop when even that can't fit".
 
 ---
 
@@ -187,7 +157,7 @@ Groups (only with the tools that exist in the run):
 **Files:** create `bench/small_window/analyze.py`, `bench/small_window/README.md`; modify `docs/providers.md`.
 
 - [ ] **Step 1: `analyze.py`** — reads one or more rak `--log` JSONL files (and Pi's not needed). Per run: model calls (`model_call` events), summaries (`note` events starting "context is full: summarizing"), shortened/dropped notes, refused requests (errors in `finish`/notes, e.g. "exceeds the available context" / HTTP 400 from llama.cpp), elapsed seconds, and for every `read_file` call: path, `offset`/`limit`/`start_line`/`end_line`, the result's size in characters (from the matching `tool_result`), and a classification: *next part* (range starts where the previous read of that path ended), *re-read after a summary* (same or overlapping range read again after a summary note), *re-read* (otherwise overlapping), *first*. Prints a per-run table and totals. Test it on today's friend logs (`…/scratchpad/friend-report/.../results/rak-*/home/rak.jsonl`) — note those predate the size field: compute sizes from `tool_result` text.
-- [ ] **Step 2: `README.md`** for the friend: exact commands for his runner (he has `run_benchmark.py`, `score_benchmark.py`; `RAK_BIN` selects the binary; it passes `--context 8192`). Two binaries: rak alpha.72 (the release) and this branch's build (Linux aarch64/x86_64 musl: build with the release workflow's targets, or `cross`, or ask the owner to attach a build). Alternate the two, 3–5 runs each, a fresh task copy and fresh home per run (his runner already does), `--log` kept per run. Then: `python3 analyze.py results/*/home/rak.jsonl` and `score_benchmark.py`. What to send back: every run's hidden checks out of 15, calls, summaries, refused requests, time, and the analyze output. State plainly: completion first; fewer calls only count if completion is at least as good.
+- [ ] **Step 2: `README.md`** for the friend: exact commands for his runner (he has `run_benchmark.py`, `score_benchmark.py`; `RAK_BIN` selects the binary; it passes `--context 8192`). Two binaries: rak alpha.72 (the release) and this branch's build (Linux aarch64/x86_64 musl: build with the release workflow's targets, or `cross`, or ask the owner to attach a build). Alternate the two, 3–5 runs each, a fresh task copy and fresh home per run (his runner already does), `--log` kept per run. Then: `python3 analyze.py results/*/home/rak.jsonl` and `score_benchmark.py`. What to send back: for every run, hidden checks passed **out of 15** (the ledger task has 15 per run), calls, summaries, refused requests, time, and the analyze output; and the totals per binary labelled as totals, **out of 15 × the number of runs** (45 for three runs, 75 for five). The scorer's `hidden_tests_passed` is that total. State plainly: completion first; fewer calls only count if completion is at least as good.
 - [ ] **Step 3: Local rehearsal** — recreate an 8K local model (`printf 'FROM qwen2.5:latest\nPARAMETER num_ctx 8192\n' > Modelfile; ollama create qwen2.5-8k -f Modelfile`), run the friend's ledger task (copy at `…/scratchpad/friend-task/ledger`) with `bench/against_pi.py --tasks-dir <it> --agents rak-base,rak --rak-base <alpha.72 binary> --rak <this build>` adding `--context 8192` through a wrapper script for both, 3 runs each; and analyze the logs. Remove the `qwen2.5-8k` model afterwards. Report every run; this rehearsal doesn't decide anything (small local models may fail either way).
 - [ ] **Step 4: Normal windows** — small tasks once on kimi-k2.6:cloud, rak-base (alpha.72) vs rak (this build): same results within noise, same calls/tokens within noise.
 - [ ] **Step 5: Docs** — docs/providers.md, the context window section: small-window mode (when it's on, the six tools, the groups, the result cap, the reply reserve and shortened results). No README change.
