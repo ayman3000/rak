@@ -26,7 +26,7 @@ OPTIONS (the ones you will use first; the rest are under MORE)
       --base-url URL      another address: a server rak doesn't know by name,
                           or a provider somewhere else            [env RAK_BASE_URL]
       --context N         the model's context window in tokens
-                          default: what an Ollama server reports, else 128000
+                          default: what a local server says it runs, else 128000
   -y, --yes               run every tool without asking
       --read-only         no edits and no commands: read and report
   -c, --continue          continue this folder's last chat (chats are saved

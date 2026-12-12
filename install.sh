@@ -163,6 +163,9 @@ case ":$PATH:" in
         elif [ "$profile" = fish ]; then
             say "$INSTALL_DIR is not on your PATH. In fish, add it with:"
             say "  fish_add_path $INSTALL_DIR"
+        elif grep -F -q -- "$INSTALL_DIR" "$profile" 2>/dev/null; then
+            say "$INSTALL_DIR is in $(printf '%s' "$profile" | sed "s|^$HOME/|~/|") but not in this terminal yet."
+            say "Open a new terminal, or run: export PATH=\"$INSTALL_DIR:\$PATH\""
         else
             say "$INSTALL_DIR is not on your PATH."
             if offer_path "$profile"; then
