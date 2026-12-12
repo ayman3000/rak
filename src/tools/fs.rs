@@ -23,8 +23,7 @@ impl Tool for ReadFile {
         "Read a UTF-8 text file and return its contents. Files up to ~40,000 characters come back whole — \
          read them in ONE call. Use `offset` and `limit` only to page through genuinely large files, in big \
          slices: every call re-sends the whole conversation, so many small reads cost far more than one large one. \
-         In a big file, `start_line` and `end_line` (from code_map) read just that part: take a whole function or more. \
-         In a small window, long files come back in parts: read the next part with offset."
+         In a big file, `start_line` and `end_line` (from code_map) read just that part: take a whole function or more."
     }
     fn parameters(&self) -> Value {
         json!({
@@ -124,7 +123,9 @@ fn rows_within(rows: &[String], cap: Option<usize>, what: &str) -> String {
     if kept == rows.len() {
         return rows.join("\n");
     }
-    format!("{}\n… [{what} cut: {kept} of {} shown; narrow the request to see the rest]", rows[..kept].join("\n"), rows.len())
+    let hint =
+        if what == "listing" { "list a subfolder, or use search_files" } else { "narrow the search (name, contains or max_results)" };
+    format!("{}\n… [{what} cut: {kept} of {} shown; {hint} to see the rest]", rows[..kept].join("\n"), rows.len())
 }
 
 // MARK: write_file
@@ -606,7 +607,7 @@ mod tests {
         assert!(r.text.chars().count() <= 2_200, "{}", r.text.chars().count());
         assert!(r.text.contains("narrow"), "{}", r.text);
         let l = ListDir(ctx).run(&json!({}));
-        assert!(l.text.chars().count() <= 2_200 && l.text.contains("narrow"), "{}", l.text.chars().count());
+        assert!(l.text.chars().count() <= 2_200 && l.text.contains("list a subfolder"), "{}", l.text.chars().count());
     }
 
     #[test]
