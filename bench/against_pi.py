@@ -14,6 +14,11 @@ numbers are left out of the medians (the summary says how many).
 (test_r1_..., test_r2_...), each row also gets `requirements: {"r1": [passed, total], ...}` and the summary
 counts, per agent, the runs that met each requirement fully.
 
+rak-noterm is the rak binary with --no-terminal-check (no run_terminal). Each rak row also has `terminal_calls` (the
+run_terminal calls in its --log) and `claimed_unchecked`: the final answer says it ran or tested the program
+(ran/run/tested/verified/works), the run made no run_terminal call, and not every hidden check passed. A rough
+signal, not a verdict (bench/terminal/README.md).
+
   python3 bench/against_pi.py --model kimi-k2.6:cloud --window 262144 --attempts 2 --label cloud \
       --agents rak-base,rak,rak-notodo,pi --rak-base /path/to/main/rak --pi /path/to/pi
 """
@@ -22,6 +27,7 @@ import argparse, hashlib, json, os, pathlib, re, shutil, statistics, subprocess,
 REPO = pathlib.Path(__file__).resolve().parent.parent
 TASKS = REPO / "bench" / "tasks"
 OLLAMA = "http://localhost:11434"
+RAK_AGENTS = ("rak", "rak-base", "rak-notodo", "rak-noterm")
 NO_TODO = "list_dir,search_files,code_map,read_file,fetch_url,write_file,edit_file,apply_patch,run_shell,use_skill,use_engine,view_image,delegate"
 
 
@@ -91,7 +97,7 @@ def rak_numbers(out, log):
             d = json.loads(out[start:])
         except ValueError:
             d = {}  # empty or truncated --json output
-    todo_alone = 0
+    todo_alone = terminal_calls = 0
     if log.exists():
         calls_per_step, current = [], []
         for e in jsonl(log.read_text(errors="replace")):
@@ -101,11 +107,13 @@ def rak_numbers(out, log):
                 current = []
             elif e.get("event") == "tool_call":
                 current.append(e.get("tool"))
+                terminal_calls += e.get("tool") == "run_terminal"
         if current:
             calls_per_step.append(current)
         todo_alone = sum(1 for step in calls_per_step if step == ["todo"])
     return {"calls": d.get("turns", 0), "input": d.get("input_tokens", 0), "cached": d.get("cached_tokens", 0),
-            "output": d.get("output_tokens", 0), "todo_alone": todo_alone, "outcome": d.get("outcome", "?")}
+            "output": d.get("output_tokens", 0), "todo_alone": todo_alone, "outcome": d.get("outcome", "?"),
+            "terminal_calls": terminal_calls, "answer": d.get("answer") or ""}
 
 
 def pi_numbers(out):
@@ -122,6 +130,14 @@ def pi_numbers(out):
             cached += u.get("cacheRead") or 0
             output += u.get("output") or 0
     return {"calls": calls, "input": inp, "cached": cached, "output": output, "todo_alone": 0, "outcome": "done" if calls else "?"}
+
+
+CLAIM = re.compile(r"\b(ran|run|tested|verified|works)\b", re.I)
+
+
+def claimed_unchecked(answer, terminal_calls, passed, total):
+    """The final answer says the program was run or tested, no run_terminal call was made, and a hidden check failed."""
+    return bool(CLAIM.search(answer or "")) and terminal_calls == 0 and passed < total
 
 
 REQ_TEST = re.compile(r"test_(r\d+)_\w*")
@@ -152,7 +168,7 @@ def grade(task, work):
     per_req = any(REQ_TEST.fullmatch(n) for n in names)
     cmd = [sys.executable, "-m", "unittest", "discover"] + (["-v"] if per_req else []) + ["-s", str(work), "-p", "hidden_test*.py"]
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, cwd=work, timeout=120)
+        r = subprocess.run(cmd, capture_output=True, text=True, cwd=work, timeout=300)  # pty checks wait for slow programs
         stderr = r.stderr
     except subprocess.TimeoutExpired:
         stderr = ""
@@ -187,10 +203,12 @@ def one_run(a, agent, task, attempt, out_dir, tmp, bins):
            "HOME": str(home), "NO_COLOR": "1", "TERM": "dumb"}
     log = tmp / "agent-log.jsonl"  # inside the run's temp folder, copied to the results afterwards
     base = f"{task.name}-{attempt}-{agent}"
-    if agent in ("rak", "rak-base", "rak-notodo"):
+    if agent in RAK_AGENTS:
         cmd = [bins["rak-base" if agent == "rak-base" else "rak"], "-y", "--json", "--log", str(log), "--provider", "ollama", "-m", a.model]
         if agent == "rak-notodo":
             cmd += ["--tools", NO_TODO]
+        if agent == "rak-noterm":
+            cmd.append("--no-terminal-check")
         cmd.append(text)
     else:
         agent_dir = home / ".pi" / "agent"
@@ -213,6 +231,10 @@ def one_run(a, agent, task, attempt, out_dir, tmp, bins):
            "changed_tests": changed_tests, **numbers}
     if requirements is not None:
         row["requirements"] = requirements
+    if agent in RAK_AGENTS:
+        row["claimed_unchecked"] = claimed_unchecked(row.pop("answer"), row["terminal_calls"], passed, total)
+    else:
+        row.pop("answer", None)
     return row
 
 
@@ -225,7 +247,7 @@ def main():
     ap.add_argument("--tasks-dir", default=str(TASKS), help="folder of task folders (default: bench/tasks)")
     ap.add_argument("--timeout", type=int, default=900)
     ap.add_argument("--label", default="run")
-    ap.add_argument("--agents", default="rak,pi", help="from rak, rak-base, rak-notodo, pi")
+    ap.add_argument("--agents", default="rak,pi", help="from rak, rak-base, rak-notodo, rak-noterm, pi")
     ap.add_argument("--rak", default=str(REPO / "target/release/rak"))
     ap.add_argument("--rak-base", default="")
     ap.add_argument("--pi", default="")
@@ -242,7 +264,7 @@ def main():
     # The agent binaries run from copies outside the repo: the command line and `ps` point nowhere into it.
     bin_dir = pathlib.Path(tempfile.mkdtemp(prefix="rak-bench-bin-"))
     bins = {}
-    for key, src, used in (("rak", a.rak, {"rak", "rak-notodo"}), ("rak-base", a.rak_base, {"rak-base"})):
+    for key, src, used in (("rak", a.rak, {"rak", "rak-notodo", "rak-noterm"}), ("rak-base", a.rak_base, {"rak-base"})):
         if used & set(agents):
             bins[key] = str(bin_dir / key)
             shutil.copy2(src, bins[key])
@@ -270,6 +292,8 @@ def main():
                     print(f"{agent:<10} {task.name:<18} #{attempt} {row['passed']}/{row['total']} checks  {row['calls']:>3} calls  "
                           f"{row['input']:>8} in  {row['seconds']:6.1f} s  {row['rss_mb']:6.1f} MB"
                           f"{'  TIMEOUT' if row['timed_out'] else ''}"
+                          f"{'  terminal ' + str(row['terminal_calls']) if row.get('terminal_calls') else ''}"
+                          f"{'  CLAIMED UNCHECKED' if row.get('claimed_unchecked') else ''}"
                           f"{'  requirements met ' + met(row['requirements']) if 'requirements' in row else ''}"
                           f"{'  CHANGED TESTS ' + str(row['changed_tests']) if row['changed_tests'] else ''}", flush=True)
     finally:
@@ -289,7 +313,9 @@ def main():
         print(f"{agent:<10} checks {sum(r['passed'] for r in ok)}/{sum(r['total'] for r in ok)} · "
               f"median {med('seconds')} s · median input {med('input')} "
               f"(uncached {statistics.median(r['input'] - r['cached'] for r in good)}) · median calls {med('calls')} · "
-              f"todo alone {sum(r['todo_alone'] for r in ok)} · median peak {med('rss_mb')} MB · "
+              f"todo alone {sum(r['todo_alone'] for r in ok)} · "
+              f"run_terminal calls {sum(r.get('terminal_calls', 0) for r in ok)} in {sum(1 for r in ok if r.get('terminal_calls'))} runs · "
+              f"claimed unchecked {sum(1 for r in ok if r.get('claimed_unchecked'))} · median peak {med('rss_mb')} MB · "
               f"tests changed in {sum(1 for r in ok if r['changed_tests'])} runs · timeouts {sum(r['timed_out'] for r in ok)}"
               f"{f' · {skipped} excluded from medians (timeout or no numbers)' if skipped else ''}"
               f"{f' · {errors} errors' if errors else ''}")
