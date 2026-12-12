@@ -63,7 +63,7 @@ How:
 
 ### 2. Cost: offered only when it's needed
 
-Most tasks never touch an interactive program, so the tool isn't sent with every request. It is a tool group,
+Most tasks never touch an interactive program, so the tool's definition isn't sent with every request. It is a tool group,
 `terminal`, through the existing deferred groups (src/agent.rs `defer`): one line in the prompt ("terminal: run
 an interactive program in a real terminal, send keys, read the screen"), and its definition is sent only after
 the model loads it. A model that calls `run_terminal` directly without loading it still gets it run (that
@@ -102,7 +102,9 @@ device`, `_curses.error`, `setupterm`, `Error opening terminal`, `termios.error`
 
 ## Side effects, and how each is handled
 
-- **Fixed cost:** one group line in the prompt and one checking line, about 60 tokens per request. Measured below.
+- **Fixed cost:** the group line and the checking line, plus `load_tools`'s definition when no other group (an MCP
+  server) already brings it: about 1,000 characters, roughly 300 tokens per request, and less after the prompt
+  cache. Measured below; the measured number replaces this estimate.
 - **Normal behaviour:** tasks without interactive programs: the same tools sent, the two lines added; the
   small-task benchmark checks the results don't change.
 - **A program that never exits:** the keys run out or the timeout hits; the whole process group is killed and

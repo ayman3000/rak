@@ -681,6 +681,8 @@ that ships files (anthropics/skills pdf) came with its 11 files.
 
 ## Next steps
 
+**In progress (branch `terminal-check`):** checking interactive programs in a real terminal — [plan](docs/superpowers/plans/2026-12-12-terminal-check.md), [spec](docs/superpowers/specs/2026-12-12-terminal-check-design.md).
+
 ### 1. Test what has not been tried
 
 - [x] `code_map` on a codebase with thousands of files (for example a clone of
