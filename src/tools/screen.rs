@@ -11,6 +11,8 @@ pub struct Screen {
     cols: usize,
     main: Vec<Vec<char>>,
     alt: Option<Vec<Vec<char>>>,
+    /// DECCKM: the program asked for application cursor keys (curses' keypad mode).
+    app_cursor: bool,
     row: usize,
     col: usize,
     saved: (usize, usize),
@@ -41,6 +43,7 @@ impl Screen {
             cols,
             main: vec![vec![' '; cols]; rows],
             alt: None,
+            app_cursor: false,
             row: 0,
             col: 0,
             saved: (0, 0),
@@ -51,6 +54,11 @@ impl Screen {
             params: String::new(),
             utf8: Vec::new(),
         }
+    }
+
+    /// Arrows should be sent as `ESC O x` (true) or `ESC [ x`.
+    pub fn app_cursor_keys(&self) -> bool {
+        self.app_cursor
     }
 
     pub fn text(&self) -> String {
@@ -306,6 +314,8 @@ impl Screen {
             'h' | 'l' if private => {
                 for m in &nums {
                     match (m, f) {
+                        (1, 'h') => self.app_cursor = true,
+                        (1, 'l') => self.app_cursor = false,
                         (1049 | 1047 | 47, 'h') if self.alt.is_none() => {
                             if *m == 1049 {
                                 self.saved = (self.row, self.col);
@@ -399,6 +409,16 @@ mod tests {
     fn insert_and_delete_lines() {
         assert_eq!(screen(3, 5, b"1\r\n2\r\n3\x1b[1;1H\x1b[L"), "\n1\n2");
         assert_eq!(screen(3, 5, b"1\r\n2\r\n3\x1b[1;1H\x1b[M"), "2\n3");
+    }
+
+    #[test]
+    fn application_cursor_keys_are_tracked() {
+        let mut s = Screen::new(1, 10);
+        assert!(!s.app_cursor_keys());
+        s.feed(b"\x1b[?1h");
+        assert!(s.app_cursor_keys());
+        s.feed(b"\x1b[?1l");
+        assert!(!s.app_cursor_keys());
     }
 
     #[test]

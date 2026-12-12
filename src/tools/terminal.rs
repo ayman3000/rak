@@ -62,6 +62,15 @@ pub fn parse_keys(keys: &[String]) -> Vec<Step> {
         .collect()
 }
 
+/// Pure. `ESC [ A..D` becomes `ESC O A..D` while the program has
+/// application cursor keys on (curses' keypad mode reads only that form).
+fn arrow_for_mode(bytes: &[u8], app_cursor: bool) -> Vec<u8> {
+    match bytes {
+        [0x1b, b'[', k @ b'A'..=b'D'] if app_cursor => vec![0x1b, b'O', *k],
+        _ => bytes.to_vec(),
+    }
+}
+
 pub enum Ended {
     Exited(i32),
     Signaled(i32),
@@ -302,7 +311,10 @@ pub fn run_in_pty(
                     unsent = steps.len() - i; // nobody left to type to
                     break;
                 }
-                end = type_in(bytes).or_else(&settle);
+                // An arrow follows the program's cursor-key mode, as a real terminal does.
+                let app = shared.lock().unwrap().screen.app_cursor_keys();
+                let bytes = arrow_for_mode(bytes, app);
+                end = type_in(&bytes).or_else(&settle);
             }
         }
     }
@@ -514,6 +526,21 @@ mod tests {
     // A menu in plain sh: draws two items, moves the marker on "j", quits on "q".
     #[cfg(unix)]
     const MENU: &str = r#"stty -icanon -echo; sel=1; draw() { printf '\033[2J\033[H'; if [ $sel = 1 ]; then printf '> one\r\n  two\r\n'; else printf '  one\r\n> two\r\n'; fi; }; draw; while true; do k=$(dd bs=1 count=1 2>/dev/null); case "$k" in j) sel=2; draw;; q) printf 'bye\r\n'; exit 0;; esac; done"#;
+
+    #[cfg(unix)]
+    #[test]
+    fn arrows_follow_the_program_s_cursor_key_mode() {
+        // curses' keypad mode turns on application cursor keys: arrows must come as ESC O x.
+        let probe = |mode: &str| {
+            run(&format!("printf '\\033[?1{mode}'; stty raw -echo; dd bs=3 count=1 2>/dev/null | od -An -tx1"), &["<down>"], 10)
+                .final_screen
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        assert!(probe("h").contains("1b 4f 42"), "{}", probe("h"));
+        assert!(probe("l").contains("1b 5b 42"), "{}", probe("l"));
+    }
 
     #[cfg(unix)]
     #[test]
