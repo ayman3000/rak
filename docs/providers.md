@@ -100,6 +100,30 @@ counted, keeps within the window the server runs (or about what it counted, when
 on, and says so once per model. This applies to local and self-hosted servers, also when `--context` is
 set; cloud providers and OpenRouter refuse a prompt that is too long instead, so it doesn't apply there.
 
+### Small windows (16,384 tokens or fewer)
+
+In a window of 16,384 tokens or fewer rak changes how it uses the room, so a small local model has some left
+for the work. It is on automatically, decided at the start of each request (a window that the re-check above
+lowers counts from the next request), and rak says so at the start. Above 16,384 tokens nothing below applies
+and rak behaves as it always has.
+
+- **Six tools are sent**: `read_file`, `edit_file`, `write_file`, `run_shell`, `search_files` and `todo`, plus
+  `load_tools`. The others wait in groups the model loads when it needs them: `explore`, `patch`, `helpers`,
+  `web`, `media`, `skills` and `memory` (tools no group names are in `more`), and each MCP server's tools in
+  `mcp:<server>`. Only tools that exist are listed. With `--talk`, `send_message` and `wait_message` stay sent.
+  With the shorter tool list and prompt, the first request at 8,192 tokens measured about 1,981 tokens instead of about 2,844.
+- **Tool results are capped** at three quarters of the window in characters (a quarter of the window in
+  tokens): 6,144 characters at 8,192. `read_file`, `run_shell` and `search_files` keep within it, and a file
+  that is longer comes back in parts, each saying where to continue.
+- **A reply reserve**: an eighth of the window (at least 1,024 and at most 4,096 tokens) is kept free for the
+  model's answer, so a request is fitted to what is left.
+- **Shortened, not stubbed**: when the conversation is still too big after old output is dropped and earlier
+  steps are summarized, the newest tool results are cut (head and tail kept, with a note where they were cut)
+  instead of being replaced by a stub, and the summary keeps the newest step and the latest request.
+- The prompt leaves out the notes for big projects and for `delegate`.
+
+`--context N` sets the window, so `--context 8192` turns this on with any model.
+
 For more room with Ollama, set `OLLAMA_CONTEXT_LENGTH` where the Ollama server runs. For llama.cpp,
 start `llama-server` with a larger `-c`.
 
