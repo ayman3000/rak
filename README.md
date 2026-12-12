@@ -293,7 +293,7 @@ Everything rak does, grouped by what it is for. The details are in the [docs](#d
 - **MCP servers,** added by name (`rak mcp add canva`), from the JSON on a server's page, from the page's address (`rak mcp add https://github.com/…`), or by a few questions, in the same `mcp.json` shape as Claude Code and Cursor. A server that asks you to sign in (Canva, say) gets one in your browser with `rak mcp login NAME`. Large servers load their tools only when needed.
 - **Scripts and CI:** `--json` output, `--log` of every step, clear exit codes, and progress on stderr so stdout holds only the answer.
 - **A Rust library:** the agent loop, tools and providers with no terminal code, for your own agent.
-- **`rak update`** installs the newest release in place, checked against its SHA-256. A chat says in one line when a newer release is out, from a once-a-day check that never delays the prompt.
+- **`rak update`** installs the newest release in place, checked against its SHA-256. A chat says in one line when a newer release is out, from a check every few hours (hourly while nothing newer is known) that never delays the prompt.
 
 ## Providers
 
