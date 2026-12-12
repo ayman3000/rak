@@ -208,12 +208,12 @@ pub const SETTINGS: &[Setting] = &[
     },
 ];
 
-/// Pure — unit-tested. Whether a setting saved as on/off reads as off.
 /// A setting that is off unless switched on: on for any value but an "off" one or nothing.
 pub fn is_on(value: Option<&str>) -> bool {
     value.is_some_and(|v| !v.trim().is_empty()) && !is_off(value)
 }
 
+/// Pure — unit-tested. Whether a setting saved as on/off reads as off.
 pub fn is_off(value: Option<&str>) -> bool {
     super::update::check_off(value)
 }

@@ -1,9 +1,10 @@
 # Checking interactive programs in a real terminal
 
-Date: 2026-12-12. Status: proposed, waiting for the owner's yes.
+Date: 2026-12-12. Status: built on branch terminal-check; run_terminal opt-in after measurement.
 
 **Outcome (2026-12-12):** measured on kimi (bench/terminal/README.md): 89 of 90 hidden checks with the check, 86 of 90
-without (the gap is one run), at about twice the median input. By the rule in "How it's checked", `run_terminal` is
+without (the difference comes from two runs: rak-noterm todo #1 at 1/5 and rak browser #3 at 4/5), at 1.6x the
+median input in the first comparison and 2.4x in the second. By the rule in "How it's checked", `run_terminal` is
 **opt-in**: `--terminal-check` or `RAK_TERMINAL_CHECK=1` (section 5 below describes the original on-by-default
 design). run_shell's note (section 4) stays for everyone, with the "say it wasn't checked" wording when the tool is off.
 

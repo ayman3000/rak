@@ -687,7 +687,8 @@ mod tests {
     #[test]
     fn a_helper_s_context_says_it_has_no_run_terminal() {
         let ctx = crate::tools::Ctx::new(&std::env::temp_dir(), false);
-        assert!(ctx.terminal_check.load(Ordering::SeqCst));
+        assert!(!ctx.terminal_check.load(Ordering::SeqCst), "off unless the session turns it on");
+        ctx.terminal_check.store(true, Ordering::SeqCst);
         assert!(!ctx.limited_to(&[]).terminal_check.load(Ordering::SeqCst), "helpers get no run_terminal");
     }
 
@@ -705,6 +706,7 @@ mod tests {
     #[test]
     fn the_terminal_note_comes_once_with_the_right_wording() {
         let ctx = crate::tools::Ctx::new(&std::env::temp_dir(), false);
+        ctx.terminal_check.store(true, Ordering::SeqCst);
         let shell = RunShell::new(ctx.clone());
         let cmd = json!({ "command": "echo 'Error opening terminal: unknown.'" });
         let first = shell.run(&cmd).text;

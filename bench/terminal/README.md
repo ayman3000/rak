@@ -4,7 +4,8 @@ Does rak deliver interactive terminal programs that actually work, and at what t
 offered and without it?
 
 **Outcome:** on kimi, over both comparisons below, the check gave 89 of 90 hidden checks against 86 of 90 without it
-(the gap is one run), at about twice the median input in the second comparison. So `run_terminal` is **opt-in**
+(the difference comes from two runs: rak-noterm todo #1 at 1/5 and rak browser #3 at 4/5), at 1.6x the median input
+in the first comparison and 2.4x in the second. So `run_terminal` is **opt-in**
 (`--terminal-check`, `RAK_TERMINAL_CHECK=1`). The comparisons below ran before that switch: their `rak` rows had the
 check on and `rak-noterm` passed `--no-terminal-check`. To rerun now, compare `rak-term` (with `--terminal-check`)
 against `rak-noterm` (rak as it ships).
@@ -41,8 +42,8 @@ For each task: `start/` + `solution/` must pass every hidden check 3 times in a 
     cargo build --release
     python3 bench/against_pi.py --model kimi-k2.6:cloud --window 262144 --label terminal-kimi \
         --agents rak-term,rak-noterm --tasks-dir bench/terminal --attempts 3
-    # nothing else changed: the normal small tasks with the check on
-    python3 bench/against_pi.py --model kimi-k2.6:cloud --window 262144 --label terminal-normal-kimi --agents rak
+    # nothing else changed: the normal small tasks with --terminal-check
+    python3 bench/against_pi.py --model kimi-k2.6:cloud --window 262144 --label terminal-normal-kimi --agents rak-term
 
 `against_pi.py` alternates the agents' order per task and attempt. Results go to
 `bench/results/against-pi-<label>-<time>/` (`results.jsonl`, one row per run, plus each run's output and rak's

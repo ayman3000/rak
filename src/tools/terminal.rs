@@ -154,6 +154,34 @@ struct Shared {
     seen: bool,
 }
 
+/// The started program. Dropping it, or `finish`, kills its whole group (it
+/// leads its own, by setsid) and then reaps it: killed while unreaped, the
+/// pid and so the group id cannot have been reused.
+#[cfg(unix)]
+struct Reaper {
+    child: Option<std::process::Child>,
+    pid: libc::pid_t,
+}
+
+#[cfg(unix)]
+impl Reaper {
+    fn finish(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        let mut child = self.child.take().expect("finished once");
+        // SAFETY: a signal to the group of a child not yet reaped.
+        unsafe { libc::kill(-self.pid, libc::SIGKILL) };
+        child.wait()
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Reaper {
+    fn drop(&mut self) {
+        if self.child.is_some() {
+            let _ = self.finish();
+        }
+    }
+}
+
 #[cfg(unix)]
 pub fn run_in_pty(
     command: &str,
@@ -198,14 +226,16 @@ pub fn run_in_pty(
             Ok(())
         });
     }
-    let mut child = cmd.spawn().map_err(|e| format!("Could not start the command: {e}"))?;
+    // Everything that can fail is done before the program starts: from the
+    // spawn on, nothing returns early without the guard ending it.
+    let mut writer = File::from(master.try_clone().map_err(|e| format!("Could not open a terminal: {e}"))?);
+    let mut reader = File::from(master);
+    let child = cmd.spawn().map_err(|e| format!("Could not start the command: {e}"))?;
     drop(cmd); // closes our copies of the terminal's child side
     drop(slave);
     let pid = child.id() as libc::pid_t;
-    // The program leads its own group (setsid), so this ends it and all it started.
-    let kill_group = || unsafe {
-        libc::kill(-pid, libc::SIGKILL);
-    };
+    // Ends the program's group and reaps it on every way out, a panic included.
+    let mut guard = Reaper { child: Some(child), pid };
     // Whether the program has exited, without reaping it: until it is reaped
     // its pid, and so its group id, cannot be reused, which keeps the group
     // kill safe at the end.
@@ -218,8 +248,6 @@ pub fn run_in_pty(
         }
     };
 
-    let mut writer = File::from(master.try_clone().map_err(|e| e.to_string())?);
-    let mut reader = File::from(master);
     // The reader feeds the screen as output comes, so memory stays the size of
     // the screen however much the program prints.
     let shared = Arc::new(Mutex::new(Shared { screen: Screen::new(rows as usize, cols as usize), last: Instant::now(), seen: false }));
@@ -303,6 +331,11 @@ pub fn run_in_pty(
     let mut snapshots = Vec::new();
     let mut unsent = 0;
     let mut end = settle(true);
+    #[cfg(test)]
+    if tests::PANIC_AFTER_START.with(|p| p.get()) {
+        tests::STARTED.with(|s| s.set(pid));
+        panic!("injected failure after the program started");
+    }
     for (i, step) in steps.iter().enumerate() {
         if end.is_some() {
             break;
@@ -331,8 +364,7 @@ pub fn run_in_pty(
     let gone = end.is_none() && exited();
     // Always: whatever the program started and left running (a server sent to
     // the background, a child ignoring the hangup) ends with the call.
-    kill_group();
-    let status = child.wait().map_err(|e| e.to_string())?;
+    let status = guard.finish().map_err(|e| e.to_string())?;
     let ended = match end {
         Some(e) => e,
         None if gone => match (status.code(), status.signal()) {
@@ -476,7 +508,15 @@ pub const TERMINAL_LINE: &str = "\nAn interactive terminal program (full-screen,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
     use std::time::Duration;
+
+    thread_local! {
+        /// Test-only: run_in_pty panics once the program has started and drawn.
+        pub(super) static PANIC_AFTER_START: Cell<bool> = const { Cell::new(false) };
+        /// The pid of the program that was running when it panicked.
+        pub(super) static STARTED: Cell<i32> = const { Cell::new(0) };
+    }
 
     fn keys(list: &[&str]) -> Vec<Step> {
         parse_keys(&list.iter().map(|s| s.to_string()).collect::<Vec<_>>())
@@ -662,6 +702,25 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(gone(), "process group {pgid} still has members");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failure_after_the_program_starts_still_ends_its_group_and_reaps_it() {
+        PANIC_AFTER_START.with(|p| p.set(true));
+        let failed = std::panic::catch_unwind(|| run("(trap '' HUP; sleep 30) & echo started; sleep 30", &[], 10));
+        PANIC_AFTER_START.with(|p| p.set(false));
+        assert!(failed.is_err());
+        let pid = STARTED.with(|s| s.get());
+        assert!(pid > 0);
+        let gone = |target: libc::pid_t| unsafe { libc::kill(target, 0) } == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        // Reaped: not even a zombie is left under its pid.
+        assert!(gone(pid), "program {pid} was not reaped");
+        let until = std::time::Instant::now() + Duration::from_secs(2);
+        while !gone(-pid) && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(gone(-pid), "process group {pid} still has members");
     }
 
     // I2: a program that never stops printing ends on time, and only the screen is kept.

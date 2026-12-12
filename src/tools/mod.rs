@@ -180,7 +180,8 @@ impl Ctx {
             jobs: Default::default(),
             write_limit: None,
             undo: Default::default(),
-            terminal_check: std::sync::atomic::AtomicBool::new(true),
+            // Off until the session says otherwise: run_terminal is opt-in.
+            terminal_check: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
