@@ -56,7 +56,7 @@ size. A hidden tool the model calls anyway still runs and loads its group (that 
 ### 2. Prompt lines for tools that aren't sent
 
 The "big projects" note (code_map, delegate, todo) and the delegate note are left out, since those tools
-are in groups now. The rules that check the work stay: removing them cost 3 of 30 requirements on the long
+are in groups now; its todo sentence stays, since `todo` is still sent. The rules that check the work stay: removing them cost 3 of 30 requirements on the long
 task (2026-12-11).
 
 ### 3. Tool results sized to the window

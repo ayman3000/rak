@@ -143,6 +143,8 @@ impl Session {
     }
 }
 
+const TODO_HINT: &str = "For work with three or more steps, keep a todo list.";
+
 /// Added to the system prompt with code_map, delegate and todo; each sentence
 /// only names a tool that is allowed. None when none of the three is.
 fn big_projects(code_map: bool, delegate: bool, todo: bool) -> Option<String> {
@@ -162,7 +164,7 @@ fn big_projects(code_map: bool, delegate: bool, todo: bool) -> Option<String> {
         );
     }
     if todo {
-        parts.push("For work with three or more steps, keep a todo list.");
+        parts.push(TODO_HINT);
     }
     (code_map || delegate || todo).then(|| format!("\n\n{}", parts.join(" ")))
 }
@@ -955,7 +957,8 @@ pub fn run(mut o: Options) -> i32 {
     let small_window = SmallWindow::new(
         small_groups,
         big_projects_note.into_iter().chain([format!("{}\n", rak::agent::DELEGATE_NOTE)]).collect(),
-        SMALL_WINDOW_LINE.to_string(),
+        // todo stays sent in a small window, so its hint stays too.
+        if allowed("todo") { format!("{SMALL_WINDOW_LINE} {TODO_HINT}") } else { SMALL_WINDOW_LINE.to_string() },
         Box::new(move |cap| cap_ctx.set_result_cap(cap)),
     );
     let mut agent = Agent::new(provider, tools, config);

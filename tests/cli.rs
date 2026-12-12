@@ -322,5 +322,7 @@ sleep 30"#,
         assert!(prompt.contains("This window is small: long files and outputs come back in parts. Read the next part with offset (or start_line), or run a narrower command."), "{prompt}");
         assert!(!prompt.contains("Sub-agents (the delegate tool"), "the delegate note: {prompt}");
         assert!(!prompt.contains("In a codebase you don't know yet"), "the big-projects note: {prompt}");
+        // todo is still sent, so its hint stays: the plan helps most where context is short.
+        assert!(prompt.contains("For work with three or more steps, keep a todo list."), "the todo hint: {prompt}");
     }
 }
