@@ -2702,6 +2702,72 @@ mod tests {
         let _ = std::fs::remove_dir_all(&s.dir);
     }
 
+    /// One earlier `read_file` step: the call, then its `chars`-long result.
+    fn read_step(id: &str, path: &str, chars: usize) -> [Value; 2] {
+        let call = json!({ "role": "assistant", "content": null, "tool_calls": [
+            { "id": id, "type": "function", "function": { "name": "read_file", "arguments": json!({ "path": path }).to_string() } }
+        ] });
+        let line = format!("// {path}: {id}\n");
+        let content: String = line.repeat(chars / line.len() + 1).chars().take(chars).collect();
+        [call, json!({ "role": "tool", "tool_call_id": id, "content": content })]
+    }
+
+    #[test]
+    fn a_nearly_full_normal_window_is_trimmed_and_summarized_as_today() {
+        // Window 32,768: budget 98,304 characters minus the tool definitions.
+        // Six old reads of 9,000 characters, then four recent reads of 25,000:
+        // the recent ones alone are over, so the old ones are dropped and the
+        // older part is then summarized.
+        let mut s = setup("normal-full", vec![Ok(text("SUMMARY")), Ok(text("done"))], 10);
+        s.agent.set_context_window(32_768);
+        let notes = notes_of(&mut s.agent);
+        let mut history = vec![json!({ "role": "user", "content": "read the project" })];
+        for i in 0..6 {
+            history.extend(read_step(&format!("old{i}"), &format!("src/old{i}.rs"), 9_000));
+        }
+        for i in 0..4 {
+            history.extend(read_step(&format!("new{i}"), &format!("src/new{i}.rs"), 25_000));
+        }
+        s.agent.restore(history);
+        let result = s.agent.run("go on");
+        assert_eq!((result.outcome, result.answer.as_str()), (Outcome::Done, "done"));
+        assert_eq!(
+            *notes.borrow(),
+            vec![
+                "context is filling up: dropped 6 old tool outputs".to_string(),
+                "context is full: summarizing 21 earlier messages".into()
+            ]
+        );
+        let seen = s.seen.borrow();
+        assert_eq!(seen.len(), 2, "one summary call, then the turn's call");
+        // The summary is written from the conversation with the six old outputs already stubbed.
+        assert_eq!(seen[0][0]["content"], compact::SUMMARY_PROMPT);
+        let source = seen[0][1]["content"].as_str().unwrap();
+        assert_eq!(source.len(), 7_262);
+        for i in 0..6 {
+            assert!(source.contains(&format!("[output of read_file src/old{i}.rs removed to save context.")), "old{i}: {source}");
+            assert!(source.contains(&format!("artifact_read out-{}", i + 1)), "old{i} kept to read back");
+        }
+        for i in 0..4 {
+            assert!(!source.contains(&format!("[output of read_file src/new{i}.rs removed")), "new{i} was not stubbed");
+            assert!(source.contains(&format!("RESULT of read_file src/new{i}.rs: // src/new{i}.rs: new{i}")), "new{i}");
+        }
+        // The request sent: the prompt, the checkpoint, its acknowledgement, the request.
+        let sent = &seen[1];
+        assert_eq!(sent.len(), 4);
+        assert_eq!(conversation_size(sent), 722);
+        let roles: Vec<&str> = sent.iter().map(|m| m["role"].as_str().unwrap()).collect();
+        assert_eq!(roles, ["system", "user", "assistant", "user"]);
+        let checkpoint = sent[1]["content"].as_str().unwrap();
+        assert!(checkpoint.starts_with(compact::CHECKPOINT_HEAD) && checkpoint.contains("\n\nSUMMARY\n\n"), "{checkpoint}");
+        assert!(checkpoint.contains("src/new0.rs, src/new1.rs, src/new2.rs, src/new3.rs, src/old0.rs"), "{checkpoint}");
+        assert_eq!(sent[2]["content"], compact::ACKNOWLEDGEMENT);
+        assert_eq!(sent[3]["content"], "go on");
+        assert!(!sent.iter().any(|m| m["role"] == "tool"), "no tool output is left");
+        assert_eq!(s.agent.messages.len(), 5, "and the answer after it");
+        let _ = std::fs::remove_dir_all(&s.dir);
+    }
+
     #[test]
     fn a_too_long_error_with_nothing_to_shrink_fails_and_says_why() {
         let too_long = || Err(ModelError::Fatal("the model server answered 400: context_length_exceeded".into()));
