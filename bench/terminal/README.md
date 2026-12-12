@@ -1,7 +1,13 @@
 # Terminal-check benchmark
 
 Does rak deliver interactive terminal programs that actually work, and at what token cost, with `run_terminal`
-offered (`rak`) and without it (`rak-noterm`, the same binary with `--no-terminal-check`)?
+offered and without it?
+
+**Outcome:** on kimi, over both comparisons below, the check gave 89 of 90 hidden checks against 86 of 90 without it
+(the gap is one run), at about twice the median input in the second comparison. So `run_terminal` is **opt-in**
+(`--terminal-check`, `RAK_TERMINAL_CHECK=1`). The comparisons below ran before that switch: their `rak` rows had the
+check on and `rak-noterm` passed `--no-terminal-check`. To rerun now, compare `rak-term` (with `--terminal-check`)
+against `rak-noterm` (rak as it ships).
 
 Three tasks, each a small interactive program a person drives with keys:
 
@@ -34,7 +40,7 @@ For each task: `start/` + `solution/` must pass every hidden check 3 times in a 
 
     cargo build --release
     python3 bench/against_pi.py --model kimi-k2.6:cloud --window 262144 --label terminal-kimi \
-        --agents rak,rak-noterm --tasks-dir bench/terminal --attempts 3
+        --agents rak-term,rak-noterm --tasks-dir bench/terminal --attempts 3
     # nothing else changed: the normal small tasks with the check on
     python3 bench/against_pi.py --model kimi-k2.6:cloud --window 262144 --label terminal-normal-kimi --agents rak
 

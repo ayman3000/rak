@@ -231,7 +231,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("RAK_BASE_URL", "the default provider's address, if not its usual one"),
     ("RAK_ALLOW_HOURS", "hours a continued chat keeps what you allowed (default 24; 0: never)"),
     ("RAK_UPDATE_CHECK", "0 stops a chat from looking for a newer release (every few hours, behind the prompt)"),
-    ("RAK_TERMINAL_CHECK", "0 stops rak from checking interactive programs in a real terminal (run_terminal)"),
+    ("RAK_TERMINAL_CHECK", "1 lets rak check interactive programs in a real terminal (run_terminal; off by default, costs more calls)"),
     ("RAK_VISION_PROVIDER", "the provider of the model that reads images"),
     ("RAK_VISION_MODEL", "the model that reads images for one that can't"),
     ("RAK_API_KEY", "the key for a server named only by --base-url"),

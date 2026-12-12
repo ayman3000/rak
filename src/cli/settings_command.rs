@@ -18,7 +18,7 @@ pub enum Kind {
     Setup,
     /// One of these values (value, what it means); `typed`: another may be typed.
     Options { options: &'static [(&'static str, &'static str)], typed: bool },
-    /// On or off; off is saved as 0, on is the default.
+    /// On or off: off is saved as 0, on as 1; the setting's `default` is saved as nothing.
     OnOff,
     /// A whole number, with some to pick from.
     Number { presets: &'static [&'static str], unit: &'static str },
@@ -105,8 +105,8 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         name: "RAK_TERMINAL_CHECK",
         label: "Terminal check",
-        about: "check interactive programs in a real terminal (run_terminal)",
-        default: "on",
+        about: "check interactive programs in a real terminal (run_terminal; more calls)",
+        default: "off",
         now: false,
         kind: Kind::OnOff,
     },
@@ -209,6 +209,11 @@ pub const SETTINGS: &[Setting] = &[
 ];
 
 /// Pure — unit-tested. Whether a setting saved as on/off reads as off.
+/// A setting that is off unless switched on: on for any value but an "off" one or nothing.
+pub fn is_on(value: Option<&str>) -> bool {
+    value.is_some_and(|v| !v.trim().is_empty()) && !is_off(value)
+}
+
 pub fn is_off(value: Option<&str>) -> bool {
     super::update::check_off(value)
 }
@@ -363,11 +368,20 @@ fn choose(setting: &Setting, current: Option<&str>, color: bool) -> Chosen {
         }
         Kind::OnOff => {
             let rows = [("on".to_string(), String::new()), ("off".to_string(), String::new())];
-            let now = if is_off(current) { "off" } else { "on" };
+            let now = match current {
+                Some(v) if !v.trim().is_empty() => {
+                    if is_off(Some(v)) {
+                        "off"
+                    } else {
+                        "on"
+                    }
+                }
+                _ => setting.default,
+            };
             let choices: Vec<Choice> = rows.iter().map(|(n, _)| Choice { name: n.clone(), note: String::new(), dim: false }).collect();
             match picker::pick(&choices, rows.iter().position(|(n, _)| n == now), false, color) {
-                Picked::Item(0) => Chosen::Default,
-                Picked::Item(_) => Chosen::Value("0".to_string()),
+                Picked::Item(i) if rows[i].0 == setting.default => Chosen::Default,
+                Picked::Item(i) => Chosen::Value(if rows[i].0 == "off" { "0" } else { "1" }.to_string()),
                 _ => Chosen::Keep,
             }
         }
@@ -549,6 +563,9 @@ mod tests {
         assert_eq!(shown_value(setting("RAK_EFFORT"), None), "the model's own (default)");
         assert_eq!(shown_value(setting("RAK_EFFORT"), Some("high")), "high");
         assert_eq!(shown_value(setting("RAK_SUGGEST"), Some("0")), "off");
+        // Off unless switched on.
+        assert_eq!(shown_value(setting("RAK_TERMINAL_CHECK"), None), "off (default)");
+        assert_eq!(shown_value(setting("RAK_TERMINAL_CHECK"), Some("1")), "on");
         assert_eq!(shown_value(setting("RAK_SUGGEST"), Some("1")), "on");
         assert_eq!(shown_value(setting("RAK_ALLOW_HOURS"), None), "24 hours (default)");
         assert_eq!(shown_value(setting("RAK_ALLOW_HOURS"), Some("8")), "8 hours");

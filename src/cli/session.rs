@@ -508,7 +508,8 @@ pub fn run(mut o: Options) -> i32 {
     o.base_url = o.base_url.or_else(|| key("RAK_BASE_URL"));
     o.ollama_host = o.ollama_host.or_else(|| key("OLLAMA_HOST"));
     o.no_suggest = o.no_suggest || super::settings_command::is_off(key("RAK_SUGGEST").as_deref());
-    o.no_terminal_check = o.no_terminal_check || super::settings_command::is_off(key("RAK_TERMINAL_CHECK").as_deref());
+    // Opt-in: on kimi it cost about twice the input for no more working programs (bench/terminal).
+    o.terminal_check = o.terminal_check || super::settings_command::is_on(key("RAK_TERMINAL_CHECK").as_deref());
     if let Some(pick) = pick.as_ref().filter(|_| !named) {
         let is_set = |name: &str| match name {
             providers::CHATGPT_SIGN_IN => rak::chatgpt::auth::status().is_some(),
@@ -856,7 +857,7 @@ pub fn run(mut o: Options) -> i32 {
     tools.append(&mut connected.tools);
     // Checking interactive programs in a real terminal: a group, so its
     // definition is sent only when the model loads it.
-    let terminal = cfg!(unix) && !o.no_terminal_check && !o.read_only && !o.check_only && allowed("run_terminal");
+    let terminal = cfg!(unix) && o.terminal_check && !o.read_only && !o.check_only && allowed("run_terminal");
     ctx.terminal_check.store(terminal, std::sync::atomic::Ordering::SeqCst);
     if terminal {
         tools.push(Box::new(rak::tools::terminal::RunTerminal::new(ctx.clone())));

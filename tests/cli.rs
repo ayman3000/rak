@@ -253,30 +253,32 @@ sleep 30"#,
     }
 
     #[test]
-    fn the_terminal_group_is_offered_and_can_be_switched_off() {
-        // On: run_terminal isn't sent until loaded; the group line and the checking line are in the prompt.
-        let (prompt, tools) = first_request("terminal-on", &[], &[]);
-        assert!(!names(&tools).contains(&"run_terminal".to_string()), "{:?}", names(&tools));
-        assert!(names(&tools).contains(&"load_tools".to_string()), "{:?}", names(&tools));
-        assert!(
-            prompt.contains("- terminal: run an interactive program in a real terminal, send keys, read the screen (1 tools)"),
-            "{prompt}"
-        );
-        assert!(
-            prompt.contains("An interactive terminal program (full-screen, or reading keys) is checked only in a real terminal"),
-            "{prompt}"
-        );
-        // Off, by flag and by setting: neither line, and no load_tools (no other group exists here).
-        for (label, args, env) in
-            [("terminal-flag", &["--no-terminal-check"][..], &[][..]), ("terminal-env", &[][..], &[("RAK_TERMINAL_CHECK", "0")][..])]
-        {
-            let (prompt, tools) = first_request(label, args, env);
+    fn the_terminal_group_is_opt_in() {
+        // Off by default: neither line, and no load_tools (no other group exists here).
+        for (label, env) in [("terminal-default", &[][..]), ("terminal-env-off", &[("RAK_TERMINAL_CHECK", "0")][..])] {
+            let (prompt, tools) = first_request(label, &[], env);
             assert!(!prompt.contains("- terminal:"), "{label}: {prompt}");
             assert!(!prompt.contains("checked only in a real terminal"), "{label}: {prompt}");
             assert!(!names(&tools).contains(&"load_tools".to_string()), "{label}");
         }
-        // Read-only: not offered.
-        let (prompt, _) = first_request("terminal-ro", &["--read-only"], &[]);
+        // On, by flag or by setting: run_terminal isn't sent until loaded; the group line and the checking line are in the prompt.
+        for (label, args, env) in
+            [("terminal-flag", &["--terminal-check"][..], &[][..]), ("terminal-env", &[][..], &[("RAK_TERMINAL_CHECK", "1")][..])]
+        {
+            let (prompt, tools) = first_request(label, args, env);
+            assert!(!names(&tools).contains(&"run_terminal".to_string()), "{:?}", names(&tools));
+            assert!(names(&tools).contains(&"load_tools".to_string()), "{:?}", names(&tools));
+            assert!(
+                prompt.contains("- terminal: run an interactive program in a real terminal, send keys, read the screen (1 tools)"),
+                "{prompt}"
+            );
+            assert!(
+                prompt.contains("An interactive terminal program (full-screen, or reading keys) is checked only in a real terminal"),
+                "{prompt}"
+            );
+        }
+        // Read-only: not offered, even when asked for.
+        let (prompt, _) = first_request("terminal-ro", &["--read-only", "--terminal-check"], &[]);
         assert!(!prompt.contains("- terminal:"), "{prompt}");
     }
 }

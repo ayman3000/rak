@@ -14,7 +14,8 @@ numbers are left out of the medians (the summary says how many).
 (test_r1_..., test_r2_...), each row also gets `requirements: {"r1": [passed, total], ...}` and the summary
 counts, per agent, the runs that met each requirement fully.
 
-rak-noterm is the rak binary with --no-terminal-check (no run_terminal). Each rak row also has `terminal_calls` (the
+rak-term is the rak binary with --terminal-check (run_terminal offered; it is opt-in since the default was switched off, so rak-noterm,
+the same binary as it ships, has none; before that rak itself had it on). Each rak row also has `terminal_calls` (the
 run_terminal calls in its --log) and `claimed_unchecked`: the final answer says it ran or tested the program
 (ran/run/tested/verified/works), the run made no run_terminal call, and not every hidden check passed. A rough
 signal, not a verdict (bench/terminal/README.md).
@@ -27,7 +28,7 @@ import argparse, hashlib, json, os, pathlib, re, shutil, statistics, subprocess,
 REPO = pathlib.Path(__file__).resolve().parent.parent
 TASKS = REPO / "bench" / "tasks"
 OLLAMA = "http://localhost:11434"
-RAK_AGENTS = ("rak", "rak-base", "rak-notodo", "rak-noterm")
+RAK_AGENTS = ("rak", "rak-base", "rak-notodo", "rak-noterm", "rak-term")
 NO_TODO = "list_dir,search_files,code_map,read_file,fetch_url,write_file,edit_file,apply_patch,run_shell,use_skill,use_engine,view_image,delegate"
 
 
@@ -207,8 +208,8 @@ def one_run(a, agent, task, attempt, out_dir, tmp, bins):
         cmd = [bins["rak-base" if agent == "rak-base" else "rak"], "-y", "--json", "--log", str(log), "--provider", "ollama", "-m", a.model]
         if agent == "rak-notodo":
             cmd += ["--tools", NO_TODO]
-        if agent == "rak-noterm":
-            cmd.append("--no-terminal-check")
+        if agent == "rak-term":
+            cmd.append("--terminal-check")
         cmd.append(text)
     else:
         agent_dir = home / ".pi" / "agent"
@@ -247,7 +248,7 @@ def main():
     ap.add_argument("--tasks-dir", default=str(TASKS), help="folder of task folders (default: bench/tasks)")
     ap.add_argument("--timeout", type=int, default=900)
     ap.add_argument("--label", default="run")
-    ap.add_argument("--agents", default="rak,pi", help="from rak, rak-base, rak-notodo, rak-noterm, pi")
+    ap.add_argument("--agents", default="rak,pi", help="from rak, rak-base, rak-notodo, rak-noterm, rak-term, pi")
     ap.add_argument("--rak", default=str(REPO / "target/release/rak"))
     ap.add_argument("--rak-base", default="")
     ap.add_argument("--pi", default="")
@@ -264,7 +265,7 @@ def main():
     # The agent binaries run from copies outside the repo: the command line and `ps` point nowhere into it.
     bin_dir = pathlib.Path(tempfile.mkdtemp(prefix="rak-bench-bin-"))
     bins = {}
-    for key, src, used in (("rak", a.rak, {"rak", "rak-notodo", "rak-noterm"}), ("rak-base", a.rak_base, {"rak-base"})):
+    for key, src, used in (("rak", a.rak, {"rak", "rak-notodo", "rak-noterm", "rak-term"}), ("rak-base", a.rak_base, {"rak-base"})):
         if used & set(agents):
             bins[key] = str(bin_dir / key)
             shutil.copy2(src, bins[key])

@@ -102,7 +102,8 @@ BEHAVIOUR
       --review            before a one-off run answers, send the model back once to check each
                           requirement, rule and symptom of the request and its docs (costs
                           more calls; off by default)
-      --no-terminal-check don't offer run_terminal for checking interactive programs
+      --terminal-check    offer run_terminal, which checks interactive programs in a real
+                          terminal (off by default; costs more calls)
       --vision-provider P the provider of the model that looks at images for a model that
                           can't (default RAK_VISION_PROVIDER, else the main provider)
       --vision-model M    that model (default RAK_VISION_MODEL); a model that sees needs none
@@ -191,8 +192,8 @@ pub struct Options {
     pub time_limit: Option<u64>,
     /// --review: a one-off run is reviewed once before its answer.
     pub review: bool,
-    /// No run_terminal (checking interactive programs in a real terminal).
-    pub no_terminal_check: bool,
+    /// Offer run_terminal (checking interactive programs in a real terminal). Opt-in.
+    pub terminal_check: bool,
     /// The model that looks at images when the main one can't, and its
     /// provider (--vision-model / RAK_VISION_MODEL, --vision-provider /
     /// RAK_VISION_PROVIDER).
@@ -279,7 +280,7 @@ pub fn parse_args(args: Vec<String>) -> Options {
         no_memory: false,
         no_notes: false,
         no_suggest: false,
-        no_terminal_check: false,
+        terminal_check: false,
         continue_last: false,
         cwd: None,
         max_turns: None,
@@ -360,7 +361,7 @@ pub fn parse_args(args: Vec<String>) -> Options {
             "--vision-provider" => o.vision_provider = Some(value("--vision-provider")),
             // The default from alpha.20; kept so older scripts still run.
             "--no-review" => o.review = false,
-            "--no-terminal-check" => o.no_terminal_check = true,
+            "--terminal-check" => o.terminal_check = true,
             "--json" => o.json = true,
             "--log" => o.log = Some(PathBuf::from(value("--log"))),
             "--record" => o.record = Some(PathBuf::from(value("--record"))),
@@ -444,10 +445,10 @@ mod tests {
     }
 
     #[test]
-    fn no_terminal_check_is_a_flag() {
-        let o = super::parse_args(["--no-terminal-check", "fix it"].map(String::from).to_vec());
-        assert!(o.no_terminal_check);
-        assert!(!super::parse_args(["fix it"].map(String::from).to_vec()).no_terminal_check);
+    fn terminal_check_is_an_opt_in_flag() {
+        let o = super::parse_args(["--terminal-check", "fix it"].map(String::from).to_vec());
+        assert!(o.terminal_check);
+        assert!(!super::parse_args(["fix it"].map(String::from).to_vec()).terminal_check);
     }
 
     #[test]
