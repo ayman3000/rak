@@ -18,10 +18,26 @@ pub struct ReadSlice {
 
 impl ReadSlice {
     pub fn new(total_chars: usize, offset: Option<usize>, limit: Option<usize>) -> Self {
+        Self::within(total_chars, offset, limit, DEFAULT_LIMIT)
+    }
+
+    /// Like `new`, with `ceiling` (at most `DEFAULT_LIMIT`) as the most one
+    /// read returns: a small window's cap.
+    pub fn within(total_chars: usize, offset: Option<usize>, limit: Option<usize>, ceiling: usize) -> Self {
+        let ceiling = ceiling.min(DEFAULT_LIMIT);
+        let capped = ceiling < DEFAULT_LIMIT;
         let start = offset.unwrap_or(0).min(total_chars);
-        let requested = limit.unwrap_or(DEFAULT_LIMIT);
+        let requested = limit.unwrap_or(ceiling);
         let remaining = total_chars - start;
-        let effective = if remaining <= DEFAULT_LIMIT { remaining } else { requested.max(FLOOR) };
+        let effective = if remaining <= ceiling {
+            remaining
+        } else {
+            if capped {
+                requested.max(FLOOR).min(ceiling)
+            } else {
+                requested.max(FLOOR)
+            }
+        };
         let end = (start + effective).min(total_chars);
         let served = end - start;
 
@@ -87,6 +103,16 @@ mod tests {
         let s = ReadSlice::new(500_000, None, Some(60_000));
         assert_eq!(s.end, 60_000);
         assert!(s.widened_note.is_none());
+    }
+
+    #[test]
+    fn a_ceiling_bounds_every_read() {
+        let s = ReadSlice::within(30_000, None, None, 6_144);
+        assert_eq!((s.start, s.end), (0, 6_144));
+        assert!(s.truncated_note.as_deref().unwrap().contains("offset 6144"));
+        assert_eq!(ReadSlice::within(30_000, None, Some(50_000), 6_144).end, 6_144);
+        assert_eq!(ReadSlice::within(5_000, None, None, 6_144).end, 5_000);
+        assert_eq!(ReadSlice::within(30_000, None, None, 99_000), ReadSlice::new(30_000, None, None));
     }
 
     #[test]

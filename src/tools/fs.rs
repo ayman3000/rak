@@ -1,7 +1,7 @@
 //! File tools. Descriptions and behaviour follow SwiftAgentKit's.
 
 use super::{bool_arg, int_arg, str_arg, verify, with_note, Ctx, Tool, ToolResult};
-use crate::read_slice::ReadSlice;
+use crate::read_slice::{ReadSlice, DEFAULT_LIMIT};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::Arc;
@@ -23,7 +23,8 @@ impl Tool for ReadFile {
         "Read a UTF-8 text file and return its contents. Files up to ~40,000 characters come back whole — \
          read them in ONE call. Use `offset` and `limit` only to page through genuinely large files, in big \
          slices: every call re-sends the whole conversation, so many small reads cost far more than one large one. \
-         In a big file, `start_line` and `end_line` (from code_map) read just that part: take a whole function or more."
+         In a big file, `start_line` and `end_line` (from code_map) read just that part: take a whole function or more. \
+         In a small window, long files come back in parts: read the next part with offset."
     }
     fn parameters(&self) -> Value {
         json!({
@@ -52,11 +53,15 @@ impl Tool for ReadFile {
         };
         if let Some(first) = int_arg(args, "start_line") {
             self.0.note_seen(&path);
-            return ToolResult::ok(lines_of(&text, first.max(1) as usize, int_arg(args, "end_line").map(|n| n.max(1) as usize)));
+            let last = int_arg(args, "end_line").map(|n| n.max(1) as usize);
+            return ToolResult::ok(match self.0.result_cap() {
+                Some(cap) => lines_within(&text, first.max(1) as usize, last, cap),
+                None => lines_of(&text, first.max(1) as usize, last),
+            });
         }
         let chars: Vec<char> = text.chars().collect();
         let to_usize = |key| int_arg(args, key).map(|n| n.max(0) as usize);
-        let slice = ReadSlice::new(chars.len(), to_usize("offset"), to_usize("limit"));
+        let slice = ReadSlice::within(chars.len(), to_usize("offset"), to_usize("limit"), self.0.result_limit(DEFAULT_LIMIT));
         let body: String = chars[slice.start..slice.end].iter().collect();
         self.0.note_seen(&path);
         ToolResult::ok(slice.annotate(&body))
@@ -74,6 +79,52 @@ pub fn lines_of(text: &str, first: usize, last: Option<usize>) -> String {
     let body: Vec<&str> = text.lines().skip(first - 1).take(last - first + 1).collect();
     let more = if last < total { format!(" — call again with start_line {} for more", last + 1) } else { String::new() };
     format!("[lines {first}–{last} of {total}{more}]\n{}", body.join("\n"))
+}
+
+/// `lines_of`, but the lines never total more than `cap` characters (at least
+/// one line is always returned, itself cut if need be).
+pub fn lines_within(text: &str, first: usize, last: Option<usize>, cap: usize) -> String {
+    let whole = lines_of(text, first, last);
+    let Some((_, body)) = whole.split_once('\n').filter(|_| whole.starts_with("[lines ")) else { return whole };
+    if body.chars().count() <= cap {
+        return whole;
+    }
+    let total = text.lines().count();
+    let mut kept: Vec<String> = Vec::new();
+    let mut used = 0;
+    for line in body.lines() {
+        let len = line.chars().count() + 1;
+        if used + len > cap {
+            if kept.is_empty() {
+                kept.push(line.chars().take(cap).collect());
+            }
+            break;
+        }
+        used += len;
+        kept.push(line.to_string());
+    }
+    let end = first + kept.len() - 1;
+    let more = if end < total { format!(" — call again with start_line {} for more", end + 1) } else { String::new() };
+    format!("[lines {first}–{end} of {total}{more}]\n{}", kept.join("\n"))
+}
+
+/// Rows joined with newlines, dropping the last ones when they would pass the
+/// cap (when one is set).
+fn rows_within(rows: &[String], cap: Option<usize>, what: &str) -> String {
+    let Some(cap) = cap else { return rows.join("\n") };
+    let mut used = 0;
+    let mut kept = 0;
+    for r in rows {
+        used += r.chars().count() + 1;
+        if used > cap && kept > 0 {
+            break;
+        }
+        kept += 1;
+    }
+    if kept == rows.len() {
+        return rows.join("\n");
+    }
+    format!("{}\n… [{what} cut: {kept} of {} shown; narrow the request to see the rest]", rows[..kept].join("\n"), rows.len())
 }
 
 // MARK: write_file
@@ -392,7 +443,7 @@ impl Tool for ListDir {
             })
             .collect();
         rows.sort();
-        ToolResult::ok(if rows.is_empty() { "(empty)".to_string() } else { rows.join("\n") })
+        ToolResult::ok(if rows.is_empty() { "(empty)".to_string() } else { rows_within(&rows, self.0.result_cap(), "listing") })
     }
 }
 
@@ -496,13 +547,67 @@ impl Tool for SearchFiles {
             return ToolResult::ok(format!("No matches under {raw}."));
         }
         let capped = if scanned > FILE_SCAN_CAP { format!("\n… [scan capped at {FILE_SCAN_CAP} files]") } else { String::new() };
-        ToolResult::ok(matches.join("\n") + &capped)
+        ToolResult::ok(rows_within(&matches, self.0.result_cap(), "matches") + &capped)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn big_file(label: &str, chars: usize) -> (Arc<Ctx>, String) {
+        let dir = crate::tools::testing::temp_dir(label);
+        let text: String = (0..chars / 10).map(|i| format!("{:09}\n", i)).collect();
+        std::fs::write(dir.join("big.txt"), &text).unwrap();
+        (Ctx::new(&dir, false), text)
+    }
+
+    #[test]
+    fn with_no_cap_a_30000_char_file_comes_back_whole() {
+        let (ctx, text) = big_file("nocap", 30_000);
+        let r = ReadFile(ctx).run(&json!({ "path": "big.txt" }));
+        assert_eq!(r.text, text);
+    }
+
+    #[test]
+    fn a_capped_read_is_cut_and_says_how_to_continue() {
+        let (ctx, text) = big_file("cap-read", 30_000);
+        ctx.set_result_cap(Some(6_144));
+        let r = ReadFile(ctx.clone()).run(&json!({ "path": "big.txt" }));
+        assert!(r.text.contains("call again with offset 6144"), "{}", r.text);
+        let body = r.text.split("\n… [truncated").next().unwrap();
+        assert_eq!(body.chars().count(), 6_144);
+        assert!(text.starts_with(body));
+        let big = ReadFile(ctx).run(&json!({ "path": "big.txt", "limit": 50_000 }));
+        assert!(big.text.split("\n… [truncated").next().unwrap().chars().count() <= 6_144);
+    }
+
+    #[test]
+    fn a_capped_line_read_is_cut_and_says_how_to_continue() {
+        let (ctx, _) = big_file("cap-lines", 30_000);
+        ctx.set_result_cap(Some(6_144));
+        let r = ReadFile(ctx.clone()).run(&json!({ "path": "big.txt", "start_line": 1, "end_line": 2000 }));
+        assert!(r.text.chars().count() <= 6_144 + 200, "{}", r.text.chars().count());
+        assert!(r.text.contains("call again with start_line"), "{}", &r.text[..120]);
+        ctx.set_result_cap(None);
+        let none = ReadFile(ctx).run(&json!({ "path": "big.txt", "start_line": 1, "end_line": 2000 }));
+        assert!(none.text.chars().count() > 20_000);
+    }
+
+    #[test]
+    fn a_capped_search_and_listing_stay_within_the_cap() {
+        let dir = crate::tools::testing::temp_dir("cap-search");
+        for i in 0..300 {
+            std::fs::write(dir.join(format!("file_{i:04}_{}.txt", "x".repeat(40))), "a").unwrap();
+        }
+        let ctx = Ctx::new(&dir, false);
+        ctx.set_result_cap(Some(2_000));
+        let r = SearchFiles(ctx.clone()).run(&json!({ "directory": ".", "name": "file_", "max_results": 300 }));
+        assert!(r.text.chars().count() <= 2_200, "{}", r.text.chars().count());
+        assert!(r.text.contains("narrow"), "{}", r.text);
+        let l = ListDir(ctx).run(&json!({}));
+        assert!(l.text.chars().count() <= 2_200 && l.text.contains("narrow"), "{}", l.text.chars().count());
+    }
 
     #[test]
     fn editing_an_existing_test_adds_the_note_and_still_edits() {

@@ -64,6 +64,12 @@ impl RunShell {
     /// A run_shell whose commands cannot write the project: tests and builds
     /// run, edits fail. None where there is no sandbox to enforce it (only
     /// macOS's sandbox-exec is used), so the caller leaves the tool out.
+    /// The most output characters one result keeps: today's, or a small
+    /// window's cap when lower.
+    fn output_limit(&self) -> usize {
+        self.ctx.result_limit(self.max_output_chars)
+    }
+
     pub fn guarded(ctx: Arc<Ctx>) -> Option<Self> {
         // Probed once, for real: inside another sandbox (a benchmark, some CI)
         // macOS refuses to apply a second one, and every command would fail.
@@ -314,7 +320,7 @@ impl RunShell {
         // Output is collected on its own thread, so a command that prints a
         // lot never blocks on a full pipe. Its start and its end are kept (a
         // failing build prints its error last), the middle counted.
-        let keep_bytes = self.max_output_chars * 4;
+        let keep_bytes = self.output_limit() * 4;
         let collected = Arc::new(Mutex::new(Collected::new(keep_bytes / 3, keep_bytes - keep_bytes / 3)));
         let closed = Arc::new(AtomicBool::new(false));
         {
@@ -380,7 +386,7 @@ impl RunShell {
         } else {
             format!("exit {code}")
         };
-        let output = head_and_tail(&output, self.max_output_chars);
+        let output = head_and_tail(&output, self.output_limit());
         ToolResult::ok(if output.is_empty() { header } else { format!("{header}\n{output}") })
     }
 
@@ -427,7 +433,7 @@ impl RunShell {
             }
             std::thread::sleep(Duration::from_millis(25));
         };
-        let early = log_tail(&log_path, self.max_output_chars);
+        let early = log_tail(&log_path, self.output_limit());
 
         if let Some(status) = finished {
             // Its output is all here and the model was never told the log's path.
@@ -731,6 +737,21 @@ mod tests {
         assert!(ctx.jobs.running().is_empty(), "stopped");
         assert!(!ctx.jobs.list()[0].running, "still listed, as ended");
         assert!(ctx.jobs.stop(1).is_err(), "not one of ours");
+    }
+
+    #[test]
+    fn twenty_thousand_chars_of_output_is_cut_to_the_cap_or_to_ten_thousand() {
+        let cmd = json!({ "command": "yes abcdefghi | head -n 2000" }); // 20,000 chars
+        let s = shell("cap-shell");
+        let plain = s.run(&cmd);
+        assert!(plain.text.contains("from the middle"), "{}", plain.text);
+        let n = plain.text.chars().count();
+        assert!((10_000..10_300).contains(&n), "{n}");
+        s.ctx.set_result_cap(Some(6_144));
+        let capped = s.run(&cmd);
+        let n = capped.text.chars().count();
+        assert!((6_144..6_450).contains(&n), "{n}");
+        assert!(capped.text.contains("from the middle"));
     }
 
     #[test]

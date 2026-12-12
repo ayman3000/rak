@@ -16,6 +16,7 @@ pub mod web;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
@@ -162,6 +163,18 @@ pub struct Ctx {
     pub write_limit: Option<Vec<PathBuf>>,
     /// The files each request wrote, as they were before: for /undo.
     pub undo: Arc<Mutex<crate::undo::Journal>>,
+    /// In a small window: the most characters one tool result may hold
+    /// (0 = no cap). Shared with helpers' contexts, so a change reaches them.
+    result_cap: Arc<AtomicUsize>,
+}
+
+/// The largest window that counts as small, in tokens.
+const SMALL_WINDOW: usize = 16_384;
+
+/// A tool result's cap in a small window: a quarter of it, at 3 characters a
+/// token. None for any larger window: tools behave as they always have.
+pub fn small_window_cap(window: usize) -> Option<usize> {
+    (window <= SMALL_WINDOW).then(|| window * 3 / 4)
 }
 
 impl Ctx {
@@ -175,7 +188,23 @@ impl Ctx {
             jobs: Default::default(),
             write_limit: None,
             undo: Default::default(),
+            result_cap: Default::default(),
         })
+    }
+
+    /// Set (or clear) the cap on one tool result's characters.
+    pub fn set_result_cap(&self, cap: Option<usize>) {
+        self.result_cap.store(cap.unwrap_or(0), Ordering::Relaxed);
+    }
+
+    /// The cap on one tool result's characters, when one is set.
+    pub fn result_cap(&self) -> Option<usize> {
+        Some(self.result_cap.load(Ordering::Relaxed)).filter(|&n| n > 0)
+    }
+
+    /// `default`, or the cap when one is set and lower.
+    pub fn result_limit(&self, default: usize) -> usize {
+        self.result_cap().map_or(default, |c| c.min(default))
     }
 
     /// A copy of this context whose edits reach only `paths` (a writing
@@ -192,6 +221,7 @@ impl Ctx {
             write_limit: Some(paths.iter().map(|p| real_path(&self.resolve(p))).collect()),
             // A helper's writes are the request's, undone with it.
             undo: self.undo.clone(),
+            result_cap: self.result_cap.clone(),
         })
     }
 
@@ -744,6 +774,26 @@ mod sizes {
         for t in &tools {
             println!("{:>6} {}", super::definition(t.as_ref()).to_string().len(), t.name());
         }
+    }
+
+    #[test]
+    fn the_result_cap_follows_the_window() {
+        use super::small_window_cap;
+        assert_eq!(small_window_cap(8_192), Some(6_144));
+        assert_eq!(small_window_cap(16_384), Some(12_288));
+        assert_eq!(small_window_cap(16_385), None);
+        assert_eq!(small_window_cap(262_144), None);
+    }
+
+    #[test]
+    fn a_helpers_context_shares_the_cap() {
+        let ctx = super::Ctx::new(&super::testing::temp_dir("cap-share"), false);
+        let helper = ctx.limited_to(&[]);
+        assert_eq!(helper.result_cap(), None);
+        ctx.set_result_cap(Some(6_144));
+        assert_eq!(helper.result_cap(), Some(6_144));
+        ctx.set_result_cap(None);
+        assert_eq!(helper.result_cap(), None);
     }
 
     #[test]
