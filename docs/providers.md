@@ -104,7 +104,7 @@ set; cloud providers and OpenRouter refuse a prompt that is too long instead, so
 
 In a window of 16,384 tokens or fewer rak changes how it uses the room, so a small local model has some left
 for the work. It is on automatically, decided at the start of each request (a window that the re-check above
-lowers counts from the next request), and rak says so at the start. Above 16,384 tokens nothing below applies
+lowers counts from the next model call), and rak says so at the start. Above 16,384 tokens nothing below applies
 and rak behaves as it always has.
 
 - **Six tools are sent**: `read_file`, `edit_file`, `write_file`, `run_shell`, `search_files` and `todo`, plus

@@ -187,9 +187,9 @@ pub fn group_index(groups: &[ToolGroup]) -> String {
 
 /// Small-window mode (a window of `SMALL_WINDOW` tokens or fewer): fewer
 /// tool definitions, a shorter prompt and a cap on each tool result. Applied
-/// at the start of a request whose window is small, so a window the re-check
-/// lowers counts from the next request; undone at the start of one whose
-/// window is above it (a fallback's, say).
+/// while the window is small: from the start of a request, or from the next
+/// model call when the window drops into it during one (the re-check, a
+/// fallback); undone the same way when the window goes back above it.
 pub struct SmallWindow {
     /// Hidden until loaded in this mode, beside the groups hidden always.
     pub groups: Vec<ToolGroup>,
@@ -200,11 +200,13 @@ pub struct SmallWindow {
     /// Sets (Some) or clears (None) the cap on one tool result's characters.
     pub set_cap: Box<dyn Fn(Option<usize>)>,
     applied: bool,
+    /// The cap last passed to `set_cap`.
+    cap: Option<usize>,
 }
 
 impl SmallWindow {
     pub fn new(groups: Vec<ToolGroup>, left_out: Vec<String>, line: String, set_cap: Box<dyn Fn(Option<usize>)>) -> Self {
-        SmallWindow { groups, left_out, line, set_cap, applied: false }
+        SmallWindow { groups, left_out, line, set_cap, applied: false, cap: None }
     }
 }
 
@@ -434,21 +436,25 @@ impl Agent {
         self.messages[0] = json!({ "role": "system", "content": prompt });
     }
 
-    /// At the start of a request: small-window mode on for a small window
-    /// (the result cap set for it), off above it.
-    fn update_small_window(&mut self) {
+    /// At the start of a request, and whenever the window may have changed
+    /// during one (the re-check, a cut, a fallback): small-window mode on for
+    /// a small window (the result cap set for it), off above it. True when
+    /// the mode turned on or off: the tool definitions to send changed.
+    fn update_small_window(&mut self) -> bool {
         let window = self.config.context_window;
-        let Some(small) = self.small_window.as_mut() else { return };
+        let Some(small) = self.small_window.as_mut() else { return false };
         let small_now = window <= SMALL_WINDOW;
-        if small_now {
-            (small.set_cap)(crate::tools::small_window_cap(window));
-        } else if small.applied {
-            (small.set_cap)(None);
+        let cap = if small_now { crate::tools::small_window_cap(window) } else { None };
+        if cap != small.cap {
+            small.cap = cap;
+            (small.set_cap)(cap);
         }
-        if small_now != small.applied {
-            small.applied = small_now;
-            self.refresh_system();
+        if small_now == small.applied {
+            return false;
         }
+        small.applied = small_now;
+        self.refresh_system();
+        true
     }
 
     /// Puts the person's profile block in the instructions in place of
@@ -823,6 +829,11 @@ impl Agent {
                 if failure.falls_back() {
                     match self.fall_back(&text, failure) {
                         Some(true) => {
+                            // The fallback's window may be small, or no longer small.
+                            if self.update_small_window() {
+                                definitions = self.definitions();
+                                definitions_size = size_of(&definitions);
+                            }
                             let sent_size = definitions_size + room_for_artifact_tools(self.config.context_window, &definitions);
                             budget = budget_for(self.config.context_window, sent_size);
                             if let Err(why) = self.fit_request(budget, sent_size) {
@@ -848,6 +859,13 @@ impl Agent {
                 };
                 return RunResult { outcome: Outcome::Failed(why), answer: String::new(), turns: turn };
             };
+            // The call may have changed the window (the re-check after a
+            // model's first call, a cut prompt): small-window mode follows
+            // it from here, so this step's results and the next call fit it.
+            if self.update_small_window() {
+                definitions = self.definitions();
+                definitions_size = size_of(&definitions);
+            }
 
             if reply.tool_calls.is_empty() {
                 if reply.content.trim().is_empty() && empty_replies == 0 {
@@ -2356,6 +2374,82 @@ mod tests {
         let (back_prompt, back_tools) = &seen[2];
         assert_eq!((back_prompt, back_tools), (first_prompt, first_tools), "above 16,384 it is as before");
         assert_eq!(*caps.borrow(), [Some(6_144), None], "the result cap set for 8,192, cleared above 16,384");
+    }
+
+    /// Asks for `reads` read_files in its first call, then answers; keeps
+    /// each call's tool names; its server says it runs `window` tokens.
+    struct ReadsThenAnswers {
+        tools: Rc<RefCell<Vec<Vec<String>>>>,
+        reads: usize,
+        window: usize,
+    }
+
+    impl Model for ReadsThenAnswers {
+        fn chat(&mut self, _messages: &[Value], tools: &[Value]) -> Result<Reply, ModelError> {
+            let names = tools.iter().map(|t| t["function"]["name"].as_str().unwrap_or("").to_string()).collect();
+            self.tools.borrow_mut().push(names);
+            if self.tools.borrow().len() == 1 {
+                return Ok(calls((0..self.reads).map(|i| ("read_file", json!({ "path": format!("f{i}.txt") }))).collect()));
+            }
+            Ok(text("done"))
+        }
+        fn running_window(&self) -> Option<usize> {
+            Some(self.window)
+        }
+    }
+
+    /// An agent with small-window mode as a session sets it up (every tool
+    /// but the six in a group, a long note left out, the cap wired to the
+    /// tools), whose prompt and tools are about as big as a real session's.
+    fn small_ready(label: &str, model: Box<dyn Model>, window: usize) -> (Agent, std::path::PathBuf) {
+        let dir = temp_dir(label);
+        let ctx = Ctx::new(&dir, false);
+        let note = format!("BIG NOTE {}\n", "words about tools now in groups. ".repeat(350));
+        let config = Config { system_prompt: format!("sys\n{note}end"), max_turns: 10, context_window: window };
+        let mut agent = Agent::new(model, core_tools(&ctx, false), config);
+        agent.retry_base = Duration::ZERO;
+        let six = ["read_file", "edit_file", "write_file", "run_shell", "search_files", "todo"];
+        let rest: Vec<String> = agent.tools.iter().map(|t| t.name().to_string()).filter(|n| !six.contains(&n.as_str())).collect();
+        let group = ToolGroup { id: "more".into(), description: "the other tools".into(), tools: rest };
+        let cap_ctx = ctx.clone();
+        agent.small_window = Some(SmallWindow::new(vec![group], vec![note], "\n\nSMALL".into(), Box::new(move |cap| cap_ctx.set_result_cap(cap))));
+        (agent, dir)
+    }
+
+    #[test]
+    fn a_window_lowered_into_small_during_a_request_gets_small_mode_from_the_next_call() {
+        let tools = Rc::new(RefCell::new(Vec::new()));
+        let model = ReadsThenAnswers { tools: tools.clone(), reads: 4, window: 8_192 };
+        let (mut agent, dir) = small_ready("small-mid-request", Box::new(model), 40_960);
+        for i in 0..4 {
+            std::fs::write(dir.join(format!("f{i}.txt")), numbered(&format!("f{i}"), 3_000)).unwrap();
+        }
+        let size = agent.messages[0].to_string().len() + agent.definitions().iter().map(|d| d.to_string().len()).sum::<usize>();
+        assert!(size > 18_000, "sized like a real session: {size}");
+        let result = agent.run("read the four files");
+        assert_eq!(result.outcome, Outcome::Done, "{:?}", result.outcome);
+        assert_eq!(agent.context_window(), 8_192);
+        let tools = tools.borrow();
+        assert_eq!(tools.len(), 2, "{tools:?}");
+        assert!(tools[0].contains(&"list_dir".to_string()), "the first call planned for 40,960: {:?}", tools[0]);
+        assert!(!tools[1].contains(&"list_dir".to_string()), "the next call in small mode: {:?}", tools[1]);
+        assert_eq!(tools[1].last().map(String::as_str), Some("load_tools"), "{:?}", tools[1]);
+        assert!(agent.messages[0]["content"].as_str().unwrap().contains("SMALL"), "the small prompt");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_window_raised_above_small_during_a_request_ends_small_mode_from_the_next_call() {
+        let tools = Rc::new(RefCell::new(Vec::new()));
+        let model = ReadsThenAnswers { tools: tools.clone(), reads: 1, window: 40_960 };
+        let (mut agent, dir) = small_ready("small-mid-request-up", Box::new(model), 8_192);
+        std::fs::write(dir.join("f0.txt"), numbered("f0", 3_000)).unwrap();
+        assert_eq!(agent.run("read it").outcome, Outcome::Done);
+        let tools = tools.borrow();
+        assert!(!tools[0].contains(&"list_dir".to_string()), "{:?}", tools[0]);
+        assert!(tools[1].contains(&"list_dir".to_string()) && !tools[1].contains(&"load_tools".to_string()), "{:?}", tools[1]);
+        assert!(agent.messages[0]["content"].as_str().unwrap().contains("BIG NOTE"), "the whole prompt again");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Runs a big command first, then answers; its server says it runs 6,000 tokens.

@@ -37,7 +37,8 @@ for the conversation. With a normal window nothing changes, byte for byte.
 
 Small-window mode is on when the window in use is 16,384 tokens or fewer (`SMALL_WINDOW`, the threshold
 the start note already uses). It is decided when the window is known at the start. When the re-check after
-the first call lowers the window into that range, the mode applies from the next request.
+the first call (or a fallback) moves the window into or out of that range during a request, the mode
+follows it from the next model call in that request: tools, groups, result cap and prompt.
 
 ### 1. Fewer tools sent
 
@@ -123,7 +124,7 @@ reads files in parts to fit it." One line, only in this mode.
 Unit tests:
 
 - The mode switches at 16,384 (on) and 16,385 (off); the tool list and the groups in small mode; the mode
-  applies from the next request when the re-check lowers the window.
+  applies from the next model call when the re-check lowers the window during a request.
 - **The normal-window regression tests:** for a window above 16,384, the tool definitions, the prompt and
   the caps are exactly today's; and with a nearly full normal window (e.g. 32,768), the same conversation
   is trimmed and summarized at the same point and to the same result as before this change.
