@@ -142,4 +142,4 @@ Measured, **working program first, tokens second**:
 ## Docs
 
 - README "What's new" and the tools list: one line, once the measurement supports it.
-- docs/tools.md (or the tools section that exists): `run_terminal`, its keys, the switch.
+- docs/tools.md: `run_terminal`, its keys, the switch.
