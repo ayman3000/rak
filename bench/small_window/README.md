@@ -17,7 +17,7 @@ both: the branch has not changed the version, so tell them apart by the file nam
 | File (in `bin/`) | sha256 |
 | --- | --- |
 | `rak-alpha.72-linux-aarch64` (the v0.1.0-alpha.72 release asset, unpacked) | `5805856f6f325465ecddbfdf27c4df3a6407116e5bf69ec735fae57fb8685fa0` |
-| `rak-branch-linux-aarch64` (branch `small-window-mode`, built with the release workflow's target and flags) | `7d3c58b32cef536259d36a152ecd128a9f50f4cff7c2c57e5e8f9765ecfe5f8c` |
+| `rak-branch-linux-aarch64` (branch `small-window-mode` at 00e2794, built with the release workflow's target and flags) | `e008bf7bac161989f18b5272f622e73599dc722732a8f98ae780fe39227012a3` |
 
 ```sh
 sha256sum bin/rak-*-linux-aarch64        # must match the table
