@@ -120,7 +120,9 @@ and rak behaves as it always has.
 - **Shortened, not stubbed**: when the conversation is still too big after old output is dropped and earlier
   steps are summarized, the newest tool results are cut (head and tail kept, with a note where they were cut)
   instead of being replaced by a stub, and the summary keeps the newest step and the latest request. The same
-  order runs when the server says a request is too long (it may count more tokens than rak's estimate).
+  order runs when the server says a request is too long (it may count more tokens than rak's estimate): rak
+  aims for half the refused size, dropping older output first and summarizing only if that is not enough. If
+  the server refuses the smaller request too, rak stops with the note below.
 - **Too small to fit**: when not even the shortest request fits (the prompt, the tools, the newest results cut
   to a few hundred characters each and the reply reserve), rak sends nothing and stops with a note saying
   what takes the room and what to do: a larger window, or a narrower request.

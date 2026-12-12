@@ -849,7 +849,12 @@ impl Agent {
                         None => {}
                     }
                 }
-                let why = if failure == Failure::Overflow {
+                let why = if failure == Failure::Overflow && self.config.context_window <= SMALL_WINDOW {
+                    // Refused again after the small-window shrink: what takes the room, and what to do.
+                    let sent_size = definitions_size + room_for_artifact_tools(self.config.context_window, &definitions);
+                    let minimum = minimum_request_chars(&self.messages, sent_size, RESULT_FLOOR);
+                    format!("{text}\n{}", self.too_small(sent_size, minimum))
+                } else if failure == Failure::Overflow {
                     format!(
                         "{text}\nThe conversation is too long for the model even with its earlier part summarized: \
                          the latest message or tool output alone is too big."
@@ -1177,22 +1182,19 @@ impl Agent {
     }
 
     /// In a small window, after the server said the request was too long:
-    /// the conversation brought toward half its size, in the usual order:
-    /// the older part summarized, older outputs stubbed, then the newest
-    /// results shortened (never stubbed). Ok: it is now smaller than the
-    /// request refused (so within the budget that request met too), ask
-    /// again; Err: the diagnostic, when nothing shrank it.
+    /// the conversation brought toward half its size in `fit_small`'s order:
+    /// older outputs stubbed first, the older part summarized only if that
+    /// was not enough (then older outputs the summary kept stubbed), and last
+    /// the newest results shortened (never stubbed). Ok: it is now smaller
+    /// than the request refused (so within the budget that request met too),
+    /// ask again; Err: the diagnostic, when nothing shrank it.
     fn shrink_small_after_overflow(&mut self, definitions_size: usize) -> Result<(), String> {
         let size = conversation_size(&self.messages);
         let target = size / 2;
-        self.compact((target / 4).max(self.newest_tail()));
+        self.drop_older_outputs(target);
         if conversation_size(&self.messages) > target {
-            let newest = newest_start(&self.messages);
-            let room = target.saturating_sub(conversation_size(&self.messages[newest..]));
-            let dropped = trim_keeping(&mut self.messages[..newest], room, 0, Some(&mut self.artifacts));
-            if dropped > 0 {
-                (self.on_event)(&Event::Note(&format!("dropped {dropped} older tool outputs to fit")));
-            }
+            self.compact((target / 4).max(self.newest_tail()));
+            self.drop_older_outputs(target);
         }
         let over = conversation_size(&self.messages).saturating_sub(target);
         if over > 0 {
@@ -1208,6 +1210,20 @@ impl Agent {
             return Err(self.too_small(definitions_size, minimum));
         }
         Ok(())
+    }
+
+    /// After a refusal in a small window: outputs before the newest step
+    /// stubbed until the conversation is within `target` (or none are left).
+    fn drop_older_outputs(&mut self, target: usize) {
+        if conversation_size(&self.messages) <= target {
+            return;
+        }
+        let newest = newest_start(&self.messages);
+        let room = target.saturating_sub(conversation_size(&self.messages[newest..]));
+        let dropped = trim_keeping(&mut self.messages[..newest], room, 0, Some(&mut self.artifacts));
+        if dropped > 0 {
+            (self.on_event)(&Event::Note(&format!("dropped {dropped} older tool outputs to fit")));
+        }
     }
 
     /// In a small window, how much the summary must keep word for word: from
@@ -3715,6 +3731,98 @@ mod tests {
         let results: Vec<&Value> = s.agent.messages.iter().filter(|m| m["role"] == "tool").collect();
         assert!(results.iter().all(|m| !m["content"].as_str().unwrap().starts_with("[output of ")), "nothing stubbed");
         let _ = std::fs::remove_dir_all(&s.dir);
+    }
+
+    /// Reads new.txt, is refused once as too long, then answers; writes
+    /// "SUMMARY" when asked for one.
+    struct RefusesOnce {
+        seen: Rc<RefCell<Vec<Vec<Value>>>>,
+        calls: usize,
+    }
+
+    impl Model for RefusesOnce {
+        fn chat(&mut self, messages: &[Value], _tools: &[Value]) -> Result<Reply, ModelError> {
+            self.seen.borrow_mut().push(messages.to_vec());
+            if messages[0]["content"] == crate::compact::SUMMARY_PROMPT {
+                return Ok(text("SUMMARY"));
+            }
+            self.calls += 1;
+            match self.calls {
+                1 => Ok(call("read_file", json!({ "path": "new.txt" }))),
+                2 => too_long(),
+                _ => Ok(text("done")),
+            }
+        }
+    }
+
+    #[test]
+    fn a_too_long_error_in_a_small_window_stubs_an_older_output_before_summarizing() {
+        // 8K window: earlier requests, an older read of 6,000 characters, then
+        // a newest read of 1,200. Stubbing the older output is enough.
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let mut s = setup("small-overflow-older-first", vec![], 10);
+        s.agent.set_context_window(8_192);
+        s.agent.set_model(Box::new(RefusesOnce { seen: seen.clone(), calls: 0 }));
+        let mut history = Vec::new();
+        for i in 0..3 {
+            history.push(json!({ "role": "user", "content": format!("earlier question {i}") }));
+            history.push(json!({ "role": "assistant", "content": format!("earlier answer {i}") }));
+        }
+        history.push(json!({ "role": "user", "content": "read the old file" }));
+        history.extend(read_step("old", "src/old.rs", 6_000));
+        history.push(json!({ "role": "assistant", "content": "read it" }));
+        s.agent.restore(history);
+        std::fs::write(s.dir.join("new.txt"), numbered("new", 1_200)).unwrap();
+        let result = s.agent.run("read new.txt");
+        assert_eq!(result.outcome, Outcome::Done, "{:?}", result.outcome);
+        let seen = seen.borrow();
+        assert!(seen.iter().all(|m| m[0]["content"] != crate::compact::SUMMARY_PROMPT), "no summary call");
+        assert_eq!(seen.len(), 3, "the step, the refused call, the retry");
+        let retried = &seen[2];
+        let content = |id: &str| {
+            retried.iter().find(|m| m["role"] == "tool" && m["tool_call_id"] == id).unwrap()["content"].as_str().unwrap().to_string()
+        };
+        assert!(content("old").starts_with("[output of read_file"), "the older output stubbed: {}", content("old"));
+        let newest = retried.iter().rev().find(|m| m["role"] == "tool").unwrap()["content"].as_str().unwrap();
+        assert_eq!(newest, numbered("new", 1_200), "the newest result whole");
+        assert!(retried.iter().any(|m| m["content"] == "earlier question 0"), "the earlier requests kept");
+        let _ = std::fs::remove_dir_all(&s.dir);
+    }
+
+    #[test]
+    fn a_second_too_long_error_in_a_small_window_ends_with_the_small_window_diagnostic() {
+        let read = call("read_file", json!({ "path": "big.txt" }));
+        let mut s = setup("small-overflow-twice", vec![Ok(read), too_long(), too_long(), Ok(text("never"))], 10);
+        s.agent.set_context_window(16_000);
+        std::fs::write(s.dir.join("big.txt"), numbered("big", 6_000)).unwrap();
+        let result = s.agent.run("read big.txt");
+        let Outcome::Failed(why) = result.outcome else { panic!("{:?}", result.outcome) };
+        assert!(why.contains("16,000-token window is too small"), "{why}");
+        assert!(!why.contains("earlier part summarized"), "{why}");
+        assert_eq!(s.seen.borrow().len(), 3, "the step, the refused call, the refused retry");
+        let _ = std::fs::remove_dir_all(&s.dir);
+    }
+
+    #[test]
+    fn a_fallback_to_a_small_window_gets_small_mode_from_its_first_call() {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let bad_key = Script { replies: vec![Err(ModelError::Fatal("the model server answered 401: bad key".into()))], seen: seen.clone() };
+        let (mut agent, dir) = small_ready("small-fallback", Box::new(bad_key), 32_768);
+        let tools = Rc::new(RefCell::new(Vec::new()));
+        let mut next = Some(KeepsTools(tools.clone()));
+        agent.fallback = Some(Box::new(move |_, _| match next.take() {
+            Some(model) => Next::Switch(fallback::Switch { model: Box::new(model), context_window: 8_192, label: "local · small".into() }),
+            None => Next::NoneLeft,
+        }));
+        let result = agent.run("hi");
+        assert_eq!(result.outcome, Outcome::Done, "{:?}", result.outcome);
+        assert_eq!(agent.context_window(), 8_192);
+        let tools = tools.borrow();
+        let (prompt, first) = &tools[0];
+        assert!(!first.contains(&"list_dir".to_string()), "{first:?}");
+        assert_eq!(first.last().map(String::as_str), Some("load_tools"), "{first:?}");
+        assert!(prompt.contains("SMALL") && !prompt.contains("BIG NOTE"), "the small prompt");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
