@@ -1177,26 +1177,35 @@ impl Agent {
     }
 
     /// In a small window, after the server said the request was too long:
-    /// the older part summarized, or else older outputs stubbed and the
-    /// newest results shortened (never stubbed). Ok: something shrank, ask
-    /// again; Err: the diagnostic, when nothing could.
+    /// the conversation brought toward half its size, in the usual order:
+    /// the older part summarized, older outputs stubbed, then the newest
+    /// results shortened (never stubbed). Ok: it is now smaller than the
+    /// request refused (so within the budget that request met too), ask
+    /// again; Err: the diagnostic, when nothing shrank it.
     fn shrink_small_after_overflow(&mut self, definitions_size: usize) -> Result<(), String> {
         let size = conversation_size(&self.messages);
-        if self.compact((size / 4).max(self.newest_tail())) {
-            return Ok(());
-        }
         let target = size / 2;
-        let newest = newest_start(&self.messages);
-        let room = target.saturating_sub(conversation_size(&self.messages[newest..]));
-        let dropped = trim_keeping(&mut self.messages[..newest], room, 0, Some(&mut self.artifacts));
+        self.compact((target / 4).max(self.newest_tail()));
+        if conversation_size(&self.messages) > target {
+            let newest = newest_start(&self.messages);
+            let room = target.saturating_sub(conversation_size(&self.messages[newest..]));
+            let dropped = trim_keeping(&mut self.messages[..newest], room, 0, Some(&mut self.artifacts));
+            if dropped > 0 {
+                (self.on_event)(&Event::Note(&format!("dropped {dropped} older tool outputs to fit")));
+            }
+        }
         let over = conversation_size(&self.messages).saturating_sub(target);
-        let (shortened, _) = shrink_newest(&mut self.messages, over, RESULT_FLOOR);
-        if dropped + shortened == 0 {
+        if over > 0 {
+            let (shortened, _) = shrink_newest(&mut self.messages, over, RESULT_FLOOR);
+            if shortened > 0 {
+                (self.on_event)(&Event::Note(&format!("shortened {shortened} new tool outputs to fit")));
+            }
+        }
+        // A summary longer than what it replaced, with nothing else to cut,
+        // would only be refused again.
+        if conversation_size(&self.messages) >= size {
             let minimum = minimum_request_chars(&self.messages, definitions_size, RESULT_FLOOR);
             return Err(self.too_small(definitions_size, minimum));
-        }
-        if shortened > 0 {
-            (self.on_event)(&Event::Note(&format!("shortened {shortened} new tool outputs to fit")));
         }
         Ok(())
     }
@@ -3620,6 +3629,74 @@ mod tests {
         let retried = seen[2].iter().find(|m| m["role"] == "tool").unwrap()["content"].as_str().unwrap();
         assert!(!retried.starts_with("[output of "), "not a stub: {retried}");
         assert!(retried.contains("[cut here:") && retried.starts_with("big line 00000"), "shortened: {retried}");
+        let _ = std::fs::remove_dir_all(&s.dir);
+    }
+
+    /// A server that counts more tokens than rak's estimate: it refuses any
+    /// request with a tool output over `limit` characters. Reads big.txt
+    /// first, writes summaries when asked, then answers.
+    struct CountsMore {
+        seen: Rc<RefCell<Vec<Vec<Value>>>>,
+        limit: usize,
+        summary: String,
+    }
+
+    impl Model for CountsMore {
+        fn chat(&mut self, messages: &[Value], _tools: &[Value]) -> Result<Reply, ModelError> {
+            self.seen.borrow_mut().push(messages.to_vec());
+            if messages[0]["content"] == crate::compact::SUMMARY_PROMPT {
+                return Ok(text(&self.summary));
+            }
+            let longest = messages.iter().filter(|m| m["role"] == "tool").map(message_size).max().unwrap_or(0);
+            if longest > self.limit {
+                return too_long();
+            }
+            if !messages.iter().any(|m| m["role"] == "tool") {
+                return Ok(call("read_file", json!({ "path": "big.txt" })));
+            }
+            Ok(text("done"))
+        }
+    }
+
+    #[test]
+    fn a_too_long_error_in_a_small_window_summarizes_and_shortens_the_newest_result_before_retrying() {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let mut s = setup("small-overflow-summary", vec![], 10);
+        s.agent.set_context_window(8_192);
+        s.agent.set_model(Box::new(CountsMore { seen: seen.clone(), limit: 4_000, summary: "SUMMARY of the earlier talk".into() }));
+        // Some earlier conversation, small enough that rak's estimate says it all fits.
+        for i in 0..4 {
+            s.agent.messages.push(json!({ "role": "user", "content": format!("earlier question {i} {}", "q".repeat(200)) }));
+            s.agent.messages.push(json!({ "role": "assistant", "content": format!("earlier answer {i} {}", "a".repeat(200)) }));
+        }
+        std::fs::write(s.dir.join("big.txt"), numbered("big", 5_500)).unwrap();
+        let result = s.agent.run("read big.txt");
+        assert_eq!(result.outcome, Outcome::Done, "{:?}", result.outcome);
+        let seen = seen.borrow();
+        let last = seen.last().unwrap();
+        let retried = last.iter().find(|m| m["role"] == "tool").unwrap()["content"].as_str().unwrap();
+        assert!(retried.contains("[cut here:") && retried.starts_with("big line 00000"), "shortened, not stubbed: {retried}");
+        assert!(last.iter().any(|m| m["content"].as_str().is_some_and(|c| c.contains("SUMMARY of the earlier talk"))), "summarized");
+        let _ = std::fs::remove_dir_all(&s.dir);
+    }
+
+    #[test]
+    fn a_too_long_error_in_a_small_window_is_not_retried_when_the_summary_left_it_no_smaller() {
+        // The summary is longer than the two short messages it replaces, and
+        // the newest result is already under the floor: a retry would be
+        // bigger than the request refused.
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let mut s = setup("small-overflow-long-summary", vec![], 10);
+        s.agent.set_context_window(8_192);
+        s.agent.set_model(Box::new(CountsMore { seen: seen.clone(), limit: 0, summary: "LONG SUMMARY ".repeat(300) }));
+        s.agent.messages.push(json!({ "role": "user", "content": "earlier question" }));
+        s.agent.messages.push(json!({ "role": "assistant", "content": "earlier answer" }));
+        std::fs::write(s.dir.join("big.txt"), numbered("big", 300)).unwrap();
+        let result = s.agent.run("read big.txt");
+        let Outcome::Failed(why) = result.outcome else { panic!("{:?}", result.outcome) };
+        assert!(why.contains("8,192-token window is too small"), "{why}");
+        let calls: Vec<_> = seen.borrow().iter().filter(|m| m[0]["content"] != crate::compact::SUMMARY_PROMPT).cloned().collect();
+        assert_eq!(calls.len(), 2, "the step and the refused call, no retry");
         let _ = std::fs::remove_dir_all(&s.dir);
     }
 
