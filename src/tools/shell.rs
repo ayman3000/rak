@@ -190,12 +190,17 @@ pub fn looks_like_long_lived_server(command: &str) -> bool {
         })
 }
 
+/// The shell commands run in: bash when there is one, else sh.
+#[cfg(unix)]
+pub(crate) fn shell_program() -> &'static str {
+    ["/bin/bash", "/usr/bin/bash"].into_iter().find(|p| Path::new(p).exists()).unwrap_or("/bin/sh")
+}
+
 fn shell_command(command: &str, cwd: &Path) -> Command {
     #[cfg(unix)]
     let mut cmd = {
         use std::os::unix::process::CommandExt;
-        let shell = ["/bin/bash", "/usr/bin/bash"].into_iter().find(|p| Path::new(p).exists()).unwrap_or("/bin/sh");
-        let mut cmd = Command::new(shell);
+        let mut cmd = Command::new(shell_program());
         cmd.arg("-c").arg(command);
         cmd.process_group(0); // its own group, so the whole tree can be killed
         cmd

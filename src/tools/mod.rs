@@ -9,6 +9,7 @@ pub mod map;
 pub mod patch;
 pub mod screen;
 pub mod shell;
+pub mod terminal;
 pub mod todo;
 pub mod user;
 pub mod verify;
