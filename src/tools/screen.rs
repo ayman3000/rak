@@ -3,6 +3,9 @@
 //! moves, erasing, scroll regions, the alternate screen); colours and other
 //! attributes are read and ignored, and anything unknown is skipped.
 
+/// The longest CSI parameter string kept.
+const MAX_PARAMS: usize = 64;
+
 pub struct Screen {
     rows: usize,
     cols: usize,
@@ -78,7 +81,9 @@ impl Screen {
             State::Ground => self.ground(b),
             State::Esc => self.esc(b),
             State::Csi => match b {
-                0x30..=0x3f => self.params.push(b as char),
+                // Bounded: no real sequence needs more.
+                0x30..=0x3f if self.params.len() < MAX_PARAMS => self.params.push(b as char),
+                0x30..=0x3f => {}
                 0x20..=0x2f => {}
                 0x40..=0x7e => {
                     self.state = State::Ground;
@@ -96,6 +101,11 @@ impl Screen {
     }
 
     fn ground(&mut self, b: u8) {
+        // A character cut short: shown as '?', and this byte read afresh.
+        if !self.utf8.is_empty() && !(0x80..=0xbf).contains(&b) {
+            self.utf8.clear();
+            self.put('?');
+        }
         if !self.utf8.is_empty() || b >= 0x80 {
             self.utf8.push(b);
             let want = match self.utf8[0] {
@@ -217,10 +227,10 @@ impl Screen {
         self.wrap_pending = false;
         match f {
             'A' => self.row = self.row.saturating_sub(n(0)),
-            'B' | 'e' => self.row = (self.row + n(0)).min(rows - 1),
-            'C' | 'a' => self.col = (self.col + n(0)).min(cols - 1),
+            'B' | 'e' => self.row = self.row.saturating_add(n(0)).min(rows - 1),
+            'C' | 'a' => self.col = self.col.saturating_add(n(0)).min(cols - 1),
             'D' => self.col = self.col.saturating_sub(n(0)),
-            'E' => (self.row, self.col) = ((self.row + n(0)).min(rows - 1), 0),
+            'E' => (self.row, self.col) = (self.row.saturating_add(n(0)).min(rows - 1), 0),
             'F' => (self.row, self.col) = (self.row.saturating_sub(n(0)), 0),
             'G' | '`' => self.col = (n(0) - 1).min(cols - 1),
             'd' => self.row = (n(0) - 1).min(rows - 1),
@@ -394,6 +404,36 @@ mod tests {
     #[test]
     fn save_and_restore_the_cursor() {
         assert_eq!(screen(2, 10, b"ab\x1b7\x1b[2;1Hzz\x1b8c"), "abc\nzz");
+    }
+
+    #[test]
+    fn huge_parameters_never_overflow() {
+        for seq in [
+            "\n\x1b[18446744073709551615B",
+            "\x1b[18446744073709551615e",
+            "\x1b[18446744073709551615E",
+            "a\x1b[18446744073709551615C",
+            "a\x1b[18446744073709551615a",
+        ] {
+            let mut s = Screen::new(3, 5);
+            s.feed(seq.as_bytes());
+            s.feed(b"z");
+        }
+        assert_eq!(screen(3, 5, b"a\x1b[18446744073709551615Cz"), "a   z");
+    }
+
+    #[test]
+    fn invalid_utf8_does_not_eat_what_follows() {
+        assert_eq!(screen(2, 10, b"x\xe2\x1b[2J\x1b[Hab"), "ab");
+        assert_eq!(screen(1, 10, b"\xe2\x82z"), "?z");
+    }
+
+    #[test]
+    fn a_very_long_parameter_list_is_bounded() {
+        let mut bytes = b"\x1b[".to_vec();
+        bytes.extend(std::iter::repeat_n(b'1', 100_000));
+        bytes.extend(b"mok");
+        assert_eq!(screen(1, 10, &bytes), "ok");
     }
 
     #[test]
