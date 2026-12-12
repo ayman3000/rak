@@ -30,7 +30,7 @@
 
 https://github.com/user-attachments/assets/f4240c81-fa2b-43c0-81f5-cdcfeb9a56ef
 
-📘 **New to rak?** Read [The rak Manual](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) (PDF, 85 pages, covers alpha.72): every feature step by step, from the first install to teams of agents.
+📘 **New to rak?** Read [The rak Manual](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) (PDF, covers alpha.73): every feature step by step, from the first install to teams of agents.
 
 rak is the cross-platform sibling of [sak](https://github.com/ayman3000/sak). sak is built on SwiftAgentKit and stays the Mac tool; rak carries the same prompt, the same tool designs and the same loop to Linux and macOS.
 
@@ -86,6 +86,8 @@ All 3 tests pass. Here's what I fixed in `calc.py`:
 Every command and edit waited for a yes. The edit showed the exact lines it removes (`-`) and adds (`+`) before anything was written.
 
 ## What's new
+
+**v0.1.0-alpha.73** (2026-12-12): rak can check an interactive terminal program (a full-screen app, a menu, a game) in a real terminal: `run_terminal` starts it, types keys, and returns the screen a person would see, even after a curses app quits. It is opt-in (`--terminal-check`, or Terminal check in `/settings`), because on our tests it cost more tokens without more working programs ([numbers](bench/terminal/README.md)). For everyone, when a piped run shows a program needed a terminal, rak says it wasn't checked in one.
 
 **v0.1.0-alpha.72** (2026-12-11): rak uses the context window a local server really runs (Ollama, llama.cpp, LM Studio, vLLM) and notices a prompt that was cut without a word, so a small window no longer loses the conversation's start; fewer wasted model calls: task-list steps are marked done with `[done: n]` in the reply instead of a `todo` call each, and `edit_file` takes several changes to one file in one call; editing a test that existed before the request carries a reminder to fix the code instead (nothing is blocked). On a kimi task set, calls fell from 112 to 83 ([numbers](docs/benchmarks.md#fewer-wasted-calls-2026-12-11)).
 
@@ -295,6 +297,7 @@ Everything rak does, grouped by what it is for. The details are in the [docs](#d
 - **Every write is checked first** for broken syntax (JSON, Python, JavaScript, shell, Swift, Dart) and leaked patch text; a failing write leaves the file as it was.
 - **The project's gate.** Put a test command under `## Gate` in `rak/rules.md` and a request that edited files isn't done until it has run.
 - **Long output keeps its end,** where a failing build prints its error.
+- **Interactive programs checked for real (opt-in).** With `--terminal-check`, `run_terminal` runs a full-screen or key-reading program in a real terminal, types keys and shows the screen; without it, rak says when such a program wasn't checked in one ([tools](docs/tools.md)).
 
 ### Learns as it goes
 
@@ -343,7 +346,7 @@ rak is measured on tasks graded by tests the agent never sees: six small Python 
 
 | Guide | What's in it |
 |---|---|
-| [The rak Manual (PDF)](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) | The whole of rak step by step in 85 pages, for alpha.72: install, the chat, providers, project notes, your own tools, skills, MCP servers, helpers, talk mode and your phone |
+| [The rak Manual (PDF)](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) | The whole of rak step by step for alpha.73: install, the chat, providers, project notes, your own tools, skills, MCP servers, helpers, talk mode and your phone |
 | [Using rak](docs/usage.md) | Setup, the chat and its commands, every command-line option, exit codes |
 | [Providers and models](docs/providers.md) | The providers (seven tested, more upcoming), signing in with ChatGPT, choosing a model, keys, fallback, prompt caching |
 | [Tools and large projects](docs/tools.md) | Every tool, tools of your own, the write check, working on big codebases |
