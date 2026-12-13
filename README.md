@@ -11,9 +11,9 @@
 </p>
 
 <p align="center">
-  <a href="#whats-new">What's new</a> ·
   <a href="#install">Install</a> ·
   <a href="#quick-start">Quick start</a> ·
+  <a href="#whats-new">What's new</a> ·
   <a href="#make-your-own-tools">Your own tools</a> ·
   <a href="#features">Features</a> ·
   <a href="#providers">Providers</a> ·
@@ -85,14 +85,63 @@ All 3 tests pass. Here's what I fixed in `calc.py`:
 
 Every command and edit waited for a yes. The edit showed the exact lines it removes (`-`) and adds (`+`) before anything was written.
 
+## Install
+
+**Linux or macOS**, the newest release, checked against its SHA-256 checksum and put in `~/.local/bin`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh | sh
+```
+
+**From source**, with Rust 1.88 or newer ([rustup.rs](https://rustup.rs)). This builds `main`, which may be ahead of the newest release:
+
+```bash
+cargo install --git https://github.com/ayman3000/rak --locked
+```
+
+<details>
+<summary><b>More install options</b></summary>
+
+- **Pick a release or a folder:** `RAK_VERSION=v0.1.0-alpha.24` picks a release (default: the newest, pre-releases included); `RAK_INSTALL_DIR` picks the folder. Nothing else on your system is changed.
+- **Builds:** Linux on x86-64 and ARM (static, any distribution), macOS on Apple Silicon and Intel. Windows is not supported yet.
+- **Read before you run:** download the script first (`curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh -o install.sh`), read it, then run `sh install.sh`.
+- **macOS:** the builds are not notarized. Installed with the script they just run; a build downloaded in a web browser needs `xattr -d com.apple.quarantine rak` first.
+- **Updating:** `rak update` installs the newest release in place of the one you run, checked the same way (from alpha.26; before that, run the install command again). `rak update alpha.24` picks a release; `rak update --check` only says whether a newer one is out. If you used both the script and `cargo install` at some point, remove the other copy (`cargo uninstall rak`) so the right one runs.
+- **Pre-built archives** are on the [releases page](https://github.com/ayman3000/rak/releases).
+
+</details>
+
+## Quick start
+
+```bash
+rak                                    # a chat; the first run sets itself up
+rak "explain what this project does"   # one request, then exit
+rak -c "and now add the tests"         # continue this folder's last chat
+```
+
+1. **Run `rak`.** The first time, it asks for a provider (Ollama on your machine comes first when it is running, and needs no key), the provider's key (hidden as you type, saved readable by you only, checked before your first message), and a model from the provider's own list.
+   Ollama on another machine? Run `export OLLAMA_HOST=host:port` before `rak setup` (or `rak`), and rak looks for Ollama there.
+2. **Type `/init` in a project.** rak looks around and writes its notes in `rak/`, so every later session starts already knowing the project. A project with no notes reminds you with one line for its first three chats.
+3. **Type `/`** for every chat command. `/mcp add` (or `rak mcp add`) adds an MCP server by name (`canva`), from the JSON on its page or from the page's address; `rak skills add pdf` adds a skill by name. `rak mcp login NAME` (or `/mcp login NAME`) signs in to one that asks for it. `rak setup` switches provider, model or key any time; `rak keys` shows what is set and `rak keys set NAME` (or `/key` in a chat) adds one; `rak login chatgpt` signs in with ChatGPT to use your ChatGPT plan; `rak update` gets the newest release.
+4. **Let two agents work together.** In two terminals in the same folder, start a builder and a reviewer (add `-m MODEL` to give each its own model; two different models catch more):
+
+   ```bash
+   rak --talk --name A --role builder                # type the task: "Add a CSV export to src/report.py"
+   rak --talk --name B --role reviewer --check-only  # its request is already typed: press Enter
+   ```
+
+   The builder does the work, sends it to B, and fixes what comes back. The reviewer runs the tests and answers PASS or NEEDS CHANGES, with file and line, without editing. `rak talk log` in a third terminal shows the conversation. See [Agents that talk to each other](docs/talk.md).
+
+The full walkthrough, every chat command and every option are in [docs/usage.md](docs/usage.md).
+
 ## What's new
 
 **v0.1.0-alpha.73** (2026-12-12): rak can check an interactive terminal program (a full-screen app, a menu, a game) in a real terminal: `run_terminal` starts it, types keys, and returns the screen a person would see, even after a curses app quits. It is opt-in (`--terminal-check`, or Terminal check in `/settings`), because on our tests it cost more tokens without more working programs ([numbers](bench/terminal/README.md)). For everyone, when a piped run shows a program needed a terminal, rak says it wasn't checked in one.
 
-**v0.1.0-alpha.72** (2026-12-11): rak uses the context window a local server really runs (Ollama, llama.cpp, LM Studio, vLLM) and notices a prompt that was cut without a word, so a small window no longer loses the conversation's start; fewer wasted model calls: task-list steps are marked done with `[done: n]` in the reply instead of a `todo` call each, and `edit_file` takes several changes to one file in one call; editing a test that existed before the request carries a reminder to fix the code instead (nothing is blocked). On a kimi task set, calls fell from 112 to 83 ([numbers](docs/benchmarks.md#fewer-wasted-calls-2026-12-11)).
-
 <details>
 <summary><b>Earlier releases</b></summary>
+
+**v0.1.0-alpha.72** (2026-12-11): rak uses the context window a local server really runs (Ollama, llama.cpp, LM Studio, vLLM) and notices a prompt that was cut without a word, so a small window no longer loses the conversation's start; fewer wasted model calls: task-list steps are marked done with `[done: n]` in the reply instead of a `todo` call each, and `edit_file` takes several changes to one file in one call; editing a test that existed before the request carries a reminder to fix the code instead (nothing is blocked). On a kimi task set, calls fell from 112 to 83 ([numbers](docs/benchmarks.md#fewer-wasted-calls-2026-12-11)).
 
 - **alpha.71:** a model the server doesn't have is named as such, and a chat offers that provider's models to pick from right away.
 - **alpha.70:** some fixes and enhancements.
@@ -151,6 +200,21 @@ Every release is on the [releases page](https://github.com/ayman3000/rak/release
 
 </details>
 
+## Why rak
+
+<table>
+<tr><td><b>Small and light</b></td><td>One binary of <b>under 5 MB</b> with nothing else to install. A chat is ready for typing in about 8 ms on a Mac mini M1 (measured on alpha.39), and rak itself uses about <b>10 MB</b> of memory while it works, even on a 31,000-line project (alpha.72).</td></tr>
+<tr><td><b>Small machines</b></td><td>Builds for 64-bit ARM Linux, so it fits a Raspberry Pi 3, 4 or 5, or a Zero 2 W, with a 64-bit system; the model runs on a server or another machine on your network. Not yet measured on a real board.</td></tr>
+<tr><td><b>Light on tokens</b></td><td>Plan progress is marked in the model's own text instead of extra calls, several changes to a file go in one call, old tool output is set aside (and kept to read back), a large MCP server's tools load only when needed, and Claude's prompts are cached. On our task set, alpha.72 cut model calls by about a quarter and input tokens by about 30% (<a href="docs/benchmarks.md#fewer-wasted-calls-2026-12-11">numbers</a>).</td></tr>
+<tr><td><b>Small context windows</b></td><td>rak asks a local server for the window it really runs and keeps within it, and notices when a server cuts a prompt without saying, so a model with an 8K window doesn't silently lose its instructions.</td></tr>
+<tr><td><b>Does the work</b></td><td>Graded by tests it never sees, on small tasks, a long multi-file task, a real bug and a two-feature change in rak's own 31,000 lines. A visible plan, checked at the end, keeps long tasks from dropping requirements.</td></tr>
+<tr><td><b>Any model</b></td><td>Tested with OpenAI (an API key or your ChatGPT plan by signing in), Gemini, Anthropic, Ollama, Ollama Cloud, llama.cpp and OpenRouter (more providers are upcoming), any OpenAI-compatible server by address, Claude through Anthropic's own API with prompt caching, and automatic fallback to another provider when one fails.</td></tr>
+<tr><td><b>Asks first</b></td><td>Every edit and command waits for your yes (by default) and shows the whole command, or the lines an edit removes and adds. A no stops the request.</td></tr>
+<tr><td><b>Grows with you</b></td><td>Ask for a tool and rak <a href="#make-your-own-tools">writes it for you</a>: one script you approve, usable from your next message, with nothing to install or rebuild.</td></tr>
+<tr><td><b>Remembers the project</b></td><td>Notes, roadmap and journal in a plain <code>rak/</code> folder you can read and commit, loaded at the start of every session.</td></tr>
+<tr><td><b>Built for big codebases</b></td><td>A code map, line-range reads, a task list, parallel sub-agents (read-only researchers, or workers that each edit only their own folder) and context compaction keep it working when the project is too big to read whole.</td></tr>
+</table>
+
 ## Make your own tools
 
 Tell rak what you need, in plain words. It writes the tool, shows you the whole script, and asks before saving. From your next message on, the agent can use it, in this chat and every later one.
@@ -185,69 +249,6 @@ total_words: 5, unique_words: 4 ("the" appears twice).
 </table>
 
 Ask in plain words ("I need a tool that converts CSV to JSON") or type `/make-tool`. The details, the file format and how to write one by hand are in [docs/tools.md](docs/tools.md#tools-of-your-own).
-
-## Why rak
-
-<table>
-<tr><td><b>Small and light</b></td><td>One binary of <b>under 5 MB</b> with nothing else to install. A chat is ready for typing in about 8 ms on a Mac mini M1 (measured on alpha.39), and rak itself uses about <b>10 MB</b> of memory while it works, even on a 31,000-line project (alpha.72).</td></tr>
-<tr><td><b>Small machines</b></td><td>Builds for 64-bit ARM Linux, so it fits a Raspberry Pi 3, 4 or 5, or a Zero 2 W, with a 64-bit system; the model runs on a server or another machine on your network. Not yet measured on a real board.</td></tr>
-<tr><td><b>Light on tokens</b></td><td>Plan progress is marked in the model's own text instead of extra calls, several changes to a file go in one call, old tool output is set aside (and kept to read back), a large MCP server's tools load only when needed, and Claude's prompts are cached. On our task set, alpha.72 cut model calls by about a quarter and input tokens by about 30% (<a href="docs/benchmarks.md#fewer-wasted-calls-2026-12-11">numbers</a>).</td></tr>
-<tr><td><b>Small context windows</b></td><td>rak asks a local server for the window it really runs and keeps within it, and notices when a server cuts a prompt without saying, so a model with an 8K window doesn't silently lose its instructions.</td></tr>
-<tr><td><b>Does the work</b></td><td>Graded by tests it never sees, on small tasks, a long multi-file task, a real bug and a two-feature change in rak's own 31,000 lines. A visible plan, checked at the end, keeps long tasks from dropping requirements.</td></tr>
-<tr><td><b>Any model</b></td><td>Tested with OpenAI (an API key or your ChatGPT plan by signing in), Gemini, Anthropic, Ollama, Ollama Cloud, llama.cpp and OpenRouter (more providers are upcoming), any OpenAI-compatible server by address, Claude through Anthropic's own API with prompt caching, and automatic fallback to another provider when one fails.</td></tr>
-<tr><td><b>Asks first</b></td><td>Every edit and command waits for your yes (by default) and shows the whole command, or the lines an edit removes and adds. A no stops the request.</td></tr>
-<tr><td><b>Grows with you</b></td><td>Ask for a tool and rak <a href="#make-your-own-tools">writes it for you</a>: one script you approve, usable from your next message, with nothing to install or rebuild.</td></tr>
-<tr><td><b>Remembers the project</b></td><td>Notes, roadmap and journal in a plain <code>rak/</code> folder you can read and commit, loaded at the start of every session.</td></tr>
-<tr><td><b>Built for big codebases</b></td><td>A code map, line-range reads, a task list, parallel sub-agents (read-only researchers, or workers that each edit only their own folder) and context compaction keep it working when the project is too big to read whole.</td></tr>
-</table>
-
-## Install
-
-**Linux or macOS**, the newest release, checked against its SHA-256 checksum and put in `~/.local/bin`:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh | sh
-```
-
-**From source**, with Rust 1.88 or newer ([rustup.rs](https://rustup.rs)). This builds `main`, which may be ahead of the newest release:
-
-```bash
-cargo install --git https://github.com/ayman3000/rak --locked
-```
-
-<details>
-<summary><b>More install options</b></summary>
-
-- **Pick a release or a folder:** `RAK_VERSION=v0.1.0-alpha.24` picks a release (default: the newest, pre-releases included); `RAK_INSTALL_DIR` picks the folder. Nothing else on your system is changed.
-- **Builds:** Linux on x86-64 and ARM (static, any distribution), macOS on Apple Silicon and Intel. Windows is not supported yet.
-- **Read before you run:** download the script first (`curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh -o install.sh`), read it, then run `sh install.sh`.
-- **macOS:** the builds are not notarized. Installed with the script they just run; a build downloaded in a web browser needs `xattr -d com.apple.quarantine rak` first.
-- **Updating:** `rak update` installs the newest release in place of the one you run, checked the same way (from alpha.26; before that, run the install command again). `rak update alpha.24` picks a release; `rak update --check` only says whether a newer one is out. If you used both the script and `cargo install` at some point, remove the other copy (`cargo uninstall rak`) so the right one runs.
-- **Pre-built archives** are on the [releases page](https://github.com/ayman3000/rak/releases).
-
-</details>
-
-## Quick start
-
-```bash
-rak                                    # a chat; the first run sets itself up
-rak "explain what this project does"   # one request, then exit
-rak -c "and now add the tests"         # continue this folder's last chat
-```
-
-1. **Run `rak`.** The first time, it asks for a provider (Ollama on your machine comes first when it is running, and needs no key), the provider's key (hidden as you type, saved readable by you only, checked before your first message), and a model from the provider's own list.
-2. **Type `/init` in a project.** rak looks around and writes its notes in `rak/`, so every later session starts already knowing the project. A project with no notes reminds you with one line for its first three chats.
-3. **Type `/`** for every chat command. `/mcp add` (or `rak mcp add`) adds an MCP server by name (`canva`), from the JSON on its page or from the page's address; `rak skills add pdf` adds a skill by name. `rak mcp login NAME` (or `/mcp login NAME`) signs in to one that asks for it. `rak setup` switches provider, model or key any time; `rak keys` shows what is set and `rak keys set NAME` (or `/key` in a chat) adds one; `rak login chatgpt` signs in with ChatGPT to use your ChatGPT plan; `rak update` gets the newest release.
-4. **Let two agents work together.** In two terminals in the same folder, start a builder and a reviewer (add `-m MODEL` to give each its own model; two different models catch more):
-
-   ```bash
-   rak --talk --name A --role builder                # type the task: "Add a CSV export to src/report.py"
-   rak --talk --name B --role reviewer --check-only  # its request is already typed: press Enter
-   ```
-
-   The builder does the work, sends it to B, and fixes what comes back. The reviewer runs the tests and answers PASS or NEEDS CHANGES, with file and line, without editing. `rak talk log` in a third terminal shows the conversation. See [Agents that talk to each other](docs/talk.md).
-
-The full walkthrough, every chat command and every option are in [docs/usage.md](docs/usage.md).
 
 ## Features
 
