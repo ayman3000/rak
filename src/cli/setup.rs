@@ -58,11 +58,36 @@ pub fn address_for(p: &Provider, ollama_host: Option<&str>) -> String {
 /// Whether something accepts connections at this http(s) address. A host
 /// name is resolved, not only an IP literal.
 pub fn reachable(url: &str) -> bool {
+    reachable_with(url, system_resolver, Duration::from_millis(500))
+}
+
+fn system_resolver(host: &str, port: u16) -> Vec<std::net::SocketAddr> {
     use std::net::ToSocketAddrs;
+    (host, port).to_socket_addrs().map(|a| a.collect()).unwrap_or_default()
+}
+
+/// `reachable`, with the name lookup and the time allowed given. The lookup
+/// runs on its own thread: one that does not answer within `budget` counts as
+/// not reachable, so a dead name cannot hold setup up. The connect gets the
+/// same budget for each address.
+pub fn reachable_with(url: &str, resolve: impl Fn(&str, u16) -> Vec<std::net::SocketAddr> + Send + 'static, budget: Duration) -> bool {
     let Some((host, port)) = host_port(url) else { return false };
     let host = host.trim_start_matches('[').trim_end_matches(']').to_string();
-    let Ok(addresses) = (host.as_str(), port).to_socket_addrs() else { return false };
-    addresses.into_iter().any(|a| std::net::TcpStream::connect_timeout(&a, Duration::from_millis(300)).is_ok())
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = send.send(resolve(&host, port));
+    });
+    let Ok(addresses) = receive.recv_timeout(budget) else { return false };
+    addresses.into_iter().any(|a| std::net::TcpStream::connect_timeout(&a, budget).is_ok())
+}
+
+/// The line printed while a provider's models are listed: for Ollama at
+/// OLLAMA_HOST, where it is asking.
+pub fn asking_line(p: &Provider, ollama_at: Option<&str>) -> String {
+    match ollama_at.filter(|_| p.name == "ollama") {
+        Some(at) => format!("Asking Ollama at {at} for its models…"),
+        None => format!("Asking {} for its models…", p.label),
+    }
 }
 
 /// OLLAMA_HOST as set in the environment, else in the key file.
@@ -109,13 +134,12 @@ pub fn rows(
                 first.push(Row { index, note, dim: false })
             }
             None => {
-                let hint = if p.name == "ollama" { " — on another machine? set OLLAMA_HOST=host:port" } else { "" };
-                let place = match ollama_at.filter(|_| p.name == "ollama") {
-                    Some(at) => format!("at {at}"),
-                    None => "on this computer".to_string(),
+                let note = match ollama_at.filter(|_| p.name == "ollama") {
+                    Some(at) => format!("Ollama — not running at {at}"),
+                    None if p.name == "ollama" => "Ollama — not running; elsewhere? set OLLAMA_HOST=host:port".to_string(),
+                    None => format!("{} — not running on this computer", p.label),
                 };
-                let label = if place.starts_with("at ") { "Ollama" } else { p.label.as_str() };
-                last.push(Row { index, note: format!("{label} — not running {place}{hint}"), dim: true })
+                last.push(Row { index, note, dim: true })
             }
             Some(name) => match key_at(name) {
                 Some(at) => middle.push(Row { index, note: format!("{} — {name} set in {at}", p.label), dim: false }),
@@ -331,7 +355,7 @@ pub fn run(color: bool) -> Option<()> {
         } else {
             Box::new(rak::provider::OpenAICompatible::new(&base_url, api_key, ""))
         };
-        println!("Asking {} for its models…", provider.label);
+        println!("{}", asking_line(provider, ollama_at.as_deref()));
         let listed = match model.list_models() {
             Ok(models) if !models.is_empty() => Some(models),
             Ok(_) => {
@@ -509,31 +533,67 @@ mod tests {
     fn a_host_name_is_resolved_when_checking_a_server() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        assert!(reachable(&format!("http://localhost:{port}/v1")), "a name, not only an IP literal");
+        // The old check only parsed IP literals and the exact word "localhost".
+        assert!(reachable(&format!("http://LOCALHOST:{port}/v1")), "a name the system resolves, not only an IP literal");
+        let ours = |host: &str, port: u16| -> Vec<std::net::SocketAddr> {
+            if host == "box.test" {
+                vec![std::net::SocketAddr::from(([127, 0, 0, 1], port))]
+            } else {
+                vec![]
+            }
+        };
+        let wait = Duration::from_millis(500);
+        assert!(reachable_with(&format!("http://box.test:{port}/v1"), ours, wait));
+        assert!(!reachable_with(&format!("http://other.test:{port}/v1"), ours, wait), "an unresolved name is not reachable");
         assert!(reachable(&format!("http://127.0.0.1:{port}/v1")));
         drop(listener);
-        assert!(!reachable(&format!("http://localhost:{port}/v1")));
+        assert!(!reachable(&format!("http://127.0.0.1:{port}/v1")));
         assert!(!reachable("http://no-such-host.invalid:11434/v1"));
+    }
+
+    #[test]
+    fn a_name_that_never_resolves_cannot_hold_setup_up() {
+        let slow = |_: &str, _: u16| -> Vec<std::net::SocketAddr> {
+            std::thread::sleep(Duration::from_secs(5));
+            vec![]
+        };
+        let started = std::time::Instant::now();
+        assert!(!reachable_with("http://black-hole.test:11434/v1", slow, Duration::from_millis(200)));
+        assert!(started.elapsed() < Duration::from_secs(2), "gave up after {:?}", started.elapsed());
+    }
+
+    #[test]
+    fn listing_models_says_where_it_asks() {
+        let providers = rak::providers::all();
+        let ollama = providers.iter().find(|p| p.name == "ollama").unwrap();
+        let openai = providers.iter().find(|p| p.name == "openai").unwrap();
+        assert_eq!(asking_line(ollama, Some("box:11434")), "Asking Ollama at box:11434 for its models…");
+        assert_eq!(asking_line(ollama, None), format!("Asking {} for its models…", ollama.label));
+        assert_eq!(asking_line(openai, Some("box:11434")), format!("Asking {} for its models…", openai.label));
     }
 
     #[test]
     fn the_ollama_row_names_a_remote_server_and_hints_when_it_is_down() {
         let providers = rak::providers::all();
         let none = |_: &str| None;
-        let at = |rows: &[Row]| rows.iter().find(|r| providers[r.index].name == "ollama").unwrap().note.clone();
+        let at = |rows: &[Row]| rows.iter().find(|r| providers[r.index].name == "ollama").expect("an ollama row").note.clone();
         let up = |p: &Provider| p.name == "ollama";
         assert_eq!(at(&rows(providers, &up, &none, Some("box:11434"))), "Ollama — running at box:11434");
         let down = |_: &Provider| false;
         let note = at(&rows(providers, &down, &none, None));
-        assert!(note.contains("not running on this computer") && note.ends_with("on another machine? set OLLAMA_HOST=host:port"), "{note}");
+        assert_eq!(note, "Ollama — not running; elsewhere? set OLLAMA_HOST=host:port");
+        // It must show whole at 80 columns: the picker cuts a row to 76, after
+        // the provider name column and two spaces.
+        let all = rows(providers, &down, &none, None);
+        let name_width = all.iter().map(|r| providers[r.index].name.chars().count()).max().unwrap().min(32);
+        assert!(name_width + 2 + note.chars().count() <= 76, "{} columns used: {note}", name_width + 2 + note.chars().count());
         let note = at(&rows(providers, &down, &none, Some("box:11434")));
-        assert!(note.contains("not running at box:11434") && note.contains("OLLAMA_HOST=host:port"), "{note}");
-        let other = rows(providers, &down, &none, None);
-        let lm =
-            other.iter().find(|r| providers[r.index].key.is_none() && providers[r.index].name != "ollama" && !providers[r.index].chatgpt);
-        if let Some(lm) = lm {
-            assert!(!lm.note.contains("OLLAMA_HOST"), "the hint is only for ollama");
-        }
+        assert_eq!(note, "Ollama — not running at box:11434");
+        let lm = all
+            .iter()
+            .find(|r| providers[r.index].key.is_none() && providers[r.index].name != "ollama" && !providers[r.index].chatgpt)
+            .expect("another local provider");
+        assert!(!lm.note.contains("OLLAMA_HOST"), "the hint is only for ollama");
     }
 
     #[test]

@@ -52,7 +52,7 @@ $ rak "Make the tests pass."
 → run_shell find . -name "*test*" -o -name "*Test*" | head -20
 ? allow run_shell:
     find . -name "*test*" -o -name "*Test*" | head -20
-  [y]es  [n]o  [a]lways for run_shell  [A] everything this session › y
+  [y]es  [n]o  [a]lways for run_shell  [A] everything this session (then Enter) › y
   ✓ exit 0 ./test_calc.py
 → read_file path=calc.py
   ✓ def average(numbers): """The mean of a list of numbers; 0 for an empty lis…
@@ -69,12 +69,12 @@ $ rak "Make the tests pass."
       edit 2 of 2
     -     return round(part / whole * 10, 1)
     +     return round(part / whole * 100, 1)
-  [y]es  [n]o  [a]lways for edit_file  [A] everything this session › y
+  [y]es  [n]o  [a]lways for edit_file  [A] everything this session (then Enter) › y
   ✓ Applied 2 edits (2 replacements) in calc.py.
 → run_shell python3 -m unittest test_calc
 ? allow run_shell:
     python3 -m unittest test_calc
-  [y]es  [n]o  [a]lways for run_shell  [A] everything this session › y
+  [y]es  [n]o  [a]lways for run_shell  [A] everything this session (then Enter) › y
   ✓ exit 0 ... ---------------------------------------------------------------…
 All 3 tests pass. Here's what I fixed in `calc.py`:
 
@@ -230,7 +230,7 @@ Tell rak what you need, in plain words. It writes the tool, shows you the whole 
     │ args = json.load(sys.stdin)
     │ words = re.findall(r"\b\w+\b", args.get("text", "").lower())
     │ print(json.dumps({"total_words": len(words), "unique_words": len(set(words))}))
-  [y]es  [n]o  [a]lways for save_tool  [A] everything this session › y
+  [y]es  [n]o  [a]lways for save_tool  [A] everything this session (then Enter) › y
   ✓ Saved the tool word_count to ~/.config/rak/tools/word_count.py. …
 Your tool word_count is ready: it runs without asking. /tools remove word_count deletes it.
 
