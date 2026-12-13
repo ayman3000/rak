@@ -43,11 +43,32 @@ fn is_local(p: &Provider) -> bool {
     p.key.is_none() && !p.chatgpt
 }
 
-fn running(p: &Provider) -> bool {
-    let Some((host, port)) = host_port(&p.base_url) else { return false };
-    let host = if host == "localhost" { "127.0.0.1".to_string() } else { host };
-    let Ok(address) = format!("{host}:{port}").parse::<std::net::SocketAddr>() else { return false };
-    std::net::TcpStream::connect_timeout(&address, Duration::from_millis(300)).is_ok()
+/// Pure — unit-tested. The address setup uses for a provider: for `ollama`
+/// the OLLAMA_HOST value when there is one (as chat and `-m` read it), else
+/// the provider's own.
+pub fn address_for(p: &Provider, ollama_host: Option<&str>) -> String {
+    if p.name == "ollama" {
+        if let Some(url) = ollama_host.and_then(rak::providers::ollama_host_url) {
+            return url;
+        }
+    }
+    p.base_url.clone()
+}
+
+/// Whether something accepts connections at this http(s) address. A host
+/// name is resolved, not only an IP literal.
+pub fn reachable(url: &str) -> bool {
+    use std::net::ToSocketAddrs;
+    let Some((host, port)) = host_port(url) else { return false };
+    let host = host.trim_start_matches('[').trim_end_matches(']').to_string();
+    let Ok(addresses) = (host.as_str(), port).to_socket_addrs() else { return false };
+    addresses.into_iter().any(|a| std::net::TcpStream::connect_timeout(&a, Duration::from_millis(300)).is_ok())
+}
+
+/// OLLAMA_HOST as set in the environment, else in the key file.
+fn ollama_host_setting(saved: &std::collections::HashMap<String, String>) -> Option<String> {
+    let set = |v: String| (!v.trim().is_empty()).then_some(v);
+    std::env::var("OLLAMA_HOST").ok().and_then(set).or_else(|| saved.get("OLLAMA_HOST").cloned().and_then(set))
 }
 
 /// One row of the provider list, before it is drawn.
@@ -62,7 +83,13 @@ pub struct Row {
 /// are running first (no key needed), then the cloud providers as listed,
 /// then the local servers that are not running, dim.
 /// `key_at`: where a key is already set ("your environment", the key file), if it is.
-pub fn rows(providers: &[Provider], up: &dyn Fn(&Provider) -> bool, key_at: &dyn Fn(&str) -> Option<String>) -> Vec<Row> {
+/// `ollama_at`: host and port of OLLAMA_HOST, when it is set.
+pub fn rows(
+    providers: &[Provider],
+    up: &dyn Fn(&Provider) -> bool,
+    key_at: &dyn Fn(&str) -> Option<String>,
+    ollama_at: Option<&str>,
+) -> Vec<Row> {
     let mut first = Vec::new();
     let mut middle = Vec::new();
     let mut last = Vec::new();
@@ -74,9 +101,22 @@ pub fn rows(providers: &[Provider], up: &dyn Fn(&Provider) -> bool, key_at: &dyn
                 None => middle.push(Row { index, note: format!("{} — no API key: you sign in in your browser", p.label), dim: false }),
             },
             None if up(p) => {
-                first.push(Row { index, note: format!("{} — running on this computer, no key needed", p.label), dim: false })
+                let at = ollama_at.filter(|_| p.name == "ollama");
+                let note = match at {
+                    Some(at) => format!("Ollama — running at {at}"),
+                    None => format!("{} — running on this computer, no key needed", p.label),
+                };
+                first.push(Row { index, note, dim: false })
             }
-            None => last.push(Row { index, note: format!("{} — not running on this computer", p.label), dim: true }),
+            None => {
+                let hint = if p.name == "ollama" { " — on another machine? set OLLAMA_HOST=host:port" } else { "" };
+                let place = match ollama_at.filter(|_| p.name == "ollama") {
+                    Some(at) => format!("at {at}"),
+                    None => "on this computer".to_string(),
+                };
+                let label = if place.starts_with("at ") { "Ollama" } else { p.label.as_str() };
+                last.push(Row { index, note: format!("{label} — not running {place}{hint}"), dim: true })
+            }
             Some(name) => match key_at(name) {
                 Some(at) => middle.push(Row { index, note: format!("{} — {name} set in {at}", p.label), dim: false }),
                 None => middle.push(Row { index, note: format!("{} — needs {name}", p.label), dim: false }),
@@ -217,7 +257,11 @@ pub fn run(color: bool) -> Option<()> {
             has_key(name).then(|| shown.clone())
         }
     };
-    let rows = rows(providers, &running, &key_at);
+    let ollama_host = ollama_host_setting(&saved);
+    let address = |p: &Provider| address_for(p, ollama_host.as_deref());
+    let ollama_at =
+        ollama_host.as_deref().and_then(rak::providers::ollama_host_url).and_then(|u| host_port(&u)).map(|(h, port)| format!("{h}:{port}"));
+    let rows = rows(providers, &|p| reachable(&address(p)), &key_at, ollama_at.as_deref());
     let choices: Vec<Choice> =
         rows.iter().map(|r| Choice { name: providers[r.index].name.clone(), note: r.note.clone(), dim: r.dim }).collect();
     let provider = match picker::pick(&choices, Some(0), false, color) {
@@ -279,12 +323,13 @@ pub fn run(color: bool) -> Option<()> {
                 }
             }
         }
+        let base_url = address(provider);
         let model: Box<dyn rak::provider::Model> = if provider.chatgpt {
-            Box::new(rak::chatgpt::ChatGpt::new(&provider.base_url, ""))
+            Box::new(rak::chatgpt::ChatGpt::new(&base_url, ""))
         } else if provider.anthropic {
-            Box::new(rak::anthropic::Anthropic::new(&provider.base_url, api_key.unwrap_or_default(), ""))
+            Box::new(rak::anthropic::Anthropic::new(&base_url, api_key.unwrap_or_default(), ""))
         } else {
-            Box::new(rak::provider::OpenAICompatible::new(&provider.base_url, api_key, ""))
+            Box::new(rak::provider::OpenAICompatible::new(&base_url, api_key, ""))
         };
         println!("Asking {} for its models…", provider.label);
         let listed = match model.list_models() {
@@ -429,7 +474,7 @@ mod tests {
         let providers = rak::providers::all();
         let up = |p: &Provider| p.name == "ollama";
         let key_at = |name: &str| (name == "ANTHROPIC_API_KEY").then(|| "your environment".to_string());
-        let rows = rows(providers, &up, &key_at);
+        let rows = rows(providers, &up, &key_at, None);
         assert_eq!(rows.len(), providers.len());
         assert_eq!(providers[rows[0].index].name, "ollama");
         assert!(rows[0].note.contains("no key needed") && !rows[0].dim);
@@ -444,8 +489,51 @@ mod tests {
         assert!(at("openai") < at("chatgpt") && at("chatgpt") < at("openrouter"));
         assert!(rows[at("chatgpt")].note.contains("you sign in in your browser") && !rows[at("chatgpt")].dim);
         let signed_in = |name: &str| (name == rak::providers::CHATGPT_SIGN_IN).then(|| "a@example.com".to_string());
-        let rows = super::rows(providers, &up, &signed_in);
+        let rows = super::rows(providers, &up, &signed_in, None);
         assert!(rows.iter().any(|r| r.note.ends_with("signed in as a@example.com")));
+    }
+
+    #[test]
+    fn ollama_host_is_the_address_setup_checks_and_lists_from() {
+        let providers = rak::providers::all();
+        let ollama = providers.iter().find(|p| p.name == "ollama").unwrap();
+        let openai = providers.iter().find(|p| p.name == "openai").unwrap();
+        assert_eq!(address_for(ollama, Some("host.docker.internal:11434")), "http://host.docker.internal:11434/v1");
+        assert_eq!(address_for(ollama, Some("box")), "http://box:11434/v1");
+        assert_eq!(address_for(ollama, None), ollama.base_url);
+        assert_eq!(address_for(ollama, Some("  ")), ollama.base_url);
+        assert_eq!(address_for(openai, Some("box:1")), openai.base_url, "only ollama reads OLLAMA_HOST");
+    }
+
+    #[test]
+    fn a_host_name_is_resolved_when_checking_a_server() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert!(reachable(&format!("http://localhost:{port}/v1")), "a name, not only an IP literal");
+        assert!(reachable(&format!("http://127.0.0.1:{port}/v1")));
+        drop(listener);
+        assert!(!reachable(&format!("http://localhost:{port}/v1")));
+        assert!(!reachable("http://no-such-host.invalid:11434/v1"));
+    }
+
+    #[test]
+    fn the_ollama_row_names_a_remote_server_and_hints_when_it_is_down() {
+        let providers = rak::providers::all();
+        let none = |_: &str| None;
+        let at = |rows: &[Row]| rows.iter().find(|r| providers[r.index].name == "ollama").unwrap().note.clone();
+        let up = |p: &Provider| p.name == "ollama";
+        assert_eq!(at(&rows(providers, &up, &none, Some("box:11434"))), "Ollama — running at box:11434");
+        let down = |_: &Provider| false;
+        let note = at(&rows(providers, &down, &none, None));
+        assert!(note.contains("not running on this computer") && note.ends_with("on another machine? set OLLAMA_HOST=host:port"), "{note}");
+        let note = at(&rows(providers, &down, &none, Some("box:11434")));
+        assert!(note.contains("not running at box:11434") && note.contains("OLLAMA_HOST=host:port"), "{note}");
+        let other = rows(providers, &down, &none, None);
+        let lm =
+            other.iter().find(|r| providers[r.index].key.is_none() && providers[r.index].name != "ollama" && !providers[r.index].chatgpt);
+        if let Some(lm) = lm {
+            assert!(!lm.note.contains("OLLAMA_HOST"), "the hint is only for ollama");
+        }
     }
 
     #[test]
