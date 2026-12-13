@@ -574,6 +574,8 @@ pub fn run(mut o: Options) -> i32 {
     // The model picked last in this folder, when the chat starts at the provider it was picked at.
     let picked_here = pick.as_ref().filter(|p| p.provider.is_some() && p.provider == memory).and_then(|p| p.model.clone());
     let model_name = match choose_model(&o, chat, picked_here.or_else(|| memory.as_deref().and_then(last_model))) {
+        // A chat says so before the first prompt when the server hasn't got it.
+        Some(name) if chat && o.replay.is_none() => check_listed(&o, name, &stop, out_color),
         Some(name) => name,
         None if chat => {
             let backend = backend(&o, None).unwrap_or_else(|why| usage_error(&why));
@@ -1639,6 +1641,79 @@ pub fn login_mcp_in_chat(s: &mut Session, name: &str, color: bool) {
 }
 
 /// Pure — unit-tested. An error with what to do next, when rak can tell:
+/// Whether the model is one of the listed ones; for Ollama a name without a
+/// tag is the `:latest` one.
+fn is_listed(model: &str, listed: &[String]) -> bool {
+    listed.iter().any(|m| m == model || (!model.contains(':') && *m == format!("{model}:latest")))
+}
+
+/// The server's models, when it lists some that can chat and `model` isn't
+/// one of them. None when it is, or the list can't be had.
+pub fn unlisted(lister: &dyn Model, model: &str) -> Option<Vec<String>> {
+    let listed = lister.list_models().ok()?;
+    let can_chat = listed.iter().any(|m| !m.to_lowercase().contains("embed"));
+    (can_chat && !is_listed(model, &listed)).then_some(listed)
+}
+
+/// A chat about to start with an Ollama model its server doesn't have: says
+/// so and opens the picker over the server's models. The model to start
+/// with: the one picked, or the one named when the picker is left with Esc.
+/// Only Ollama: its list is quick to get and its names are exact (other
+/// servers list dated ids for names they also accept).
+fn check_listed(o: &Options, model: String, stop: &Stop, color: bool) -> String {
+    let Ok(backend) = backend(o, Some(&model)) else { return model };
+    if backend.provider.as_deref() != Some("ollama") {
+        return model;
+    }
+    let Some(listed) = unlisted(make_provider(o, &backend, "", stop).as_ref(), &model) else { return model };
+    let server = backend.base_url.trim_end_matches('/').trim_end_matches("/v1");
+    println!(
+        "{}",
+        paint(color, Style::Yellow, &format!("Ollama at {server} has no model named {model}. Pick one of its models (Esc keeps {model}):"))
+    );
+    match chat::pick_from(listed, None, color) {
+        Some(name) => {
+            remember_model(&backend.memory_key(), &name);
+            super::settings::save_pick(&backend.memory_key(), &name);
+            name
+        }
+        None => {
+            println!("{}", paint(color, Style::Dim, &format!("Keeping {model}. /model picks another any time.")));
+            model
+        }
+    }
+}
+
+/// A missing model's error, its suggestion kept only when the server lists
+/// that model (asked only for such an error).
+fn listed_suggestion_only(s: &Session, problem: &str) -> String {
+    if !is_unknown_model(problem) || !problem.contains(" Try ") {
+        return problem.to_string();
+    }
+    let listed = make_provider(&s.o, &s.backend, "", &s.stop).list_models().unwrap_or_default();
+    only_listed_suggestion(problem, &listed)
+}
+
+/// Pure — unit-tested. A missing model's error without the server's own
+/// "Try NAME." when NAME isn't one of its listed models.
+pub fn only_listed_suggestion(problem: &str, listed: &[String]) -> String {
+    let Some(at) = problem.rfind(" Try ") else { return problem.to_string() };
+    let suggested = problem[at + " Try ".len()..].trim_end_matches('.');
+    if !is_unknown_model(problem) || suggested.contains(' ') || is_listed(suggested, listed) {
+        return problem.to_string();
+    }
+    problem[..at].to_string()
+}
+
+/// Whether an error says the server has no such model.
+fn is_unknown_model(problem: &str) -> bool {
+    let lower = problem.to_ascii_lowercase();
+    lower.contains("model")
+        && ["not found", "does not exist", "no such model", "unknown model", "model_not_found", "invalid model", "not a valid model"]
+            .iter()
+            .any(|sign| lower.contains(sign))
+}
+
 /// Pure — unit-tested. When nothing answers at the model server's address:
 /// where that address came from (--base-url, RAK_BASE_URL, OLLAMA_HOST, or a
 /// provider's built-in one) and what to do about it. Any other problem, or an
@@ -1675,18 +1750,14 @@ pub fn name_address(problem: &str, o: &Options) -> String {
 
 /// a model name the provider doesn't know says how to see the right names.
 pub fn with_next_step(problem: &str, chat: bool) -> String {
-    let lower = problem.to_ascii_lowercase();
-    let unknown_model = lower.contains("model")
-        && ["not found", "does not exist", "no such model", "unknown model", "model_not_found", "invalid model", "not a valid model"]
-            .iter()
-            .any(|sign| lower.contains(sign));
-    if !unknown_model || problem.ends_with(rak::fallback::DECLINED) {
+    if !is_unknown_model(problem) || problem.ends_with(rak::fallback::DECLINED) {
         return problem.to_string();
     }
+    let problem = problem.trim_end_matches('.');
     if chat {
-        format!("{problem}. Check the model's name: /models lists this provider's models, and /model picks one")
+        format!("{problem}. Check the model's name: /models lists this provider's models, and /model picks one.")
     } else {
-        format!("{problem}. Check the model's name (-m NAME); in a chat, /models lists this provider's models")
+        format!("{problem}. Check the model's name (-m NAME); in a chat, /models lists this provider's models.")
     }
 }
 
@@ -1781,7 +1852,7 @@ pub fn run_one(s: &mut Session, task: &str) -> Outcome {
     };
     let problem = match &outcome {
         Outcome::Done => None,
-        Outcome::Failed(why) => Some(with_next_step(&name_address(why, &s.o), s.ui.borrow().chat)),
+        Outcome::Failed(why) => Some(with_next_step(&name_address(&listed_suggestion_only(s, why), &s.o), s.ui.borrow().chat)),
         // Stopped while a question waited (Ctrl-C, or /stop from the phone): a stop, not a no.
         Outcome::Refused { .. } if s.stop.requested() => Some("stopped".to_string()),
         Outcome::Refused { tool } if s.ui.borrow().chat => {
@@ -1970,7 +2041,7 @@ mod tests {
     #[test]
     fn an_unknown_model_says_how_to_find_the_right_name_and_other_errors_are_left_alone() {
         let ollama = "the model server answered 404: model 'kimi-k2.6:cloud' not found";
-        assert!(super::with_next_step(ollama, true).ends_with("/models lists this provider's models, and /model picks one"));
+        assert!(super::with_next_step(ollama, true).ends_with("/models lists this provider's models, and /model picks one."));
         assert!(super::with_next_step(ollama, false).contains("-m NAME"));
         let other = "the model server answered 500: overloaded";
         assert_eq!(super::with_next_step(other, true), other);
@@ -2019,6 +2090,69 @@ mod tests {
         let unknown = down("http://elsewhere:9/v1");
         assert_eq!(name_address(&unknown, &o), unknown);
         assert_eq!(name_address("the model server answered 500: overloaded", &o), "the model server answered 500: overloaded");
+    }
+
+    /// A model server that answers GET /v1/models with these ids, once per connection.
+    fn fake_models_server(ids: &[&str]) -> String {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let body = json!({ "object": "list", "data": ids.iter().map(|id| json!({ "id": id, "object": "model" })).collect::<Vec<_>>() })
+            .to_string();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().map_while(Result::ok) {
+                let mut reader = BufReader::new(&stream);
+                let mut first = String::new();
+                let _ = reader.read_line(&mut first);
+                let mut line = String::new();
+                while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+                    line.clear();
+                }
+                let reply = if first.starts_with("GET /v1/models ") {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                } else {
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+                };
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+        url
+    }
+
+    #[test]
+    fn a_chat_start_finds_a_model_the_server_does_not_list() {
+        let url = fake_models_server(&["glm-5.3:cloud", "nomic-embed-text:latest", "qwen2.5:latest"]);
+        let lister = OpenAICompatible::new(&url, None, "");
+        let listed = vec!["glm-5.3:cloud".to_string(), "nomic-embed-text:latest".to_string(), "qwen2.5:latest".to_string()];
+        assert_eq!(super::unlisted(&lister, "kimi-k9:cloud"), Some(listed), "not there: the server's list, to pick from");
+        assert_eq!(super::unlisted(&lister, "qwen2.5:latest"), None);
+        assert_eq!(super::unlisted(&lister, "qwen2.5"), None, "Ollama's :latest is the name without a tag");
+        assert_eq!(
+            super::unlisted(&lister, "glm-5.3"),
+            Some(vec!["glm-5.3:cloud".into(), "nomic-embed-text:latest".into(), "qwen2.5:latest".into()])
+        );
+        // A list that can't be had, or has nothing to chat with: no check.
+        assert_eq!(super::unlisted(&OpenAICompatible::new("http://127.0.0.1:9/v1", None, ""), "anything"), None);
+        let embeddings_only = fake_models_server(&["nomic-embed-text:latest"]);
+        assert_eq!(super::unlisted(&OpenAICompatible::new(&embeddings_only, None, ""), "anything"), None);
+    }
+
+    #[test]
+    fn a_missing_model_s_error_suggests_only_listed_models_and_ends_with_one_period() {
+        let ollama = "the model server answered 404: model \"kimi-k9\" not found. Try glm-5.3-flash:cloud.";
+        let listed = vec!["glm-5.3:cloud".to_string(), "qwen2.5:latest".to_string()];
+        assert_eq!(
+            super::with_next_step(&super::only_listed_suggestion(ollama, &listed), false),
+            "the model server answered 404: model \"kimi-k9\" not found. Check the model's name (-m NAME); in a chat, /models lists this provider's models."
+        );
+        let on_list = "the model server answered 404: model \"glm-5\" not found. Try glm-5.3:cloud.";
+        assert_eq!(super::only_listed_suggestion(on_list, &listed), on_list, "a listed suggestion stays");
+        assert_eq!(super::only_listed_suggestion(on_list, &[]), "the model server answered 404: model \"glm-5\" not found.");
+        let other = "the model server answered 500: Try again.";
+        assert_eq!(super::only_listed_suggestion(other, &[]), other, "not a missing model");
     }
 
     #[test]
