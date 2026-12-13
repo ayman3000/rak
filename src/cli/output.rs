@@ -219,6 +219,16 @@ pub fn fit(line: &str) -> String {
     cut(line, term::size().0.saturating_sub(1).max(20))
 }
 
+/// Pure — unit-tested. The line for a retry. When nothing answers at the
+/// address it is retried once, and the whole message comes after, so this
+/// line names the address only.
+pub fn retry_line(attempt: usize, error: &str) -> String {
+    match rak::provider::nothing_answers_at(error) {
+        Some(url) => format!("  nothing answers at {url} — trying once more…"),
+        None => format!("  retrying model call ({attempt}): {}", one_line(error, 120)),
+    }
+}
+
 /// What the agent's events do: written to the log, and shown.
 pub fn reporter(log: Log, ui: Rc<RefCell<Ui>>) -> impl for<'a> FnMut(&Event<'a>) {
     move |event| {
@@ -235,7 +245,7 @@ pub fn reporter(log: Log, ui: Rc<RefCell<Ui>>) -> impl for<'a> FnMut(&Event<'a>)
             }
             Event::Retrying { attempt, error } => {
                 log.write(json!({ "event": "retry", "attempt": attempt, "error": error }));
-                ui.progress(Some(Style::Yellow), &format!("  retrying model call ({attempt}): {}", one_line(error, 120)));
+                ui.progress(Some(Style::Yellow), &retry_line(*attempt, error));
             }
             Event::Delta(piece) => ui.delta(piece),
             Event::Text(text) => {
@@ -300,6 +310,14 @@ fn edited_test_line(name: &str, ok: bool, text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_retry_after_a_refused_connection_is_one_short_line() {
+        let refused = rak::provider::nothing_answers("http://host.docker.internal:11999/v1");
+        assert_eq!(super::retry_line(1, &refused), "  nothing answers at http://host.docker.internal:11999/v1 — trying once more…");
+        let busy = "the model server answered 503: busy";
+        assert_eq!(super::retry_line(2, busy), "  retrying model call (2): the model server answered 503: busy");
+    }
 
     fn note(path: &str) -> String {
         format!("Replaced 1 occurrence in x.\nNote: {path} {}. Fix your code.", rak::tools::EXISTING_TEST_NOTE)

@@ -758,7 +758,16 @@ pub fn web_page_title(body: &str) -> Option<String> {
 
 /// What to say when nothing listens at the address.
 pub fn nothing_answers(base_url: &str) -> String {
-    format!("nothing answers at {base_url}: is the model server running there? Start it, or give its address with --base-url.")
+    format!("{NOTHING_ANSWERS}{base_url}: is the model server running there? Start it, or give its address with --base-url.")
+}
+
+const NOTHING_ANSWERS: &str = "nothing answers at ";
+
+/// Pure — unit-tested. The address in a `nothing_answers` message; None for
+/// any other error.
+pub fn nothing_answers_at(error: &str) -> Option<&str> {
+    let rest = error.strip_prefix(NOTHING_ANSWERS)?;
+    Some(rest.split_once(": ").map_or(rest, |(url, _)| url))
 }
 
 /// What to say when a web page answers instead of a model server.
@@ -1081,6 +1090,8 @@ mod tests {
         // The fallback reads the status from "answered 404" and the like.
         assert!(text.contains("answered 422 with a web page"), "{text}");
         assert!(nothing_answers("http://localhost:1234/v1").starts_with("nothing answers at http://localhost:1234/v1: is the"));
+        assert_eq!(nothing_answers_at(&nothing_answers("http://localhost:1234/v1")), Some("http://localhost:1234/v1"));
+        assert_eq!(nothing_answers_at("could not reach http://x/v1: timed out"), None);
     }
 
     #[test]

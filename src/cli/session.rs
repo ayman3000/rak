@@ -1639,6 +1639,40 @@ pub fn login_mcp_in_chat(s: &mut Session, name: &str, color: bool) {
 }
 
 /// Pure — unit-tested. An error with what to do next, when rak can tell:
+/// Pure — unit-tested. When nothing answers at the model server's address:
+/// where that address came from (--base-url, RAK_BASE_URL, OLLAMA_HOST, or a
+/// provider's built-in one) and what to do about it. Any other problem, or an
+/// address that came from none of those, is left as it is.
+pub fn name_address(problem: &str, o: &Options) -> String {
+    let Some(url) = rak::provider::nothing_answers_at(problem) else { return problem.to_string() };
+    let same = |other: &str| other.trim_end_matches('/') == url.trim_end_matches('/');
+    let given = o.base_url.as_deref().filter(|b| same(b) && (o.base_url_flag || !o.provider_flag));
+    let ollama_host = o.ollama_host.as_deref().filter(|h| providers::ollama_host_url(h).is_some_and(|h| same(&h)));
+    let default = providers::all().iter().find(|p| same(&p.base_url));
+    let (from, what, next) = if given.is_some() && o.base_url_flag {
+        ("given with --base-url".to_string(), "the model server running there", "give the right address with --base-url.".to_string())
+    } else if given.is_some() {
+        (
+            "from RAK_BASE_URL".to_string(),
+            "the model server running there",
+            "change RAK_BASE_URL (`rak settings` changes it; it may also be set in the environment).".to_string(),
+        )
+    } else if let Some(host) = ollama_host {
+        (format!("from OLLAMA_HOST={host}"), "Ollama running there", "set OLLAMA_HOST to the host:port where it runs.".to_string())
+    } else if default.is_some_and(|p| p.name == "ollama") {
+        (
+            "Ollama's default address".to_string(),
+            "Ollama running on this machine",
+            "if it runs on another machine, set OLLAMA_HOST=host:port.".to_string(),
+        )
+    } else if let Some(name) = default.and_then(|p| p.label.strip_suffix(" on this machine")) {
+        (format!("{name}'s default address"), "it running on this machine", "give its address with --base-url.".to_string())
+    } else {
+        return problem.to_string();
+    };
+    format!("nothing answers at {url} ({from}): is {what}? Start it, or {next}")
+}
+
 /// a model name the provider doesn't know says how to see the right names.
 pub fn with_next_step(problem: &str, chat: bool) -> String {
     let lower = problem.to_ascii_lowercase();
@@ -1747,7 +1781,7 @@ pub fn run_one(s: &mut Session, task: &str) -> Outcome {
     };
     let problem = match &outcome {
         Outcome::Done => None,
-        Outcome::Failed(why) => Some(with_next_step(why, s.ui.borrow().chat)),
+        Outcome::Failed(why) => Some(with_next_step(&name_address(why, &s.o), s.ui.borrow().chat)),
         // Stopped while a question waited (Ctrl-C, or /stop from the phone): a stop, not a no.
         Outcome::Refused { .. } if s.stop.requested() => Some("stopped".to_string()),
         Outcome::Refused { tool } if s.ui.borrow().chat => {
@@ -1942,6 +1976,49 @@ mod tests {
         assert_eq!(super::with_next_step(other, true), other);
         let file = "cannot read notes.md: not found";
         assert_eq!(super::with_next_step(file, false), file);
+    }
+
+    #[test]
+    fn nothing_answering_says_where_the_address_came_from_and_what_to_do() {
+        let down = |url: &str| rak::provider::nothing_answers(url);
+        // Ollama's built-in address: start it, or point at another machine.
+        let o = options(None, false, None, false);
+        assert_eq!(
+            name_address(&down("http://localhost:11434/v1"), &o),
+            "nothing answers at http://localhost:11434/v1 (Ollama's default address): is Ollama running on this machine? \
+             Start it, or if it runs on another machine, set OLLAMA_HOST=host:port."
+        );
+        // Another provider's built-in address.
+        assert_eq!(
+            name_address(&down("http://localhost:1234/v1"), &o),
+            "nothing answers at http://localhost:1234/v1 (LM Studio's default address): is it running on this machine? \
+             Start it, or give its address with --base-url."
+        );
+        // OLLAMA_HOST.
+        let mut o = options(None, false, None, false);
+        o.ollama_host = Some("http://host.docker.internal:11999".into());
+        assert_eq!(
+            name_address(&down("http://host.docker.internal:11999/v1"), &o),
+            "nothing answers at http://host.docker.internal:11999/v1 (from OLLAMA_HOST=http://host.docker.internal:11999): \
+             is Ollama running there? Start it, or set OLLAMA_HOST to the host:port where it runs."
+        );
+        // --base-url, and RAK_BASE_URL from the settings or the environment.
+        let o = options(None, false, Some("http://gpu:8000/v1"), true);
+        assert_eq!(
+            name_address(&down("http://gpu:8000/v1"), &o),
+            "nothing answers at http://gpu:8000/v1 (given with --base-url): is the model server running there? \
+             Start it, or give the right address with --base-url."
+        );
+        let o = options(None, false, Some("http://gpu:8000/v1/"), false);
+        assert_eq!(
+            name_address(&down("http://gpu:8000/v1"), &o),
+            "nothing answers at http://gpu:8000/v1 (from RAK_BASE_URL): is the model server running there? \
+             Start it, or change RAK_BASE_URL (`rak settings` changes it; it may also be set in the environment)."
+        );
+        // An address rak can't place, and any other error: left as they are.
+        let unknown = down("http://elsewhere:9/v1");
+        assert_eq!(name_address(&unknown, &o), unknown);
+        assert_eq!(name_address("the model server answered 500: overloaded", &o), "the model server answered 500: overloaded");
     }
 
     #[test]

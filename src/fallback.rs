@@ -101,6 +101,20 @@ pub const DECLINED: &str = "Stopped: you chose not to switch to another model.";
 /// Same-model retries before moving on, when there is somewhere to move on to.
 pub const RETRIES_BEFORE_FALLBACK: usize = 2;
 
+/// Pure — unit-tested. How many times this error is worth retrying, out of
+/// the `usual` number: once when nothing answers at the address (a server
+/// that isn't running seldom starts within seconds), else the usual.
+pub fn retries_for(error: &ModelError, usual: usize) -> usize {
+    let text = match error {
+        ModelError::Retryable(text) | ModelError::Fatal(text) => text,
+    };
+    if crate::provider::nothing_answers_at(text).is_some() {
+        usual.min(1)
+    } else {
+        usual
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,5 +145,13 @@ mod tests {
         assert_eq!(fatal(STOPPED), Failure::Stop);
         assert_eq!(fatal("the model server answered 400: tools.0.name: invalid"), Failure::Stop, "rak's own mistake");
         assert!(Failure::Transient.retries() && !Failure::Credit.retries() && !Failure::Stop.falls_back());
+    }
+
+    #[test]
+    fn a_refused_connection_is_worth_one_retry() {
+        let refused = ModelError::Retryable(crate::provider::nothing_answers("http://localhost:11434/v1"));
+        assert_eq!(classify(&refused), Failure::Transient);
+        assert_eq!((retries_for(&refused, 5), retries_for(&refused, 2), retries_for(&refused, 0)), (1, 1, 0));
+        assert_eq!(retries_for(&ModelError::Retryable("the model server answered 503: busy".into()), 5), 5);
     }
 }

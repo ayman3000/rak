@@ -1050,7 +1050,7 @@ impl Agent {
                     }
                     return Ok(reply);
                 }
-                Err(e) if attempt < retries && fallback::classify(&e).retries() && !self.stop.requested() => {
+                Err(e) if attempt < fallback::retries_for(&e, retries) && fallback::classify(&e).retries() && !self.stop.requested() => {
                     attempt += 1;
                     (self.on_event)(&Event::Retrying { attempt, error: &e.to_string() });
                     std::thread::sleep((self.retry_base * 2u32.pow(attempt as u32 - 1)).min(MAX_RETRY_BACKOFF));
@@ -2390,6 +2390,21 @@ mod tests {
         let mut s = setup("fatal", vec![Err(ModelError::Fatal("401 bad key".into())), Ok(text("never"))], 10);
         assert_eq!(s.agent.run("go").outcome, Outcome::Failed("401 bad key".into()));
         assert_eq!(s.seen.borrow().len(), 1);
+    }
+
+    #[test]
+    fn a_refused_connection_is_retried_once() {
+        let refused = || Err(ModelError::Retryable(crate::provider::nothing_answers("http://localhost:11434/v1")));
+        let mut s = setup("refused", vec![refused(), refused(), refused(), Ok(text("never"))], 10);
+        let retries = Rc::new(RefCell::new(0));
+        let sink = retries.clone();
+        s.agent.on_event(move |event| {
+            if let Event::Retrying { .. } = event {
+                *sink.borrow_mut() += 1;
+            }
+        });
+        assert!(matches!(s.agent.run("go").outcome, Outcome::Failed(_)));
+        assert_eq!((s.seen.borrow().len(), *retries.borrow()), (2, 1), "one call and one retry");
     }
 
     #[test]
