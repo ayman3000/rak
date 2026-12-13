@@ -281,4 +281,27 @@ sleep 30"#,
         let (prompt, _) = first_request("terminal-ro", &["--read-only", "--terminal-check"], &[]);
         assert!(!prompt.contains("- terminal:"), "{prompt}");
     }
+
+    #[test]
+    fn a_one_off_run_before_setup_points_to_rak_setup() {
+        let dir = temp_dir("not-set-up");
+        let (project, home) = (dir.join("project"), dir.join("home"));
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        // No model anywhere: no key file, nothing in the environment.
+        let output = Command::new(env!("CARGO_BIN_EXE_rak"))
+            .env_clear()
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .arg("-C")
+            .arg(&project)
+            .arg("say hi")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{said}");
+        assert_eq!(said, "rak isn't set up yet: run rak setup (or just rak for a chat that sets itself up), or pass -m NAME.\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

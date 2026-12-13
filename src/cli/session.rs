@@ -213,6 +213,9 @@ impl Backend {
     }
 }
 
+/// A one-off run with no model anywhere: what to do first.
+const NOT_SET_UP: &str = "rak isn't set up yet: run rak setup (or just rak for a chat that sets itself up), or pass -m NAME.";
+
 /// Pure — unit-tested. The model to start with:
 /// 1. `-m` on the command line;
 /// 2. in a chat, the model last picked for this provider;
@@ -581,7 +584,10 @@ pub fn run(mut o: Options) -> i32 {
             super::settings::save_pick(&backend.memory_key(), &name);
             name
         }
-        None => usage_error("no model named. Pass --model NAME or set RAK_MODEL"),
+        None => {
+            eprintln!("{NOT_SET_UP}");
+            std::process::exit(2);
+        }
     };
 
     let backend = backend(&o, Some(&model_name)).unwrap_or_else(|why| usage_error(&why));
