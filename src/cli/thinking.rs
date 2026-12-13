@@ -5,7 +5,8 @@
 //! One thread, started the first time it is needed, asleep unless a model call
 //! is being waited on; then it wakes once a second. The line is drawn and
 //! erased under one lock, so it never lands inside other output. Only on a
-//! terminal: never in --json, a pipe or a log.
+//! terminal: never in --json, a pipe or a log. After a minute with nothing
+//! shown, a line above it says what that often means and what to do, once.
 
 use super::style::{paint, Style};
 use std::io::Write;
@@ -21,6 +22,8 @@ struct State {
     since: Option<Instant>,
     /// The line is on screen.
     drawn: bool,
+    /// The silent-minute hint was shown.
+    hinted: bool,
 }
 
 pub struct Thinking {
@@ -37,6 +40,27 @@ pub fn label(word: &str, seconds: u64) -> String {
         0..=59 => format!("{word} {seconds}s"),
         _ => format!("{word} {}m {:02}s", seconds / 60, seconds % 60),
     }
+}
+
+/// A wait with nothing shown this long adds a hint, once a session.
+pub const SILENT: Duration = Duration::from_secs(60);
+
+/// Pure — unit-tested. What a long silence most often means, and what to do.
+/// A chat switches models with /model; a one-off run with -m.
+pub fn silent_hint(chat: bool) -> String {
+    let switch = if chat { "/model" } else { "-m NAME" };
+    format!("no output for 1m — small local models are often slow or can't use tools; Esc stops, {switch} picks another")
+}
+
+/// Pure — unit-tested. What one tick writes: the line again, and after a
+/// silent minute the hint on its own line above it, the first time only.
+fn frame(seconds: u64, chat: bool, color: bool, hinted: &mut bool) -> String {
+    let hint = if seconds >= SILENT.as_secs() && !std::mem::replace(hinted, true) {
+        format!("{}\n", paint(color, Style::Dim, &silent_hint(chat)))
+    } else {
+        String::new()
+    };
+    format!("{ERASE}{hint}{}", paint(color, Style::Dim, &label("Thinking…", seconds)))
 }
 
 fn write(to_stdout: bool, text: &str) {
@@ -102,7 +126,9 @@ fn tick(shared: &(Mutex<State>, Condvar), to_stdout: bool, color: bool) {
             Err(_) => return,
         }
         if state.since == Some(since) && since.elapsed() >= Duration::from_secs(1) {
-            write(to_stdout, &format!("{ERASE}{}", paint(color, Style::Dim, &label("Thinking…", since.elapsed().as_secs()))));
+            // Stdout is a chat's; a one-off run draws on stderr.
+            let text = frame(since.elapsed().as_secs(), to_stdout, color, &mut state.hinted);
+            write(to_stdout, &text);
             state.drawn = true;
         }
     }
@@ -118,6 +144,25 @@ mod tests {
         assert_eq!(label("Thinking…", 59), "Thinking… 59s");
         assert_eq!(label("Thinking…", 65), "Thinking… 1m 05s");
         assert_eq!(label("Thought for", 14), "Thought for 14s");
+    }
+
+    #[test]
+    fn a_silent_minute_adds_a_hint_once() {
+        assert_eq!(
+            silent_hint(true),
+            "no output for 1m — small local models are often slow or can't use tools; Esc stops, /model picks another"
+        );
+        assert_eq!(
+            silent_hint(false),
+            "no output for 1m — small local models are often slow or can't use tools; Esc stops, -m NAME picks another"
+        );
+        let mut hinted = false;
+        assert_eq!(frame(59, true, false, &mut hinted), format!("{ERASE}Thinking… 59s"), "not yet");
+        assert!(!hinted);
+        assert_eq!(frame(60, true, false, &mut hinted), format!("{ERASE}{}\nThinking… 1m 00s", silent_hint(true)), "at a minute");
+        assert!(hinted);
+        assert_eq!(frame(61, true, false, &mut hinted), format!("{ERASE}Thinking… 1m 01s"), "once");
+        assert_eq!(SILENT, Duration::from_secs(60));
     }
 
     #[test]
