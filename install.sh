@@ -111,8 +111,14 @@ else
     say "Installed rak $now to $INSTALL_DIR/rak"
 fi
 # The profile file for the user's shell, or "fish" (which is not edited).
+# Without SHELL (Docker, minimal Linux, `curl | sh` from cron), the login shell
+# in the user's account decides: a new bash reads ~/.bashrc, not ~/.profile.
 profile_file() {
-    case "${SHELL:-}" in
+    shell="${SHELL:-}"
+    if [ -z "$shell" ] && command -v getent >/dev/null 2>&1; then
+        shell=$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)
+    fi
+    case "$shell" in
         */zsh) say "$HOME/.zshrc" ;;
         */bash)
             if [ "$(uname -s)" = Darwin ] && [ ! -f "$HOME/.bashrc" ]; then
