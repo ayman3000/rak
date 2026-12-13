@@ -9,7 +9,7 @@
 //! shown, a line above it says what that often means and what to do, once.
 
 use super::style::{paint, Style};
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -46,17 +46,19 @@ pub fn label(word: &str, seconds: u64) -> String {
 pub const SILENT: Duration = Duration::from_secs(60);
 
 /// Pure — unit-tested. What a long silence most often means, and what to do.
-/// A chat switches models with /model; a one-off run with -m.
-pub fn silent_hint(chat: bool) -> String {
+/// A chat switches models with /model; a one-off run with -m. Esc stops only
+/// where rak reads it (`esc` — stdin is a terminal); elsewhere Ctrl-C does.
+pub fn silent_hint(chat: bool, esc: bool) -> String {
     let switch = if chat { "/model" } else { "-m NAME" };
-    format!("no output for 1m — small local models are often slow or can't use tools; Esc stops, {switch} picks another")
+    let stop = if esc { "Esc" } else { "Ctrl-C" };
+    format!("no output for 1m — small local models are often slow or can't use tools; {stop} stops, {switch} picks another")
 }
 
 /// Pure — unit-tested. What one tick writes: the line again, and after a
 /// silent minute the hint on its own line above it, the first time only.
-fn frame(seconds: u64, chat: bool, color: bool, hinted: &mut bool) -> String {
+fn frame(seconds: u64, chat: bool, esc: bool, color: bool, hinted: &mut bool) -> String {
     let hint = if seconds >= SILENT.as_secs() && !std::mem::replace(hinted, true) {
-        format!("{}\n", paint(color, Style::Dim, &silent_hint(chat)))
+        format!("{}\n", paint(color, Style::Dim, &silent_hint(chat, esc)))
     } else {
         String::new()
     };
@@ -126,8 +128,10 @@ fn tick(shared: &(Mutex<State>, Condvar), to_stdout: bool, color: bool) {
             Err(_) => return,
         }
         if state.since == Some(since) && since.elapsed() >= Duration::from_secs(1) {
-            // Stdout is a chat's; a one-off run draws on stderr.
-            let text = frame(since.elapsed().as_secs(), to_stdout, color, &mut state.hinted);
+            // Stdout is a chat's; a one-off run draws on stderr. Esc is read
+            // only from a terminal (esc.rs), on Unix.
+            let esc = cfg!(unix) && std::io::stdin().is_terminal();
+            let text = frame(since.elapsed().as_secs(), to_stdout, esc, color, &mut state.hinted);
             write(to_stdout, &text);
             state.drawn = true;
         }
@@ -149,19 +153,28 @@ mod tests {
     #[test]
     fn a_silent_minute_adds_a_hint_once() {
         assert_eq!(
-            silent_hint(true),
+            silent_hint(true, true),
             "no output for 1m — small local models are often slow or can't use tools; Esc stops, /model picks another"
         );
         assert_eq!(
-            silent_hint(false),
+            silent_hint(false, true),
             "no output for 1m — small local models are often slow or can't use tools; Esc stops, -m NAME picks another"
         );
+        // Esc is read only when stdin is a terminal: `echo … | rak "task"` stops with Ctrl-C.
+        assert_eq!(
+            silent_hint(false, false),
+            "no output for 1m — small local models are often slow or can't use tools; Ctrl-C stops, -m NAME picks another"
+        );
         let mut hinted = false;
-        assert_eq!(frame(59, true, false, &mut hinted), format!("{ERASE}Thinking… 59s"), "not yet");
+        assert_eq!(frame(59, true, true, false, &mut hinted), format!("{ERASE}Thinking… 59s"), "not yet");
         assert!(!hinted);
-        assert_eq!(frame(60, true, false, &mut hinted), format!("{ERASE}{}\nThinking… 1m 00s", silent_hint(true)), "at a minute");
+        assert_eq!(
+            frame(60, true, true, false, &mut hinted),
+            format!("{ERASE}{}\nThinking… 1m 00s", silent_hint(true, true)),
+            "at a minute"
+        );
         assert!(hinted);
-        assert_eq!(frame(61, true, false, &mut hinted), format!("{ERASE}Thinking… 1m 01s"), "once");
+        assert_eq!(frame(61, true, true, false, &mut hinted), format!("{ERASE}Thinking… 1m 01s"), "once");
         assert_eq!(SILENT, Duration::from_secs(60));
     }
 

@@ -101,15 +101,26 @@ pub const DECLINED: &str = "Stopped: you chose not to switch to another model.";
 /// Same-model retries before moving on, when there is somewhere to move on to.
 pub const RETRIES_BEFORE_FALLBACK: usize = 2;
 
-/// Pure — unit-tested. How many times this error is worth retrying, out of
-/// the `usual` number: once when nothing answers at the address (a server
-/// that isn't running seldom starts within seconds), else the usual.
-pub fn retries_for(error: &ModelError, usual: usize) -> usize {
+/// Retries for a refused connection: two short ones, enough for a server
+/// that is restarting (Ollama's takes a second or two).
+pub const RETRIES_WHEN_REFUSED: usize = 2;
+
+/// Pure — unit-tested. Whether the connection was refused: nothing listens
+/// at the address. Any other connect failure (a timeout, an unreachable
+/// network, TLS) is not this.
+pub fn is_refused(error: &ModelError) -> bool {
     let text = match error {
         ModelError::Retryable(text) | ModelError::Fatal(text) => text,
     };
-    if crate::provider::nothing_answers_at(text).is_some() {
-        usual.min(1)
+    crate::provider::nothing_answers_at(text).is_some()
+}
+
+/// Pure — unit-tested. How many times this error is worth retrying, out of
+/// the `usual` number: twice, quickly, when the connection was refused (a
+/// server that isn't running seldom starts within seconds), else the usual.
+pub fn retries_for(error: &ModelError, usual: usize) -> usize {
+    if is_refused(error) {
+        usual.min(RETRIES_WHEN_REFUSED)
     } else {
         usual
     }
@@ -148,10 +159,13 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_connection_is_worth_one_retry() {
+    fn a_refused_connection_is_worth_two_short_retries() {
         let refused = ModelError::Retryable(crate::provider::nothing_answers("http://localhost:11434/v1"));
         assert_eq!(classify(&refused), Failure::Transient);
-        assert_eq!((retries_for(&refused, 5), retries_for(&refused, 2), retries_for(&refused, 0)), (1, 1, 0));
+        assert_eq!((retries_for(&refused, 5), retries_for(&refused, 2), retries_for(&refused, 1), retries_for(&refused, 0)), (2, 2, 1, 0));
         assert_eq!(retries_for(&ModelError::Retryable("the model server answered 503: busy".into()), 5), 5);
+        // Any other connect failure (a timeout, an unreachable network, TLS) keeps the usual retries.
+        let timed_out = ModelError::Retryable("could not reach http://gpu:8000/v1/chat/completions: Connect error: timed out".into());
+        assert_eq!(retries_for(&timed_out, 5), 5);
     }
 }

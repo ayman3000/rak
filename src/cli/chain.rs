@@ -128,6 +128,18 @@ pub fn is_yes(typed: &str) -> bool {
     matches!(typed.trim(), "y" | "Y" | "yes" | "Yes")
 }
 
+/// Pure — unit-tested. The fallback question: what failed, and whether to
+/// carry on with `to`.
+/// When nothing answers at the address, the whole message, naming where the
+/// address came from; anything else cut to one line.
+pub fn question(failed: &str, why: &str, o: &Options, to: &str) -> String {
+    let why = match rak::provider::nothing_answers_at(why) {
+        Some(_) => super::session::name_address(why, o),
+        None => one_line(why, 120),
+    };
+    format!("{failed} failed: {why}\n  Continue with {to}? [y/n] › ")
+}
+
 /// The hook for the agent: the next provider in the chain whose key is set,
 /// asked about first in a chat.
 pub fn hook(asker: Asker, state: Rc<RefCell<State>>) -> Hook {
@@ -155,7 +167,8 @@ pub fn offer(asker: &Asker, st: &mut State, why: &str, failure: Failure) -> Offe
             // A key pressed while the request ran does not answer this.
             let _paused = super::esc::pause();
             super::term::discard_typed_ahead();
-            let question = format!("{} failed: {}\n  Continue with {to}? [y/n] › ", st.current_label, one_line(why, 120));
+            let from = st.current.as_ref().map_or(&asker.o, |current| &current.0);
+            let question = question(&st.current_label, why, from, &to);
             eprint!("{}", paint(asker.color, Style::Yellow, &question));
             asker.ui.borrow_mut().asked = true;
             let _ = std::io::stderr().flush();
@@ -194,6 +207,20 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn the_fallback_question_says_where_the_address_came_from_when_nothing_answers() {
+        let mut o = super::super::args::parse_args(Vec::new());
+        (o.provider, o.provider_flag, o.base_url, o.base_url_flag) = (None, false, Some("http://gpu:8000/v1".into()), true);
+        let down = rak::provider::nothing_answers("http://gpu:8000/v1");
+        assert_eq!(
+            question("local · qwen3", &down, &o, "openrouter · glm-5"),
+            "local · qwen3 failed: nothing answers at http://gpu:8000/v1 (given with --base-url): is the model server running there? \
+             Start it, or give the right address with --base-url.\n  Continue with openrouter · glm-5? [y/n] › "
+        );
+        let busy = format!("the model server answered 503: {}", "x".repeat(200));
+        assert!(question("a", &busy, &o, "b").starts_with(&format!("a failed: {}…", &busy[..120])), "others are cut to one line");
+    }
 
     fn provider(name: &str, key: Option<&str>) -> Provider {
         Provider {

@@ -220,11 +220,11 @@ pub fn fit(line: &str) -> String {
 }
 
 /// Pure — unit-tested. The line for a retry. When nothing answers at the
-/// address it is retried once, and the whole message comes after, so this
-/// line names the address only.
+/// address it is retried twice, quickly, and the whole message comes after,
+/// so this line names the address only.
 pub fn retry_line(attempt: usize, error: &str) -> String {
     match rak::provider::nothing_answers_at(error) {
-        Some(url) => format!("  nothing answers at {url} — trying once more…"),
+        Some(url) => format!("  nothing answers at {url} — trying again…"),
         None => format!("  retrying model call ({attempt}): {}", one_line(error, 120)),
     }
 }
@@ -314,7 +314,7 @@ mod tests {
     #[test]
     fn a_retry_after_a_refused_connection_is_one_short_line() {
         let refused = rak::provider::nothing_answers("http://host.docker.internal:11999/v1");
-        assert_eq!(super::retry_line(1, &refused), "  nothing answers at http://host.docker.internal:11999/v1 — trying once more…");
+        assert_eq!(super::retry_line(1, &refused), "  nothing answers at http://host.docker.internal:11999/v1 — trying again…");
         let busy = "the model server answered 503: busy";
         assert_eq!(super::retry_line(2, busy), "  retrying model call (2): the model server answered 503: busy");
     }

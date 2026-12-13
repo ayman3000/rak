@@ -83,6 +83,12 @@ pub trait Model {
         Err("this server can't list its models".to_string())
     }
 
+    /// `list_models` for a check nobody asked for (a chat's start): an
+    /// error when the server is slow to answer, rather than a wait.
+    fn list_models_quickly(&self) -> Result<Vec<String>, String> {
+        self.list_models()
+    }
+
     /// The model's context window in tokens, when the server says.
     fn context_window(&self) -> Option<usize> {
         None
@@ -302,8 +308,12 @@ impl OpenAICompatible {
                 }
             }
             Err(ureq::Error::Transport(t)) => {
-                let message = if t.kind() == ureq::ErrorKind::ConnectionFailed {
+                let message = if t.kind() == ureq::ErrorKind::ConnectionFailed && refused(&t) {
                     nothing_answers(&self.base_url)
+                } else if t.kind() == ureq::ErrorKind::ConnectionFailed {
+                    // A connect timeout, an unreachable network, a failed TLS handshake: say why.
+                    let why = std::error::Error::source(&t).map_or_else(|| "no answer".to_string(), |e| e.to_string());
+                    format!("could not reach {url}: {} ({why})", t.message().unwrap_or("could not connect"))
                 } else {
                     format!("could not reach {url}: {}", t.message().unwrap_or("no answer"))
                 };
@@ -375,10 +385,11 @@ impl OpenAICompatible {
         smallest_window(&request.call().ok()?.into_json().ok()?)
     }
 
-    /// The ids of the models the server offers (`GET /models`), sorted.
-    fn models(&self) -> Result<Vec<String>, String> {
+    /// The ids of the models the server offers (`GET /models`), sorted;
+    /// an error when no answer comes within `wait`.
+    fn models(&self, wait: Duration) -> Result<Vec<String>, String> {
         let url = format!("{}/models", self.base_url);
-        let mut request = self.http.get(&url).timeout(Duration::from_secs(20));
+        let mut request = self.http.get(&url).timeout(wait);
         if let Some(key) = &self.api_key {
             request = request.set("Authorization", &format!("Bearer {key}"));
         }
@@ -396,7 +407,11 @@ impl OpenAICompatible {
 
 impl Model for OpenAICompatible {
     fn list_models(&self) -> Result<Vec<String>, String> {
-        self.models()
+        self.models(Duration::from_secs(20))
+    }
+
+    fn list_models_quickly(&self) -> Result<Vec<String>, String> {
+        self.models(QUICK_LIST)
     }
 
     fn context_window(&self) -> Option<usize> {
@@ -756,15 +771,34 @@ pub fn web_page_title(body: &str) -> Option<String> {
     Some(one_line(&title, 80))
 }
 
-/// What to say when nothing listens at the address.
+/// Whether the connection was refused: nothing listens at the address. Read
+/// from the error's kind, anywhere in its chain of causes.
+pub fn refused(error: &(dyn std::error::Error + 'static)) -> bool {
+    let mut cause = Some(error);
+    while let Some(e) = cause {
+        cause = match e.downcast_ref::<std::io::Error>() {
+            Some(io) if io.kind() == std::io::ErrorKind::ConnectionRefused => return true,
+            // An io::Error's `source` skips the error it wraps.
+            Some(io) => io.get_ref().map(|inner| inner as &(dyn std::error::Error + 'static)),
+            None => e.source(),
+        };
+    }
+    false
+}
+
+/// What to say when the connection is refused: nothing listens at the
+/// address. Only a refusal says this (`nothing_answers_at` finds it).
 pub fn nothing_answers(base_url: &str) -> String {
     format!("{NOTHING_ANSWERS}{base_url}: is the model server running there? Start it, or give its address with --base-url.")
 }
 
 const NOTHING_ANSWERS: &str = "nothing answers at ";
 
-/// Pure — unit-tested. The address in a `nothing_answers` message; None for
-/// any other error.
+/// How long a check nobody asked for waits for the server's list of models.
+pub const QUICK_LIST: Duration = Duration::from_secs(3);
+
+/// Pure — unit-tested. The address in a `nothing_answers` message (a refused
+/// connection); None for any other error.
 pub fn nothing_answers_at(error: &str) -> Option<&str> {
     let rest = error.strip_prefix(NOTHING_ANSWERS)?;
     Some(rest.split_once(": ").map_or(rest, |(url, _)| url))
@@ -1092,6 +1126,35 @@ mod tests {
         assert!(nothing_answers("http://localhost:1234/v1").starts_with("nothing answers at http://localhost:1234/v1: is the"));
         assert_eq!(nothing_answers_at(&nothing_answers("http://localhost:1234/v1")), Some("http://localhost:1234/v1"));
         assert_eq!(nothing_answers_at("could not reach http://x/v1: timed out"), None);
+    }
+
+    #[test]
+    fn only_a_refused_connection_says_nothing_answers() {
+        use std::io::Write;
+        let hi = [json!({ "role": "user", "content": "hi" })];
+        // Refused: nothing listens on the port.
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let url = format!("http://{closed}/v1");
+        let err = OpenAICompatible::new(&url, None, "m").chat(&hi, &[]).unwrap_err();
+        assert!(matches!(&err, ModelError::Retryable(m) if *m == nothing_answers(&url)), "{err}");
+        // Connected, then the TLS handshake fails: another connect failure, not a refusal.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("https://{}/v1", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().map_while(Result::ok) {
+                let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n");
+            }
+        });
+        let err = OpenAICompatible::new(&url, None, "m").chat(&hi, &[]).unwrap_err();
+        let text = err.to_string();
+        assert!(matches!(err, ModelError::Retryable(_)), "{text}");
+        assert_eq!(nothing_answers_at(&text), None, "{text}");
+        assert!(text.starts_with(&format!("could not reach {url}/chat/completions: ")), "{text}");
+        // Read from the error's kind, not its text.
+        assert!(refused(&std::io::Error::from(std::io::ErrorKind::ConnectionRefused)));
+        assert!(refused(&std::io::Error::other(std::io::Error::from(std::io::ErrorKind::ConnectionRefused))), "a cause's kind counts");
+        assert!(!refused(&std::io::Error::from(std::io::ErrorKind::TimedOut)));
+        assert!(!refused(&std::io::Error::other("connection refused")));
     }
 
     #[test]

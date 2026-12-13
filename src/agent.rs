@@ -99,6 +99,17 @@ pub const REFUSAL_NOTE: &str = "Not run: the user said no to this. Do not retry 
 
 const MAX_RETRIES: usize = 5;
 const MAX_RETRY_BACKOFF: Duration = Duration::from_secs(8);
+
+/// Pure — unit-tested. How long to wait before retry number `attempt`
+/// (from 1): for a refused connection half a `base`, then one and a half;
+/// for anything else `base`, doubling, at most `MAX_RETRY_BACKOFF`.
+fn retry_delay(error: &ModelError, attempt: usize, base: Duration) -> Duration {
+    if fallback::is_refused(error) {
+        base * (2 * attempt as u32 - 1) / 2
+    } else {
+        (base * 2u32.pow(attempt as u32 - 1)).min(MAX_RETRY_BACKOFF)
+    }
+}
 /// The same call with the same result this many times in a row draws a warning…
 const LOOP_WARN: usize = 3;
 /// …and this many ends the request.
@@ -1053,7 +1064,7 @@ impl Agent {
                 Err(e) if attempt < fallback::retries_for(&e, retries) && fallback::classify(&e).retries() && !self.stop.requested() => {
                     attempt += 1;
                     (self.on_event)(&Event::Retrying { attempt, error: &e.to_string() });
-                    std::thread::sleep((self.retry_base * 2u32.pow(attempt as u32 - 1)).min(MAX_RETRY_BACKOFF));
+                    std::thread::sleep(retry_delay(&e, attempt, self.retry_base));
                 }
                 Err(e) => return Err(e),
             }
@@ -2392,10 +2403,11 @@ mod tests {
         assert_eq!(s.seen.borrow().len(), 1);
     }
 
-    #[test]
-    fn a_refused_connection_is_retried_once() {
-        let refused = || Err(ModelError::Retryable(crate::provider::nothing_answers("http://localhost:11434/v1")));
-        let mut s = setup("refused", vec![refused(), refused(), refused(), Ok(text("never"))], 10);
+    /// How many calls go out and how many retry lines come, for a model
+    /// that fails with `error` every time.
+    fn calls_and_retries(label: &str, error: &str) -> (usize, usize) {
+        let failing = || Err(ModelError::Retryable(error.to_string()));
+        let mut s = setup(label, (0..10).map(|_| failing()).collect(), 10);
         let retries = Rc::new(RefCell::new(0));
         let sink = retries.clone();
         s.agent.on_event(move |event| {
@@ -2404,7 +2416,27 @@ mod tests {
             }
         });
         assert!(matches!(s.agent.run("go").outcome, Outcome::Failed(_)));
-        assert_eq!((s.seen.borrow().len(), *retries.borrow()), (2, 1), "one call and one retry");
+        let calls = s.seen.borrow().len();
+        let retries = *retries.borrow();
+        (calls, retries)
+    }
+
+    #[test]
+    fn a_refused_connection_is_retried_twice_and_other_connect_failures_as_before() {
+        let refused = crate::provider::nothing_answers("http://localhost:11434/v1");
+        assert_eq!(calls_and_retries("refused", &refused), (3, 2), "one call and two short retries");
+        let timed_out = "could not reach http://gpu:8000/v1/chat/completions: Connect error: timed out";
+        assert_eq!(calls_and_retries("timed-out", timed_out), (MAX_RETRIES + 1, MAX_RETRIES), "the usual retries");
+    }
+
+    #[test]
+    fn a_refused_connection_waits_half_a_second_then_one_and_a_half() {
+        let second = Duration::from_secs(1);
+        let refused = ModelError::Retryable(crate::provider::nothing_answers("http://localhost:11434/v1"));
+        assert_eq!((retry_delay(&refused, 1, second), retry_delay(&refused, 2, second)), (second / 2, second * 3 / 2));
+        let busy = ModelError::Retryable("the model server answered 503: busy".into());
+        let waits: Vec<Duration> = (1..=5).map(|n| retry_delay(&busy, n, second)).collect();
+        assert_eq!(waits, [1, 2, 4, 8, 8].map(Duration::from_secs), "as before: doubling, at most 8 s");
     }
 
     #[test]

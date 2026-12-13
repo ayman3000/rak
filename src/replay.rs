@@ -87,6 +87,10 @@ impl Model for Recording {
     fn list_models(&self) -> Result<Vec<String>, String> {
         self.inner.list_models()
     }
+
+    fn list_models_quickly(&self) -> Result<Vec<String>, String> {
+        self.inner.list_models_quickly()
+    }
     fn context_window(&self) -> Option<usize> {
         self.inner.context_window()
     }

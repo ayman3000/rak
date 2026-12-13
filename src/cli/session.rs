@@ -1648,9 +1648,10 @@ fn is_listed(model: &str, listed: &[String]) -> bool {
 }
 
 /// The server's models, when it lists some that can chat and `model` isn't
-/// one of them. None when it is, or the list can't be had.
+/// one of them. None when it is, or the list can't be had within a few
+/// seconds (`QUICK_LIST`): a slow server is not checked, not waited on.
 pub fn unlisted(lister: &dyn Model, model: &str) -> Option<Vec<String>> {
-    let listed = lister.list_models().ok()?;
+    let listed = lister.list_models_quickly().ok()?;
     let can_chat = listed.iter().any(|m| !m.to_lowercase().contains("embed"));
     (can_chat && !is_listed(model, &listed)).then_some(listed)
 }
@@ -1690,7 +1691,7 @@ fn listed_suggestion_only(s: &Session, problem: &str) -> String {
     if !is_unknown_model(problem) || !problem.contains(" Try ") {
         return problem.to_string();
     }
-    let listed = make_provider(&s.o, &s.backend, "", &s.stop).list_models().unwrap_or_default();
+    let listed = make_provider(&s.o, &s.backend, "", &s.stop).list_models_quickly().unwrap_or_default();
     only_listed_suggestion(problem, &listed)
 }
 
@@ -2138,6 +2139,21 @@ mod tests {
         assert_eq!(super::unlisted(&OpenAICompatible::new("http://127.0.0.1:9/v1", None, ""), "anything"), None);
         let embeddings_only = fake_models_server(&["nomic-embed-text:latest"]);
         assert_eq!(super::unlisted(&OpenAICompatible::new(&embeddings_only, None, ""), "anything"), None);
+    }
+
+    #[test]
+    fn a_stalled_server_delays_the_chat_start_check_by_a_few_seconds_at_most() {
+        // Accepts the connection and never answers.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let held: Vec<_> = listener.incoming().map_while(Result::ok).collect();
+            drop(held);
+        });
+        let started = std::time::Instant::now();
+        assert_eq!(super::unlisted(&OpenAICompatible::new(&url, None, ""), "anything"), None, "no answer: no check");
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(4), "{took:?}");
     }
 
     #[test]
