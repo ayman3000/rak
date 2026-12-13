@@ -208,7 +208,7 @@ pub fn question(name: &str, args: &Value, server: Option<&str>) -> String {
         }
         _ => describe(name, args),
     };
-    format!("? allow {what}\n  [y]es  [n]o  [a]lways for {name}{scope}  [A] everything this session › ")
+    format!("? allow {what}\n  [y]es  [n]o  [a]lways for {name}{scope}  [A] everything this session (then Enter) › ")
 }
 
 /// run_terminal's command, line by line, then its keys on one line.
@@ -593,6 +593,12 @@ mod tests {
         // A chat saved before this, or a damaged entry, allows nothing.
         assert_eq!(Granted::from_json(&Value::Null), Granted::default());
         assert_eq!(Granted::from_json(&json!({ "everything": "yes", "tools": "edit_file" })), Granted::default());
+    }
+
+    #[test]
+    fn the_question_says_its_answer_ends_with_enter() {
+        let asked = question("run_shell", &json!({ "command": "ls" }), None);
+        assert!(asked.ends_with("\n  [y]es  [n]o  [a]lways for run_shell  [A] everything this session (then Enter) › "), "{asked}");
     }
 
     #[test]
