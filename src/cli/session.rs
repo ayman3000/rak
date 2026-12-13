@@ -587,7 +587,7 @@ pub fn run(mut o: Options) -> i32 {
             name
         }
         None => {
-            eprintln!("{NOT_SET_UP}");
+            eprintln!("{}", no_model_message(&o));
             std::process::exit(2);
         }
     };
@@ -957,7 +957,8 @@ pub fn run(mut o: Options) -> i32 {
     agent.on_approval(approval::prompter(asking));
 
     // What the agent does is shown on the phone too, while one follows.
-    let mut report = output::reporter(log.clone(), ui.clone());
+    let named = o.clone();
+    let mut report = output::reporter(log.clone(), ui.clone(), move |why: &str| name_address(why, &named));
     let mirror = remote.clone();
     agent.on_event(move |event: &rak::agent::Event<'_>| {
         report(event);
@@ -1270,9 +1271,11 @@ impl rak::delegate::Host for Helpers {
             rak::delegate::Step::FellBack { to, why, failure } => {
                 let mut ui = self.ui.borrow_mut();
                 let asked = std::mem::take(&mut ui.asked);
-                for (i, line) in output::fallback_note(to, why, failure, asked).iter().enumerate() {
+                let lines = output::fallback_note(to, why, failure, asked, &|why| name_address(why, &self.o));
+                for (i, (line, may_cut)) in lines.iter().enumerate() {
                     let (style, mark) = if i == 0 { (Style::Yellow, format!("    ↪ {tag}")) } else { (Style::Dim, "      ".to_string()) };
-                    ui.progress(Some(style), &output::fit(&format!("{mark}{line}")));
+                    let line = format!("{mark}{line}");
+                    ui.progress(Some(style), &if *may_cut { output::fit(&line) } else { line });
                 }
             }
         }
@@ -1691,8 +1694,16 @@ fn listed_suggestion_only(s: &Session, problem: &str) -> String {
     if !is_unknown_model(problem) || !problem.contains(" Try ") {
         return problem.to_string();
     }
-    let listed = make_provider(&s.o, &s.backend, "", &s.stop).list_models_quickly().unwrap_or_default();
-    only_listed_suggestion(problem, &listed)
+    keep_listed_suggestion(problem, make_provider(&s.o, &s.backend, "", &s.stop).list_models_quickly())
+}
+
+/// Pure — unit-tested. `only_listed_suggestion`, when the server listed its
+/// models; when it couldn't, its suggestion is kept.
+fn keep_listed_suggestion(problem: &str, listed: Result<Vec<String>, String>) -> String {
+    match listed {
+        Ok(listed) => only_listed_suggestion(problem, &listed),
+        Err(_) => problem.to_string(),
+    }
 }
 
 /// Pure — unit-tested. A missing model's error without the server's own
@@ -1715,12 +1726,17 @@ fn is_unknown_model(problem: &str) -> bool {
             .any(|sign| lower.contains(sign))
 }
 
-/// Pure — unit-tested. When nothing answers at the model server's address:
-/// where that address came from (--base-url, RAK_BASE_URL, OLLAMA_HOST, or a
-/// provider's built-in one) and what to do about it. Any other problem, or an
-/// address that came from none of those, is left as it is.
+/// Pure — unit-tested. When nothing answers at the model server's address,
+/// or no connection to it can be made: where that address came from
+/// (--base-url, RAK_BASE_URL, OLLAMA_HOST, or a provider's built-in one) and
+/// what to do about it. Any other problem, or an address that came from none
+/// of those, is left as it is.
 pub fn name_address(problem: &str, o: &Options) -> String {
-    let Some(url) = rak::provider::nothing_answers_at(problem) else { return problem.to_string() };
+    let (url, cannot_connect) = match (rak::provider::nothing_answers_at(problem), rak::provider::cannot_connect_at(problem)) {
+        (Some(url), _) => (url, None),
+        (None, Some((url, why))) => (url, Some(why)),
+        (None, None) => return problem.to_string(),
+    };
     let same = |other: &str| other.trim_end_matches('/') == url.trim_end_matches('/');
     let given = o.base_url.as_deref().filter(|b| same(b) && (o.base_url_flag || !o.provider_flag));
     let ollama_host = o.ollama_host.as_deref().filter(|h| providers::ollama_host_url(h).is_some_and(|h| same(&h)));
@@ -1746,8 +1762,29 @@ pub fn name_address(problem: &str, o: &Options) -> String {
     } else {
         return problem.to_string();
     };
-    format!("nothing answers at {url} ({from}): is {what}? Start it, or {next}")
+    match cannot_connect {
+        None => format!("nothing answers at {url} ({from}): is {what}? Start it, or {next}"),
+        Some(why) if ollama_host.is_some() && given.is_none() => format!(
+            "could not reach {url} ({from}): {why}. Is that machine on, and Ollama listening on the network there \
+             (OLLAMA_HOST=0.0.0.0 on it)? Or {next}"
+        ),
+        Some(why) => format!("could not reach {url} ({from}): {why}. Is {what}, and reachable from here? Start it, or {next}"),
+    }
 }
+
+/// Pure — unit-tested. What a one-off run with no model says: set up, when
+/// nothing is; otherwise (a provider or address given or saved, a model saved
+/// for another) name a model for this server.
+fn no_model_message(o: &Options) -> &'static str {
+    let nothing_set_up = o.model.is_none() && o.provider.is_none() && o.base_url.is_none();
+    if nothing_set_up && !o.provider_flag && !o.base_url_flag {
+        NOT_SET_UP
+    } else {
+        NO_MODEL_FOR_SERVER
+    }
+}
+
+const NO_MODEL_FOR_SERVER: &str = "rak: no model named for that server: name one with -m NAME.";
 
 /// a model name the provider doesn't know says how to see the right names.
 pub fn with_next_step(problem: &str, chat: bool) -> String {
@@ -2051,6 +2088,32 @@ mod tests {
     }
 
     #[test]
+    fn with_no_model_only_a_run_with_nothing_set_up_is_told_to_set_up() {
+        let mut o = options(None, false, None, false);
+        o.model = None;
+        assert_eq!(no_model_message(&o), NOT_SET_UP);
+        // Set up (a model saved) but another server given: name a model for it.
+        let mut o = options(None, false, Some("http://localhost:9/v1"), true);
+        o.model = Some("kimi-k2.6:cloud".into());
+        assert_eq!(no_model_message(&o), NO_MODEL_FOR_SERVER);
+        let mut o = options(Some("openrouter"), true, None, false);
+        o.model = None;
+        assert_eq!(no_model_message(&o), NO_MODEL_FOR_SERVER);
+        // RAK_PROVIDER set, no model: not "isn't set up".
+        let mut o = options(Some("ollama"), false, None, false);
+        o.model = None;
+        assert_eq!(no_model_message(&o), NO_MODEL_FOR_SERVER);
+        assert!(NO_MODEL_FOR_SERVER.contains("-m NAME"));
+    }
+
+    #[test]
+    fn a_failed_model_list_keeps_the_servers_suggestion() {
+        let problem = "the model server answered 404: model 'kimi' not found. Try kimi-k2.6:cloud.";
+        assert_eq!(keep_listed_suggestion(problem, Err("401".into())), problem);
+        assert_eq!(keep_listed_suggestion(problem, Ok(vec![])), "the model server answered 404: model 'kimi' not found.");
+    }
+
+    #[test]
     fn nothing_answering_says_where_the_address_came_from_and_what_to_do() {
         let down = |url: &str| rak::provider::nothing_answers(url);
         // Ollama's built-in address: start it, or point at another machine.
@@ -2087,6 +2150,25 @@ mod tests {
             "nothing answers at http://gpu:8000/v1 (from RAK_BASE_URL): is the model server running there? \
              Start it, or change RAK_BASE_URL (`rak settings` changes it; it may also be set in the environment)."
         );
+        // A connection that never succeeds (a timeout, an unreachable network):
+        // the same, with why, and that the machine must be reachable.
+        let timed_out = |url: &str| rak::provider::cannot_connect(url, "connection timed out");
+        let mut o = options(None, false, None, false);
+        o.ollama_host = Some("10.255.255.1:11434".into());
+        assert_eq!(
+            name_address(&timed_out("http://10.255.255.1:11434/v1"), &o),
+            "could not reach http://10.255.255.1:11434/v1 (from OLLAMA_HOST=10.255.255.1:11434): connection timed out. \
+             Is that machine on, and Ollama listening on the network there (OLLAMA_HOST=0.0.0.0 on it)? \
+             Or set OLLAMA_HOST to the host:port where it runs."
+        );
+        let o = options(None, false, Some("http://gpu:8000/v1"), true);
+        assert_eq!(
+            name_address(&timed_out("http://gpu:8000/v1"), &o),
+            "could not reach http://gpu:8000/v1 (given with --base-url): connection timed out. \
+             Is the model server running there, and reachable from here? Start it, or give the right address with --base-url."
+        );
+        let unplaced = timed_out("http://elsewhere:9/v1");
+        assert_eq!(name_address(&unplaced, &o), unplaced, "already says what to do");
         // An address rak can't place, and any other error: left as they are.
         let unknown = down("http://elsewhere:9/v1");
         assert_eq!(name_address(&unknown, &o), unknown);

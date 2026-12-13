@@ -211,7 +211,7 @@ pub struct OpenAICompatible {
 
 impl OpenAICompatible {
     pub fn new(base_url: &str, api_key: Option<String>, model: &str) -> Self {
-        let http = crate::http::builder().timeout_connect(Duration::from_secs(30)).timeout_read(Duration::from_secs(60)).build();
+        let http = short_requests(SHORT_CONNECT);
         OpenAICompatible {
             stall_base: crate::stall::base_for(base_url, false),
             clients: Default::default(),
@@ -294,7 +294,13 @@ impl OpenAICompatible {
             request = request.set("Authorization", &format!("Bearer {key}"));
         }
         match request.send_json(body) {
-            Ok(response) => Ok(response),
+            Ok(response) => {
+                // Reachable now: the questions skipped at the start may be asked again.
+                if let Ok(mut seen) = unreachable().lock() {
+                    seen.remove(self.root());
+                }
+                Ok(response)
+            }
             Err(ureq::Error::Status(code, response)) => {
                 let text = response.into_string().unwrap_or_default();
                 let message = match web_page_title(&text) {
@@ -312,8 +318,13 @@ impl OpenAICompatible {
                     nothing_answers(&self.base_url)
                 } else if t.kind() == ureq::ErrorKind::ConnectionFailed {
                     // A connect timeout, an unreachable network, a failed TLS handshake: say why.
-                    let why = std::error::Error::source(&t).map_or_else(|| "no answer".to_string(), |e| e.to_string());
-                    format!("could not reach {url}: {} ({why})", t.message().unwrap_or("could not connect"))
+                    let why = match (t.message().filter(|m| *m != "Connect error"), std::error::Error::source(&t)) {
+                        (Some(m), Some(cause)) => format!("{m}: {cause}"),
+                        (None, Some(cause)) => cause.to_string(),
+                        (Some(m), None) => m.to_string(),
+                        (None, None) => "no connection".to_string(),
+                    };
+                    cannot_connect(&self.base_url, &why)
                 } else {
                     format!("could not reach {url}: {}", t.message().unwrap_or("no answer"))
                 };
@@ -336,7 +347,34 @@ impl OpenAICompatible {
         if let Some(key) = &self.api_key {
             request = request.set("Authorization", &format!("Bearer {key}"));
         }
-        request.send_json(json!({ "model": self.model })).ok()?.into_json().ok()
+        self.ask(request, Some(json!({ "model": self.model })))
+    }
+
+    /// A short request nobody asked for (a window probe, the model's
+    /// details): not sent when an earlier one could not connect to this
+    /// server, and None on any failure.
+    /// `body`: sent as JSON (a POST); None for a GET. Its answer, as JSON.
+    fn ask(&self, request: ureq::Request, body: Option<Value>) -> Option<Value> {
+        if unreachable().lock().is_ok_and(|seen| seen.contains(self.root())) {
+            return None;
+        }
+        let result = match body {
+            Some(body) => request.send_json(body),
+            None => request.call(),
+        };
+        if let Err(error) = &result {
+            self.note_if_unreachable(error);
+        }
+        result.ok()?.into_json().ok()
+    }
+
+    /// Remembers the server as unreachable when no connection was made.
+    fn note_if_unreachable(&self, error: &ureq::Error) {
+        if never_connected(error) {
+            if let Ok(mut seen) = unreachable().lock() {
+                seen.insert(self.root().to_string());
+            }
+        }
     }
 
     /// The server's address without `/v1`: where Ollama's, llama.cpp's and
@@ -351,7 +389,7 @@ impl OpenAICompatible {
         if let Some(key) = &self.api_key {
             request = request.set("Authorization", &format!("Bearer {key}"));
         }
-        request.call().ok()?.into_json().ok()
+        self.ask(request, None)
     }
 
     /// The window a local or self-hosted server runs, and which kind of
@@ -382,7 +420,7 @@ impl OpenAICompatible {
         if let Some(key) = &self.api_key {
             request = request.set("Authorization", &format!("Bearer {key}"));
         }
-        smallest_window(&request.call().ok()?.into_json().ok()?)
+        smallest_window(&self.ask(request, None)?)
     }
 
     /// The ids of the models the server offers (`GET /models`), sorted;
@@ -393,7 +431,12 @@ impl OpenAICompatible {
         if let Some(key) = &self.api_key {
             request = request.set("Authorization", &format!("Bearer {key}"));
         }
-        let body: Value = match request.call() {
+        // Asked even when a probe could not connect: someone may be waiting for the list.
+        let result = request.call();
+        if let Err(error) = &result {
+            self.note_if_unreachable(error);
+        }
+        let body: Value = match result {
             Ok(response) => response.into_json().map_err(|e| format!("unreadable reply from {url}: {e}"))?,
             Err(ureq::Error::Status(code, _)) => return Err(format!("{url} answered {code}")),
             Err(ureq::Error::Transport(t)) => return Err(format!("could not reach {url}: {t}")),
@@ -794,6 +837,51 @@ pub fn nothing_answers(base_url: &str) -> String {
 
 const NOTHING_ANSWERS: &str = "nothing answers at ";
 
+/// What to say when no connection is made and it wasn't refused: a timeout,
+/// an unreachable network, a failed TLS handshake. `why` is the system's
+/// reason. `cannot_connect_at` finds it.
+pub fn cannot_connect(base_url: &str, why: &str) -> String {
+    format!("{CANNOT_CONNECT}{base_url}: {why}. {CANNOT_CONNECT_NEXT}")
+}
+
+const CANNOT_CONNECT: &str = "could not reach ";
+pub const CANNOT_CONNECT_NEXT: &str =
+    "Is the model server running there, and reachable from here? Start it, or give its address with --base-url.";
+
+/// Pure — unit-tested. The address and the reason in a `cannot_connect`
+/// message; None for any other error.
+pub fn cannot_connect_at(error: &str) -> Option<(&str, &str)> {
+    let rest = error.strip_prefix(CANNOT_CONNECT)?.strip_suffix(CANNOT_CONNECT_NEXT)?.strip_suffix(". ")?;
+    rest.split_once(": ")
+}
+
+/// How long a short request (a model list, a window probe) waits for its
+/// connection. A reachable server connects in well under a second; an
+/// address that drops packets would otherwise hold up the start for 30 s
+/// per request.
+pub const SHORT_CONNECT: Duration = Duration::from_secs(3);
+
+/// The client for short requests.
+fn short_requests(connect: Duration) -> ureq::Agent {
+    crate::http::builder().timeout_connect(connect).timeout_read(Duration::from_secs(60)).build()
+}
+
+/// Servers (by root address) a short request could not connect to, for a
+/// reason other than a refusal: the other start-up questions to them are not
+/// asked, so the start waits for one connection at most.
+fn unreachable() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static SEEN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    SEEN.get_or_init(Default::default)
+}
+
+/// Whether a short request's error means no connection could be made, slowly.
+fn never_connected(error: &ureq::Error) -> bool {
+    match error {
+        ureq::Error::Transport(t) => (t.kind() == ureq::ErrorKind::ConnectionFailed && !refused(t)) || t.kind() == ureq::ErrorKind::Dns,
+        ureq::Error::Status(..) => false,
+    }
+}
+
 /// How long a check nobody asked for waits for the server's list of models.
 pub const QUICK_LIST: Duration = Duration::from_secs(3);
 
@@ -1149,12 +1237,57 @@ mod tests {
         let text = err.to_string();
         assert!(matches!(err, ModelError::Retryable(_)), "{text}");
         assert_eq!(nothing_answers_at(&text), None, "{text}");
-        assert!(text.starts_with(&format!("could not reach {url}/chat/completions: ")), "{text}");
+        assert_eq!(cannot_connect_at(&text).map(|(at, _)| at), Some(url.as_str()), "{text}");
+        assert!(text.ends_with(CANNOT_CONNECT_NEXT), "says what to do: {text}");
         // Read from the error's kind, not its text.
         assert!(refused(&std::io::Error::from(std::io::ErrorKind::ConnectionRefused)));
         assert!(refused(&std::io::Error::other(std::io::Error::from(std::io::ErrorKind::ConnectionRefused))), "a cause's kind counts");
         assert!(!refused(&std::io::Error::from(std::io::ErrorKind::TimedOut)));
         assert!(!refused(&std::io::Error::other("connection refused")));
+    }
+
+    #[test]
+    fn a_connection_that_never_succeeds_says_why_and_what_to_do() {
+        let text = cannot_connect("http://10.255.255.1:11434/v1", "connection timed out");
+        assert_eq!(
+            text,
+            "could not reach http://10.255.255.1:11434/v1: connection timed out. \
+             Is the model server running there, and reachable from here? Start it, or give its address with --base-url."
+        );
+        assert_eq!(cannot_connect_at(&text), Some(("http://10.255.255.1:11434/v1", "connection timed out")));
+        assert_eq!(nothing_answers_at(&text), None, "not a refusal");
+        assert_eq!(cannot_connect_at("could not reach http://x/v1: timed out"), None, "other errors are not this");
+        assert_eq!(cannot_connect_at(&nothing_answers("http://x/v1")), None);
+    }
+
+    /// A listening socket whose queue of connections is full, so a new
+    /// connection waits and times out, as with an address that drops packets.
+    /// None where the system takes every connection anyway.
+    fn black_hole() -> Option<(std::net::TcpListener, Vec<std::net::TcpStream>)> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").ok()?;
+        let at = listener.local_addr().ok()?;
+        let mut held = Vec::new();
+        for _ in 0..2000 {
+            match std::net::TcpStream::connect_timeout(&at, Duration::from_millis(200)) {
+                Ok(stream) => held.push(stream),
+                Err(_) => return Some((listener, held)),
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn an_address_that_never_connects_holds_up_the_start_for_one_short_wait_only() {
+        let Some((listener, _held)) = black_hole() else { return };
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let mut p = OpenAICompatible::new(&url, None, "qwen3");
+        p.http = short_requests(Duration::from_millis(500));
+        let started = std::time::Instant::now();
+        assert_eq!(p.context_window(), None);
+        assert_eq!(p.sees_images(), None);
+        // Six requests at half a second each without the memory of the first failure.
+        assert!(started.elapsed() < Duration::from_millis(1500), "took {:?}", started.elapsed());
+        assert!(SHORT_CONNECT <= Duration::from_secs(3), "a few seconds at most");
     }
 
     #[test]

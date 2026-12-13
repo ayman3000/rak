@@ -126,10 +126,12 @@ pub fn rows(
                 None => middle.push(Row { index, note: format!("{} — no API key: you sign in in your browser", p.label), dim: false }),
             },
             None if up(p) => {
-                let at = ollama_at.filter(|_| p.name == "ollama");
+                // OLLAMA_HOST naming this machine is said as when it is unset.
+                let here = |at: &&str| ["localhost:", "127.0.0.1:", "[::1]:"].iter().any(|h| at.starts_with(h));
+                let at = ollama_at.filter(|at| p.name == "ollama" && !here(at));
                 let note = match at {
                     Some(at) => format!("Ollama — running at {at}"),
-                    None => format!("{} — running on this computer, no key needed", p.label),
+                    None => format!("{} — running, no key needed", p.label),
                 };
                 first.push(Row { index, note, dim: false })
             }
@@ -579,6 +581,11 @@ mod tests {
         let at = |rows: &[Row]| rows.iter().find(|r| providers[r.index].name == "ollama").expect("an ollama row").note.clone();
         let up = |p: &Provider| p.name == "ollama";
         assert_eq!(at(&rows(providers, &up, &none, Some("box:11434"))), "Ollama — running at box:11434");
+        // OLLAMA_HOST naming this machine: the same as unset, and whole at 80 columns.
+        let here = at(&rows(providers, &up, &none, None));
+        assert_eq!(here, format!("{} — running, no key needed", providers.iter().find(|p| p.name == "ollama").unwrap().label));
+        assert_eq!(at(&rows(providers, &up, &none, Some("localhost:11434"))), here);
+        assert_eq!(at(&rows(providers, &up, &none, Some("127.0.0.1:11434"))), here);
         let down = |_: &Provider| false;
         let note = at(&rows(providers, &down, &none, None));
         assert_eq!(note, "Ollama — not running; elsewhere? set OLLAMA_HOST=host:port");

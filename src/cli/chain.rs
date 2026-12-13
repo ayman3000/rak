@@ -130,13 +130,11 @@ pub fn is_yes(typed: &str) -> bool {
 
 /// Pure — unit-tested. The fallback question: what failed, and whether to
 /// carry on with `to`.
-/// When nothing answers at the address, the whole message, naming where the
+/// When nothing answers at the address, or no connection is made, the whole message, naming where the
 /// address came from; anything else cut to one line.
 pub fn question(failed: &str, why: &str, o: &Options, to: &str) -> String {
-    let why = match rak::provider::nothing_answers_at(why) {
-        Some(_) => super::session::name_address(why, o),
-        None => one_line(why, 120),
-    };
+    let at_an_address = rak::provider::nothing_answers_at(why).is_some() || rak::provider::cannot_connect_at(why).is_some();
+    let why = if at_an_address { super::session::name_address(why, o) } else { one_line(why, 120) };
     format!("{failed} failed: {why}\n  Continue with {to}? [y/n] › ")
 }
 
@@ -217,6 +215,13 @@ mod tests {
             question("local · qwen3", &down, &o, "openrouter · glm-5"),
             "local · qwen3 failed: nothing answers at http://gpu:8000/v1 (given with --base-url): is the model server running there? \
              Start it, or give the right address with --base-url.\n  Continue with openrouter · glm-5? [y/n] › "
+        );
+        let timed_out = rak::provider::cannot_connect("http://gpu:8000/v1", "connection timed out");
+        assert_eq!(
+            question("local · qwen3", &timed_out, &o, "openrouter · glm-5"),
+            "local · qwen3 failed: could not reach http://gpu:8000/v1 (given with --base-url): connection timed out. \
+             Is the model server running there, and reachable from here? Start it, or give the right address with --base-url.\
+             \n  Continue with openrouter · glm-5? [y/n] › "
         );
         let busy = format!("the model server answered 503: {}", "x".repeat(200));
         assert!(question("a", &busy, &o, "b").starts_with(&format!("a failed: {}…", &busy[..120])), "others are cut to one line");

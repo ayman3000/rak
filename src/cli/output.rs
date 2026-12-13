@@ -79,15 +79,25 @@ pub fn describe(name: &str, args: &Value) -> String {
 /// Pure — unit-tested. The lines shown when rak moves to another model:
 /// what happens now, short enough not to be cut, then the error on its own
 /// line, unless the person was just asked with that error in the question.
-pub fn fallback_note(to: &str, why: &str, failure: rak::fallback::Failure, asked: bool) -> Vec<String> {
+/// Each line comes with whether it may be cut to the terminal's width: when
+/// nothing answers at the address, or no connection is made, the error is
+/// whole, with `explain`'s words on where the address came from.
+pub fn fallback_note(
+    to: &str,
+    why: &str,
+    failure: rak::fallback::Failure,
+    asked: bool,
+    explain: &dyn Fn(&str) -> String,
+) -> Vec<(String, bool)> {
     use rak::fallback::Failure;
     let now = match failure {
         Failure::Midway => format!("doing this step again with {to}"),
         _ => format!("now using {to}"),
     };
-    let mut lines = vec![now];
+    let mut lines = vec![(now, true)];
+    let at_an_address = rak::provider::nothing_answers_at(why).is_some() || rak::provider::cannot_connect_at(why).is_some();
     if !asked {
-        lines.push(one_line(why, 200));
+        lines.push(if at_an_address { (explain(why), false) } else { (one_line(why, 200), true) });
     }
     lines
 }
@@ -223,14 +233,19 @@ pub fn fit(line: &str) -> String {
 /// address it is retried twice, quickly, and the whole message comes after,
 /// so this line names the address only.
 pub fn retry_line(attempt: usize, error: &str) -> String {
-    match rak::provider::nothing_answers_at(error) {
-        Some(url) => format!("  nothing answers at {url} — trying again…"),
+    if let Some(url) = rak::provider::nothing_answers_at(error) {
+        return format!("  nothing answers at {url} — trying again…");
+    }
+    match rak::provider::cannot_connect_at(error) {
+        Some((url, why)) => format!("  could not reach {url} ({why}) — trying again ({attempt})…"),
         None => format!("  retrying model call ({attempt}): {}", one_line(error, 120)),
     }
 }
 
 /// What the agent's events do: written to the log, and shown.
-pub fn reporter(log: Log, ui: Rc<RefCell<Ui>>) -> impl for<'a> FnMut(&Event<'a>) {
+/// `explain`: where the model server's address came from, for an error that
+/// says nothing answers there (`session::name_address`).
+pub fn reporter(log: Log, ui: Rc<RefCell<Ui>>, explain: impl Fn(&str) -> String) -> impl for<'a> FnMut(&Event<'a>) {
     move |event| {
         let mut ui = ui.borrow_mut();
         // Whatever comes next is shown where the `Thinking…` line was.
@@ -283,9 +298,10 @@ pub fn reporter(log: Log, ui: Rc<RefCell<Ui>>) -> impl for<'a> FnMut(&Event<'a>)
                 log.write(json!({ "event": "fallback", "to": to, "error": why, "reason": format!("{failure:?}") }));
                 ui.end_line();
                 let asked = std::mem::take(&mut ui.asked);
-                for (i, line) in fallback_note(to, why, *failure, asked).iter().enumerate() {
+                for (i, (line, may_cut)) in fallback_note(to, why, *failure, asked, &explain).iter().enumerate() {
                     let (style, mark) = if i == 0 { (Style::Yellow, "↪ ") } else { (Style::Dim, "  ") };
-                    ui.progress(Some(style), &fit(&format!("{mark}{line}")));
+                    let line = format!("{mark}{line}");
+                    ui.progress(Some(style), &if *may_cut { fit(&line) } else { line });
                 }
             }
         }
@@ -315,6 +331,11 @@ mod tests {
     fn a_retry_after_a_refused_connection_is_one_short_line() {
         let refused = rak::provider::nothing_answers("http://host.docker.internal:11999/v1");
         assert_eq!(super::retry_line(1, &refused), "  nothing answers at http://host.docker.internal:11999/v1 — trying again…");
+        let timed_out = rak::provider::cannot_connect("http://10.255.255.1:11434/v1", "connection timed out");
+        assert_eq!(
+            super::retry_line(3, &timed_out),
+            "  could not reach http://10.255.255.1:11434/v1 (connection timed out) — trying again (3)…"
+        );
         let busy = "the model server answered 503: busy";
         assert_eq!(super::retry_line(2, busy), "  retrying model call (2): the model server answered 503: busy");
     }
@@ -371,17 +392,31 @@ mod tests {
         assert_eq!(relative_to("/home/a/rak", "/home/a/rakish/x.rs"), "/home/a/rakish/x.rs", "a folder that only starts the same");
         assert_eq!(relative_to("/home/a/rak", "/etc/hosts"), "/etc/hosts");
         use rak::fallback::Failure;
+        let same = |why: &str| why.to_string();
+        let cut = |line: &str| (line.to_string(), true);
         assert_eq!(
-            fallback_note("anthropic · claude-haiku-5-5", "the model server answered 503: busy", Failure::Transient, false),
-            ["now using anthropic · claude-haiku-5-5", "the model server answered 503: busy"],
+            fallback_note("anthropic · claude-haiku-5-5", "the model server answered 503: busy", Failure::Transient, false, &same),
+            [cut("now using anthropic · claude-haiku-5-5"), cut("the model server answered 503: busy")],
             "what happens now on its own line, so a long error never cuts it"
         );
-        assert_eq!(fallback_note("x · y", "connection reset", Failure::Midway, false)[0], "doing this step again with x · y");
+        assert_eq!(fallback_note("x · y", "connection reset", Failure::Midway, false, &same)[0], cut("doing this step again with x · y"));
         assert_eq!(
-            fallback_note("x · y", "answered 401: bad key", Failure::Config, true),
-            ["now using x · y"],
+            fallback_note("x · y", "answered 401: bad key", Failure::Config, true, &same),
+            [cut("now using x · y")],
             "the question showed the error"
         );
+        // Nothing answers, or no connection: the whole message, naming where
+        // the address came from, never cut to the terminal's width.
+        let named = |why: &str| format!("{why} (named)");
+        for down in [
+            rak::provider::nothing_answers("http://localhost:9/v1"),
+            rak::provider::cannot_connect("http://10.255.255.1:11434/v1", "connection timed out"),
+        ] {
+            assert_eq!(
+                fallback_note("ollama · kimi-k2.6:cloud", &down, Failure::Transient, false, &named),
+                [cut("now using ollama · kimi-k2.6:cloud"), (format!("{down} (named)"), false)]
+            );
+        }
         assert_eq!(
             (plural(1, "turn"), plural(2, "turn"), plural(0, "tool call")),
             ("1 turn".into(), "2 turns".into(), "0 tool calls".into())
