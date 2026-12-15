@@ -46,7 +46,10 @@ Helper 1 found 3 dead links: …                    ← the model's short report
 - Under the prompt, while any run: `2 helpers working · /helpers`.
 - If the person is typing when a helper finishes, nothing interrupts them. A
   dim line appears above the prompt, `● a background helper finished; its answer
-  goes with your next message`, and the result goes to the model together with what they send.
+  goes with your next message, or by itself if you clear the line` (several:
+  `● N background helpers ended; their answers go with your next message, or by themselves if you clear the line`),
+  and the result goes to the model together with what they send; if they
+  clear the line instead, it is delivered by itself.
 - `/helpers` lists them; `/helpers stop 1` or `/helpers stop all` stops them.
 - Esc / Ctrl-C during a reply stops that reply only, never a background helper.
 - Quitting (Ctrl-D, `/exit`) with helpers running asks once:

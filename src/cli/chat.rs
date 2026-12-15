@@ -477,9 +477,12 @@ pub fn join_extra(a: Option<String>, b: Option<String>) -> Option<String> {
 pub fn news_from(seen: usize, count: usize, waiting: usize, now: usize) -> (super::editor::News, usize, usize) {
     let note = (waiting > seen).then(|| {
         if waiting == 1 {
-            "● a background helper finished; its answer goes with your next message".to_string()
+            "● a background helper finished; its answer goes with your next message, or by itself if you clear the line".to_string()
         } else {
-            format!("● {waiting} background helpers ended; their answers go with your next message")
+            format!(
+                "● {waiting} background helpers ended; their answers go with your next message, or by themselves if you \
+                 clear the line"
+            )
         }
     });
     (super::editor::News { waiting: waiting > 0, note, redraw: now != count }, waiting, now)
@@ -1461,13 +1464,19 @@ mod tests {
         // One ended: noted once, the footer redrawn (1 running -> 0).
         let (news, seen, count) = news_from(seen, count, 1, 0);
         assert!(news.waiting && news.redraw);
-        assert_eq!(news.note.as_deref(), Some("● a background helper finished; its answer goes with your next message"));
+        assert_eq!(
+            news.note.as_deref(),
+            Some("● a background helper finished; its answer goes with your next message, or by itself if you clear the line")
+        );
         // Asked again: still waiting, no note again, no redraw.
         let (news, seen, count) = news_from(seen, count, 1, 0);
         assert!(news.waiting && news.note.is_none() && !news.redraw);
         // A second one ends while the first waits: a note for both.
         let (news, seen, count) = news_from(seen, count, 2, 0);
-        assert_eq!(news.note.as_deref(), Some("● 2 background helpers ended; their answers go with your next message"));
+        assert_eq!(
+            news.note.as_deref(),
+            Some("● 2 background helpers ended; their answers go with your next message, or by themselves if you clear the line")
+        );
         // Delivered: nothing waits, nothing to note.
         let (news, seen, _) = news_from(seen, count, 0, 0);
         assert!(!news.waiting && news.note.is_none() && !news.redraw);
@@ -1483,7 +1492,10 @@ mod tests {
         // Its result is taken with a request (the chat resets seen to 0);
         // another ends during that request: noted, though the count is 1 again.
         let (news, _, _) = news_from(0, count, 1, 0);
-        assert_eq!(news.note.as_deref(), Some("● a background helper finished; its answer goes with your next message"));
+        assert_eq!(
+            news.note.as_deref(),
+            Some("● a background helper finished; its answer goes with your next message, or by itself if you clear the line")
+        );
     }
 
     #[test]
