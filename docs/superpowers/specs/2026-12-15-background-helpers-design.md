@@ -356,3 +356,35 @@ Check 1 and the idle-CPU part of check 5, run with kimi-k2.6:cloud and glm-5.2:c
 - Helpers are heavy for what they are asked (kimi A1: 34 calls, 352k tokens, 212 s; kimi A2 found nothing in 23 calls). Not a defect of this feature, but a cost to know about.
 - Idle cost (check 5, one helper running): CPU 0.0% in six samples over about 12 s, and no CPU time added over 10 s.
 - Not yet done: check 1 with two helpers at once, checks 2 and 4 (typing, /remote).
+
+### Live checks of the remaining gaps (2026-12-15)
+
+Chat on kimi-k2.6:cloud (ollama-cloud, ollama.com), helpers on `--helper-provider ollama --helper-model glm-5.2:cloud`
+(the local Ollama, proxying the cloud model), in a pty at 130 columns. `ollama` resolves to `http://localhost:11434/v1`
+(OLLAMA_HOST overrides it), `limit_for` gives 2 and the server differs from the chat's, so the background limit is 2.
+A logging proxy sat between rak and the local Ollama (through OLLAMA_HOST) and, for the effort check, between rak and
+ollama.com (`--base-url`).
+
+| Gap | Result | Evidence |
+|---|---|---|
+| 1. Helper model | pass | Banner row `helpers ollama/glm-5.2:cloud`; `/model glm-5.2` and back both said `Helpers stay on glm-5.2:cloud (the helper model).`; every helper request (41) went to glm-5.2:cloud on localhost. With `/effort high` and `--max-tokens 8000`: the chat's requests carried `reasoning_effort: high` and `max_tokens: 8000`, the helpers' only `model`, `messages`, `tools`. `--log` records the chat's steps, not helpers' requests; `ollama ps` doesn't list cloud models. |
+| 2. Two at once | pass | kimi started both in one reply at the first ask; footer `2 helpers working · /helpers`; `/helpers` listed both running (in the stop check). Delivered one by one: the short one 17 s after sending, the long one 164 s (31 tool calls, 303k tokens). |
+| 3. `/helpers stop N` | pass | With 5 and 6 running, `/helpers stop 5` → `Stopping helper 5; its report says it was stopped.`; `● helper 5 stopped: …` 6 s later (its model call ended first; the footer said 2 until then); kimi: "Helper 5 was stopped before it finished. Helper 6 is still running". Helper 6 finished and was reported normally; `/helpers`: `stopped, reported` / `done, reported`. |
+| 4. `/clear` notice | pass | `1 helper still working; its answer will arrive in this chat. /helpers stop all stops it.`; the answer arrived in the cleared chat and kimi summarised it. `/resume 1` with a helper running: the same notice, the answer arrived in the resumed chat. |
+| 5. Delivery refusal | pass | e2e steps 7c–7f (fake model): on a delivery the model calls `delegate` with `background: true`; the refusal reaches it, nothing starts, `REPORTED-AFTER-REFUSAL` ends the delivery. e2e 22/22 on macOS and on Linux (rust:1-bookworm). |
+
+Fixed on the way (each with a failing test first):
+- Keys typed while a reply ran sat unread until another key came: the prompt's wait between news checks (set in
+  every chat) asked only the terminal, and esc.rs had already read those keys. A `/helpers` typed during a delivery
+  ran a minute later, ahead of the next request. Not so before this branch.
+- A background start refused during a delivery counted as a tool error to repair: after the model's report rak asked
+  it to "fix the cause and try again", one more request and an invitation to redo the work in the foreground.
+
+Noted, not changed:
+- After `/resume`, kimi said a helper whose answer had gone to the cleared chat was "still running": the resumed
+  conversation saw it start, not end. The delivery could say when no other helper runs.
+- The next-request guess uses `helper_model`, so with a helper model it goes to glm with the chat's `max_tokens`
+  (effort low as before); its comment says "the chat's model".
+- A `/helpers` row with a long last step runs past the terminal width and wraps.
+- Asked to "count the lines … in the background", kimi chose `run_shell` in the background; naming a background
+  helper worked.
