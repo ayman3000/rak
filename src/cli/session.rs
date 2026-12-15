@@ -97,6 +97,9 @@ pub struct Session {
     pub suggestion: std::sync::Arc<std::sync::Mutex<rak::suggest::Suggestion>>,
     /// The model delegate's helpers use, and what they spent since it was last counted.
     pub helper_model: Rc<RefCell<(Backend, String, usize)>>,
+    /// The helper model (--helper-model), when one is set: helpers stay on it
+    /// whatever the chat's model is.
+    pub helper_fixed: Option<(Backend, String, usize)>,
     /// The reasoning effort helpers use, kept up to date by /effort.
     pub helper_effort: Rc<RefCell<(Option<String>, bool)>>,
     pub helper_usage: Rc<Cell<rak::provider::Usage>>,
@@ -431,6 +434,45 @@ pub fn make_vision(o: &Options, stop: &Stop) -> Result<Option<rak::vision::Visio
     Ok(Some(rak::vision::Vision::new(make_provider(&vo, &backend, &model, stop), name)))
 }
 
+/// Pure — unit-tested. The options a helper on the helper model is made
+/// with: on its own provider (the chat's address and key setting don't go
+/// with it, as chain::offer does for a fallback), and never the chat
+/// model's --context.
+pub fn helper_options(o: &Options) -> Options {
+    let mut h = o.clone();
+    h.context = None;
+    if let Some(provider) = o.helper_provider.as_ref().filter(|p| o.provider.as_deref() != Some(p.as_str())) {
+        h.provider = Some(provider.clone());
+        h.provider_flag = true;
+        (h.base_url, h.base_url_flag, h.api_key_env) = (None, false, None);
+    }
+    h
+}
+
+/// The helper model from --helper-model / RAK_HELPER_MODEL, on
+/// --helper-provider / RAK_HELPER_PROVIDER, else on the chat's provider.
+/// None when none is named; an error when it can't be reached (no key).
+pub fn make_helper_backend(o: &Options, stop: &Stop) -> Result<Option<(Backend, String, usize)>, String> {
+    let Some(model) = o.helper_model.clone() else { return Ok(None) };
+    let h = helper_options(o);
+    let backend = backend(&h, Some(&model))?;
+    let provider = make_provider(&h, &backend, &model, stop);
+    let (window, _) = window_for(&h, provider.as_ref());
+    Ok(Some((backend, model, window)))
+}
+
+/// Pure — unit-tested. The model helpers use: the helper model when one is
+/// set, else the chat's.
+pub fn helper_target<T: Clone>(fixed: Option<&T>, chat: T) -> T {
+    fixed.cloned().unwrap_or(chat)
+}
+
+/// After the chat's model, window or helper settings change: helpers follow
+/// the chat unless a helper model is set.
+pub fn sync_helper_model(s: &Session) {
+    *s.helper_model.borrow_mut() = helper_target(s.helper_fixed.as_ref(), (s.backend.clone(), s.model.clone(), s.window));
+}
+
 /// --context wins; then what the server says; then a guess.
 pub fn window_for(o: &Options, provider: &dyn Model) -> (usize, &'static str) {
     // Asking the server is a request: only when --context didn't say.
@@ -539,6 +581,8 @@ pub fn run(mut o: Options) -> i32 {
     }
     o.vision_model = o.vision_model.or_else(|| key("RAK_VISION_MODEL")).filter(|m| !m.trim().is_empty());
     o.vision_provider = o.vision_provider.or_else(|| key("RAK_VISION_PROVIDER")).filter(|p| !p.trim().is_empty());
+    o.helper_model = o.helper_model.or_else(|| key("RAK_HELPER_MODEL")).filter(|m| !m.trim().is_empty());
+    o.helper_provider = o.helper_provider.or_else(|| key("RAK_HELPER_PROVIDER")).filter(|p| !p.trim().is_empty());
 
     let stdin_tty = std::io::stdin().is_terminal();
     let stdout_tty = std::io::stdout().is_terminal();
@@ -750,7 +794,17 @@ pub fn run(mut o: Options) -> i32 {
     }
     // delegate: a helper agent with read-only tools and a fresh context, on
     // the chat's current model (`helper_model`, kept up to date by /model).
-    let helper_model = Rc::new(RefCell::new((backend.clone(), model_name.clone(), window)));
+    let helper_fixed = match make_helper_backend(&o, &stop) {
+        Ok(fixed) => fixed,
+        Err(why) => {
+            eprintln!(
+                "{}",
+                paint(err_color, Style::Yellow, &format!("The helper model can't be used: {why}; helpers use the chat's model."))
+            );
+            None
+        }
+    };
+    let helper_model = Rc::new(RefCell::new(helper_target(helper_fixed.as_ref(), (backend.clone(), model_name.clone(), window))));
     let helper_effort = Rc::new(RefCell::new((o.effort.clone(), o.effort_auto)));
     // Approvals and fallbacks: -y (or /yes) runs everything; otherwise ask at
     // the terminal, and with no terminal to ask, approvals stop.
@@ -1018,6 +1072,7 @@ pub fn run(mut o: Options) -> i32 {
         todo,
         suggestion: Default::default(),
         helper_model,
+        helper_fixed,
         helper_effort,
         helper_usage,
         helper_calls,
@@ -1347,7 +1402,7 @@ fn settle_fallback(s: &mut Session) {
     let before = (s.o.clone(), s.backend.clone());
     (s.o, s.backend, s.model, s.window) = (o, backend, model, window);
     s.window_source = window_source;
-    *s.helper_model.borrow_mut() = (s.backend.clone(), s.model.clone(), s.window);
+    sync_helper_model(s);
     st.for_good = false;
     let mut ui = s.ui.borrow_mut();
     let fix = chain::config_fix(&chosen, &st.why, ui.chat);
@@ -1370,7 +1425,7 @@ fn keep_learned_window(s: &mut Session) {
     let learned = learned_window(on_fallback, (s.agent.context_window(), s.agent.window_source), (s.window, s.window_source));
     if let Some((window, source)) = learned {
         (s.window, s.window_source) = (window, source);
-        s.helper_model.borrow_mut().2 = window;
+        sync_helper_model(s);
     }
 }
 
@@ -2030,6 +2085,39 @@ pub fn outcome_name(outcome: &Outcome) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_helper_provider_of_its_own_drops_the_chat_s_address_and_window() {
+        let mut o = super::super::args::parse_args(Vec::new());
+        o.provider = Some("openai".into());
+        o.base_url = Some("http://example.test/v1".into());
+        o.base_url_flag = true;
+        o.api_key_env = Some("MY_KEY".into());
+        o.context = Some(8_000);
+        o.helper_provider = Some("ollama-cloud".into());
+        let h = super::helper_options(&o);
+        assert_eq!(h.provider.as_deref(), Some("ollama-cloud"));
+        assert_eq!(h.base_url, None);
+        assert!(!h.base_url_flag);
+        assert_eq!(h.api_key_env, None);
+        assert_eq!(h.context, None, "--context is the chat model's window");
+        // Same provider: the address stays.
+        o.helper_provider = Some("openai".into());
+        assert_eq!(super::helper_options(&o).base_url.as_deref(), Some("http://example.test/v1"));
+    }
+
+    #[test]
+    fn helpers_follow_the_chat_unless_a_helper_model_is_set() {
+        assert_eq!(super::helper_target(None, ("chat", 1)), ("chat", 1));
+        assert_eq!(super::helper_target(Some(&("helper", 2)), ("chat", 1)), ("helper", 2));
+    }
+
+    #[test]
+    fn no_helper_model_means_none() {
+        let mut o = super::super::args::parse_args(Vec::new());
+        o.helper_model = None;
+        assert!(super::make_helper_backend(&o, &rak::interrupt::Stop::new()).unwrap().is_none());
+    }
+
     #[test]
     fn the_big_project_text_names_only_the_tools_that_are_on() {
         use super::big_projects;

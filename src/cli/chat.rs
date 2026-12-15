@@ -4,7 +4,9 @@ use super::args::Options;
 use super::editor::Editor;
 use super::output;
 use super::picker::{self, Choice, Picked};
-use super::session::{backend, make_provider, provider_label, run_one, window_for, Backend, Session};
+use super::session::{
+    backend, make_helper_backend, make_provider, provider_label, run_one, sync_helper_model, window_for, Backend, Session,
+};
 use super::settings::{give_key, home, key, key_files, key_source, last_model, remember_model};
 use super::style::{cut, pad, paint, Style};
 use super::{commands, menu, skills_command, term, welcome, VERSION};
@@ -107,6 +109,9 @@ pub fn banner(s: &Session) {
                 (count > 0).then(|| ("skills".to_string(), format!("{count} (/skills)")))
             })
             .chain(vision_note(s).map(|note| ("vision".to_string(), note)))
+            .chain(s.helper_fixed.as_ref().map(|(b, m, _)| {
+                ("helpers".to_string(), short_name(&format!("{}/{m}", b.provider.as_deref().unwrap_or(b.base_url.as_str()))))
+            }))
             .chain(s.talk.as_ref().map(|member| ("talk".to_string(), super::talk_command::room_short(member))))
             .collect(),
         tool_groups: welcome::group(
@@ -670,13 +675,16 @@ fn use_backend(s: &mut Session, o: Options, backend: Backend, model: &str, say_w
     s.o = o;
     s.backend = backend;
     s.model = model.to_string();
-    *s.helper_model.borrow_mut() = (s.backend.clone(), s.model.clone(), s.window);
+    sync_helper_model(s);
     remember_model(&s.backend.memory_key(), model);
     // And for the next chat in this folder.
     super::settings::save_pick(&s.backend.memory_key(), model);
     s.log.write(json!({ "event": "model", "model": model, "provider": s.backend.provider.as_deref().unwrap_or("custom") }));
     let via = if say_where { format!(" at {}", provider_label(&s.backend)) } else { String::new() };
     println!("Now using {}{via}.", paint(color, Style::Bold, model));
+    if let Some((_, helper, _)) = &s.helper_fixed {
+        println!("{}", paint(color, Style::Dim, &format!("Helpers stay on {helper} (the helper model).")));
+    }
 }
 
 /// /add-dir [PATH]: lets the file tools reach another folder, for this chat.
@@ -743,7 +751,7 @@ fn key_command(s: &mut Session, args: &str) {
             Ok(now) => {
                 s.agent.set_model(make_provider(&s.o, &now, &s.model, &s.stop));
                 s.backend = now;
-                *s.helper_model.borrow_mut() = (s.backend.clone(), s.model.clone(), s.window);
+                sync_helper_model(s);
                 println!("{}", paint(color, Style::Dim, "This chat uses it from now on."));
             }
             Err(why) => println!("{}", paint(color, Style::Yellow, &why)),
@@ -817,6 +825,21 @@ fn settings_command(s: &mut Session) {
             "RAK_SUGGEST" => s.o.no_suggest = super::settings_command::is_off(key("RAK_SUGGEST").as_deref()),
             "RAK_VISION_MODEL" => s.o.vision_model = key("RAK_VISION_MODEL"),
             "RAK_VISION_PROVIDER" => s.o.vision_provider = key("RAK_VISION_PROVIDER"),
+            "RAK_HELPER_MODEL" | "RAK_HELPER_PROVIDER" => {
+                s.o.helper_model = key("RAK_HELPER_MODEL").filter(|m| !m.trim().is_empty());
+                s.o.helper_provider = key("RAK_HELPER_PROVIDER").filter(|p| !p.trim().is_empty());
+                s.helper_fixed = match make_helper_backend(&s.o, &s.stop) {
+                    Ok(fixed) => fixed,
+                    Err(why) => {
+                        println!(
+                            "{}",
+                            paint(color, Style::Yellow, &format!("The helper model can't be used: {why}; helpers use the chat's model."))
+                        );
+                        None
+                    }
+                };
+                sync_helper_model(s);
+            }
             _ => {}
         }
     }

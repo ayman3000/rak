@@ -107,6 +107,9 @@ BEHAVIOUR
       --vision-provider P the provider of the model that looks at images for a model that
                           can't (default RAK_VISION_PROVIDER, else the main provider)
       --vision-model M    that model (default RAK_VISION_MODEL); a model that sees needs none
+      --helper-provider P the provider of the model delegate's helpers use
+                          (default RAK_HELPER_PROVIDER, else the chat's provider)
+      --helper-model M    that model (default RAK_HELPER_MODEL; none: the chat's model)
 
 TALK (several rak sessions in one folder, messaging each other)
       --talk              join this folder's room: the agent gets send_message and
@@ -199,6 +202,11 @@ pub struct Options {
     /// RAK_VISION_PROVIDER).
     pub vision_model: Option<String>,
     pub vision_provider: Option<String>,
+    /// The model delegate's helpers run on, and its provider
+    /// (--helper-model / RAK_HELPER_MODEL, --helper-provider /
+    /// RAK_HELPER_PROVIDER). None: helpers use the chat's model.
+    pub helper_model: Option<String>,
+    pub helper_provider: Option<String>,
     pub json: bool,
     pub log: Option<PathBuf>,
     pub record: Option<PathBuf>,
@@ -289,6 +297,8 @@ pub fn parse_args(args: Vec<String>) -> Options {
         review: false,
         vision_model: None,
         vision_provider: None,
+        helper_model: None,
+        helper_provider: None,
         json: false,
         log: None,
         record: None,
@@ -359,6 +369,8 @@ pub fn parse_args(args: Vec<String>) -> Options {
             "--review" => o.review = true,
             "--vision-model" => o.vision_model = Some(value("--vision-model")),
             "--vision-provider" => o.vision_provider = Some(value("--vision-provider")),
+            "--helper-model" => o.helper_model = Some(value("--helper-model")),
+            "--helper-provider" => o.helper_provider = Some(value("--helper-provider")),
             // The default from alpha.20; kept so older scripts still run.
             "--no-review" => o.review = false,
             "--terminal-check" => o.terminal_check = true,
@@ -442,6 +454,12 @@ mod tests {
         assert!(!o.review);
         let o = super::parse_args(["--vision-provider", "ollama", "--vision-model", "qwen-vl", "look"].map(String::from).to_vec());
         assert_eq!((o.vision_provider.as_deref(), o.vision_model.as_deref()), (Some("ollama"), Some("qwen-vl")));
+    }
+
+    #[test]
+    fn helper_model_flags_are_read() {
+        let o = super::parse_args(["--helper-provider", "ollama-cloud", "--helper-model", "glm-4.6", "look"].map(String::from).to_vec());
+        assert_eq!((o.helper_provider.as_deref(), o.helper_model.as_deref()), (Some("ollama-cloud"), Some("glm-4.6")));
     }
 
     #[test]

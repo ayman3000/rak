@@ -234,6 +234,8 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("RAK_TERMINAL_CHECK", "1 lets rak check interactive programs in a real terminal (run_terminal; off by default, costs more calls)"),
     ("RAK_VISION_PROVIDER", "the provider of the model that reads images"),
     ("RAK_VISION_MODEL", "the model that reads images for one that can't"),
+    ("RAK_HELPER_PROVIDER", "the provider of the model helpers use"),
+    ("RAK_HELPER_MODEL", "the model delegate's helpers use"),
     ("RAK_API_KEY", "the key for a server named only by --base-url"),
     ("RAK_REMOTE_WAIT_MINUTES", "minutes a question waits on the phone before it counts as no (default 60)"),
     ("RAK_STT_PROVIDER", "/mic's speech to text: groq or openai (default: whichever has a key)"),
@@ -258,6 +260,8 @@ pub fn shows_value(name: &str) -> bool {
             | "RAK_TERMINAL_CHECK"
             | "RAK_VISION_PROVIDER"
             | "RAK_VISION_MODEL"
+            | "RAK_HELPER_PROVIDER"
+            | "RAK_HELPER_MODEL"
             | "RAK_REMOTE_WAIT_MINUTES"
             | "RAK_STT_PROVIDER"
             | "RAK_STT_MODEL"

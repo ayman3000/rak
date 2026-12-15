@@ -135,6 +135,22 @@ pub const SETTINGS: &[Setting] = &[
         kind: Kind::Model { provider_setting: "RAK_VISION_PROVIDER" },
     },
     Setting {
+        name: "RAK_HELPER_PROVIDER",
+        label: "Helpers: provider",
+        about: "whose model delegate's helpers use",
+        default: "the chat's provider",
+        now: true,
+        kind: Kind::Provider,
+    },
+    Setting {
+        name: "RAK_HELPER_MODEL",
+        label: "Helpers: model",
+        about: "the model delegate's helpers use",
+        default: "none: the chat's model",
+        now: true,
+        kind: Kind::Model { provider_setting: "RAK_HELPER_PROVIDER" },
+    },
+    Setting {
         name: "RAK_STT_PROVIDER",
         label: "/mic: speech to text",
         about: "who turns your speech into text",
@@ -570,6 +586,8 @@ mod tests {
         assert_eq!(shown_value(setting("RAK_ALLOW_HOURS"), None), "24 hours (default)");
         assert_eq!(shown_value(setting("RAK_ALLOW_HOURS"), Some("8")), "8 hours");
         assert_eq!(shown_value(setting("RAK_API_KEY"), Some("sk-secret")), "set");
+        assert_eq!(shown_value(setting("RAK_HELPER_MODEL"), None), "none: the chat's model (default)");
+        assert_eq!(shown_value(setting("RAK_HELPER_PROVIDER"), None), "the chat's provider (default)");
     }
 
     #[test]
