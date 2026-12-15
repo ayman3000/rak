@@ -110,6 +110,10 @@ pub trait Host {
     fn background_paused(&self) -> bool {
         false
     }
+    /// How many background helpers may run at once (see `background_limit`).
+    fn background_limit(&self) -> usize {
+        self.limit()
+    }
 }
 
 pub struct Delegate {
@@ -136,7 +140,7 @@ impl Delegate {
         }
         let label = shorten(task.text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or(""), 50);
         let stop = Stop::new();
-        let number = match self.jobs.add(&label, stop.clone(), self.host.limit()) {
+        let number = match self.jobs.add(&label, stop.clone(), self.host.background_limit()) {
             Ok(number) => number,
             Err(why) => return ToolResult::err(why),
         };
@@ -181,7 +185,8 @@ impl Delegate {
         ))
     }
 
-    /// Runs one helper per task, `Host::limit` at a time, and returns their
+    /// Runs one helper per task, what `Host::limit` leaves beside the running
+    /// background helpers at a time, and returns their
     /// results in the order of `tasks`.
     fn run_all(&self, tasks: Vec<Task>) -> Vec<ToolResult> {
         if tasks.is_empty() {
@@ -194,7 +199,7 @@ impl Delegate {
         }
         let queue: Mutex<VecDeque<(usize, String, Helper)>> =
             Mutex::new(tasks.into_iter().enumerate().map(|(i, t)| (i, t.text, self.host.make(t.writes.as_deref(), None))).collect());
-        let workers = self.host.limit().clamp(1, count.max(1));
+        let workers = foreground_workers(self.host.limit(), self.jobs.running_count(), count);
         let mut results: Vec<Option<Finished>> = (0..count).map(|_| None).collect();
         let (tx, rx) = channel::<Message>();
         std::thread::scope(|scope| {
@@ -574,6 +579,24 @@ impl Tool for Delegate {
     }
 }
 
+/// Pure — unit-tested. How many background helpers may run at once. They
+/// run beside the chat's own requests: on the chat's server one of `limit`
+/// is left for the chat; a helper model on another server gets all of it.
+pub fn background_limit(limit: usize, shares_chat_server: bool) -> usize {
+    if shares_chat_server {
+        limit.saturating_sub(1).max(1)
+    } else {
+        limit
+    }
+}
+
+/// Pure — unit-tested. How many foreground helpers of `count` run at once
+/// while `running_background` background ones already call the same model:
+/// what is left of `limit`, at least one.
+pub fn foreground_workers(limit: usize, running_background: usize, count: usize) -> usize {
+    limit.saturating_sub(running_background).max(1).min(count.max(1))
+}
+
 /// Pure — unit-tested. How many helpers may call a model at once, from
 /// Naseem's measured limits: a model on this machine serves one request at a
 /// time; Ollama's cloud slowed to timeouts with three (2026-09-08); the
@@ -947,6 +970,8 @@ mod tests {
         limit: usize,
         chat: Stop,
         paused: bool,
+        /// Helpers share the chat's server: one request at once is the chat's.
+        shares: bool,
     }
     impl Host for BackgroundHost {
         fn make(&self, _: Option<&[String]>, stop: Option<&Stop>) -> Helper {
@@ -973,17 +998,60 @@ mod tests {
         fn background_paused(&self) -> bool {
             self.paused
         }
+        fn background_limit(&self) -> usize {
+            background_limit(self.limit, self.shares)
+        }
     }
 
     fn background(wait_ms: u64, limit: usize) -> (Delegate, Stop) {
         let chat = Stop::new();
-        let host = BackgroundHost { wait: Duration::from_millis(wait_ms), limit, chat: chat.clone(), paused: false };
+        let host = BackgroundHost { wait: Duration::from_millis(wait_ms), limit, chat: chat.clone(), paused: false, shares: false };
         (Delegate::new(Box::new(host)), chat)
     }
 
     #[test]
+    fn background_helpers_leave_the_chat_one_request_on_its_server() {
+        assert_eq!(background_limit(3, true), 2);
+        assert_eq!(background_limit(2, true), 1, "ollama-cloud with no helper model: one at a time");
+        assert_eq!(background_limit(1, true), 1, "at least one");
+        assert_eq!(background_limit(2, false), 2, "a helper model on another server: the full limit");
+        assert_eq!(background_limit(3, false), 3);
+    }
+
+    #[test]
+    fn foreground_helpers_run_beside_the_background_ones_within_the_limit() {
+        assert_eq!(foreground_workers(3, 0, 5), 3);
+        assert_eq!(foreground_workers(3, 1, 5), 2);
+        assert_eq!(foreground_workers(3, 2, 5), 1);
+        assert_eq!(foreground_workers(2, 3, 5), 1, "always at least one");
+        assert_eq!(foreground_workers(3, 0, 2), 2, "no more than the tasks");
+        assert_eq!(foreground_workers(3, 0, 0), 1);
+    }
+
+    #[test]
+    fn on_the_chat_s_server_a_second_background_helper_waits() {
+        let host = BackgroundHost { wait: Duration::from_millis(400), limit: 2, chat: Stop::new(), paused: false, shares: true };
+        let tool = Delegate::new(Box::new(host));
+        assert!(tool.run(&json!({ "task": "a", "background": true })).ok);
+        let r = tool.run(&json!({ "task": "b", "background": true }));
+        assert!(!r.ok && r.text.starts_with("1 helper is already running in the background"), "{}", r.text);
+    }
+
+    #[test]
+    fn a_running_background_helper_takes_a_foreground_worker() {
+        let wait = Duration::from_millis(250);
+        let host = BackgroundHost { wait, limit: 2, chat: Stop::new(), paused: false, shares: false };
+        let tool = Delegate::new(Box::new(host));
+        assert!(tool.run(&json!({ "task": "bg", "background": true })).ok);
+        let started = Instant::now();
+        let results = tool.run_together(&[json!({ "task": "a" }), json!({ "task": "b" })]);
+        assert!(results.iter().all(|r| r.ok));
+        assert!(started.elapsed() >= wait * 2, "one worker left: one after the other, took {:?}", started.elapsed());
+    }
+
+    #[test]
     fn a_paused_host_refuses_background_calls_and_still_runs_foreground_ones() {
-        let host = BackgroundHost { wait: Duration::ZERO, limit: 3, chat: Stop::new(), paused: true };
+        let host = BackgroundHost { wait: Duration::ZERO, limit: 3, chat: Stop::new(), paused: true, shares: false };
         let tool = Delegate::new(Box::new(host));
         let results = tool.run_together(&[json!({ "task": "a", "background": true }), json!({ "task": "b" })]);
         assert!(!results[0].ok);

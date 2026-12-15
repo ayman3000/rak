@@ -105,6 +105,19 @@ description, exist only when **all** hold:
 
 Otherwise the tool's schema and description are byte-identical to today's.
 
+**How many at once.** `limit_for` counts requests at once to one server, and
+background helpers run beside the chat's own requests:
+- background: `background_limit(limit, shares_chat_server)` (`Host::background_limit`).
+  When helpers share the chat's server (no helper model, or one whose
+  `base_url` is the chat backend's), `limit - 1`, at least 1; a helper model
+  on another server gets the full `limit`. `sync_helper_model` keeps
+  `Session::helper_place` (shared with `Helpers`) up to date for this.
+- foreground, while background helpers run: `run_all` uses
+  `foreground_workers(limit, running_background, count)`, what is left of
+  `limit`, at least 1 and at most `count`.
+- Offering is unchanged (`limit > 1`): on ollama-cloud (limit 2) with no helper
+  model, one background helper at a time.
+
 #### The tool (src/delegate.rs)
 
 - `parameters()` gains, when offered:
@@ -125,7 +138,7 @@ Otherwise the tool's schema and description are byte-identical to today's.
   `Started helper N in the background ("<label>"). Its answer will arrive as a message of its own; don't wait or check on it. Tell the person it has started.`
 - Refused, with the reason as the tool result (nothing started):
   - with `writes`: `Background helpers are read-only. Drop "writes" to run it in the background, or run it in the foreground to let it change files.`
-  - at the limit: `N helpers are already running in the background (the most at once for this model). Run this one in the foreground, or start it when one has finished.`
+  - at the background limit (`background_limit`, below): `N helpers are already running in the background (the most at once for this model). Run this one in the foreground, or start it when one has finished.`
   - during a request rak sends by itself to report ended helpers (a delivery;
     `Host::background_paused`): `This request only reports what background helpers found, so no new background work starts now. Tell the person what came back; they can ask for more.`
     Otherwise a failing helper could be reported, started again and fail again

@@ -107,6 +107,8 @@ pub struct Session {
     /// The helper model (--helper-model), when one is set: helpers stay on it
     /// whatever the chat's model is.
     pub helper_fixed: Option<(Backend, String, usize)>,
+    /// Where helpers run, shared with `Helpers`; set by `sync_helper_model`.
+    pub helper_place: Rc<Cell<HelperPlace>>,
     /// The reasoning effort helpers use, kept up to date by /effort.
     pub helper_effort: Rc<RefCell<(Option<String>, bool)>>,
     pub helper_usage: Rc<Cell<rak::provider::Usage>>,
@@ -474,6 +476,21 @@ pub fn helper_target<T: Clone>(fixed: Option<&T>, chat: T) -> T {
     fixed.cloned().unwrap_or(chat)
 }
 
+/// Where helpers run, kept up to date by `sync_helper_model`: on a helper
+/// model of their own (it gets no effort or reply cap meant for the chat's),
+/// and whether on the chat's server (where background helpers leave the chat
+/// one request; `delegate::background_limit`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HelperPlace {
+    pub own_model: bool,
+    pub shares_chat_server: bool,
+}
+
+/// Pure — unit-tested. `fixed`: the helper model's backend, when one is set.
+pub fn helper_place(fixed: Option<&Backend>, chat: &Backend) -> HelperPlace {
+    HelperPlace { own_model: fixed.is_some(), shares_chat_server: fixed.is_none_or(|b| b.base_url == chat.base_url) }
+}
+
 /// While a request only reports ended background helpers: no new background
 /// helper starts (`Host::background_paused`). Set by `new`, cleared when
 /// dropped, so an early return or a panic can't leave it set.
@@ -496,6 +513,7 @@ impl Drop for PauseBackground {
 /// the chat unless a helper model is set.
 pub fn sync_helper_model(s: &Session) {
     *s.helper_model.borrow_mut() = helper_target(s.helper_fixed.as_ref(), (s.backend.clone(), s.model.clone(), s.window));
+    s.helper_place.set(helper_place(s.helper_fixed.as_ref().map(|(b, _, _)| b), &s.backend));
 }
 
 /// --context wins; then what the server says; then a guess.
@@ -832,6 +850,7 @@ pub fn run(mut o: Options) -> i32 {
     };
     let helper_model = Rc::new(RefCell::new(helper_target(helper_fixed.as_ref(), (backend.clone(), model_name.clone(), window))));
     let helper_effort = Rc::new(RefCell::new((o.effort.clone(), o.effort_auto)));
+    let helper_place = Rc::new(Cell::new(helper_place(helper_fixed.as_ref().map(|(b, _, _)| b), &backend)));
     // Approvals and fallbacks: -y (or /yes) runs everything; otherwise ask at
     // the terminal, and with no terminal to ask, approvals stop.
     let auto = Rc::new(Cell::new(o.yes));
@@ -856,6 +875,7 @@ pub fn run(mut o: Options) -> i32 {
         on_terminal: chat && interactive,
         background_setting: o.background_helpers,
         paused: background_paused.clone(),
+        place: helper_place.clone(),
     }));
     let (helper_usage, helper_calls) = (delegate.usage.clone(), delegate.calls.clone());
     let helper_jobs = delegate.jobs.clone();
@@ -1107,6 +1127,7 @@ pub fn run(mut o: Options) -> i32 {
         extra: None,
         helper_model,
         helper_fixed,
+        helper_place,
         helper_effort,
         helper_usage,
         helper_calls,
@@ -1323,6 +1344,8 @@ struct Helpers {
     background_setting: bool,
     /// Shared with `Session::background_paused`.
     paused: Rc<Cell<bool>>,
+    /// Shared with `Session::helper_place`.
+    place: Rc<Cell<HelperPlace>>,
 }
 
 impl rak::delegate::Host for Helpers {
@@ -1374,6 +1397,9 @@ impl rak::delegate::Host for Helpers {
     }
     fn background_paused(&self) -> bool {
         self.paused.get()
+    }
+    fn background_limit(&self) -> usize {
+        rak::delegate::background_limit(self.limit(), self.place.get().shares_chat_server)
     }
     fn limit(&self) -> usize {
         // The end-to-end check's fake server is on 127.0.0.1, where the limit is 1.
@@ -2184,6 +2210,21 @@ mod tests {
         // Same provider: the address stays.
         o.helper_provider = Some("openai".into());
         assert_eq!(super::helper_options(&o).base_url.as_deref(), Some("http://example.test/v1"));
+    }
+
+    fn at(base_url: &str) -> super::Backend {
+        super::Backend { provider: None, anthropic: false, chatgpt: false, base_url: base_url.into(), api_key: None }
+    }
+
+    #[test]
+    fn where_helpers_run_follows_the_helper_model() {
+        let chat = at("https://ollama.com/v1");
+        let none = super::helper_place(None, &chat);
+        assert!(!none.own_model && none.shares_chat_server, "no helper model: the chat's model and server");
+        let same = super::helper_place(Some(&at("https://ollama.com/v1")), &chat);
+        assert!(same.own_model && same.shares_chat_server, "its own model on the chat's server");
+        let other = super::helper_place(Some(&at("https://openrouter.ai/api/v1")), &chat);
+        assert!(other.own_model && !other.shares_chat_server);
     }
 
     #[test]
