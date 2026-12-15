@@ -13,6 +13,7 @@ pub mod compact;
 pub mod delegate;
 pub mod engines;
 pub mod fallback;
+pub mod helper_jobs;
 pub mod http;
 pub mod interrupt;
 pub mod mcp;

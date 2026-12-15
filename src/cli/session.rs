@@ -1259,7 +1259,8 @@ struct Helpers {
 }
 
 impl rak::delegate::Host for Helpers {
-    fn make(&self, writes: Option<&[String]>) -> rak::delegate::Helper {
+    fn make(&self, writes: Option<&[String]>, stop: Option<&Stop>) -> rak::delegate::Helper {
+        let stop = stop.unwrap_or(&self.stop).clone();
         let (backend, model, window) = self.current.borrow().clone();
         // A writing helper: its own context whose edits reach only its lane,
         // and a shell sandboxed to the same lane. Without the sandbox (not
@@ -1292,11 +1293,11 @@ impl rak::delegate::Host for Helpers {
             model: {
                 let mut o = self.o.clone();
                 (o.effort, o.effort_auto) = self.effort.borrow().clone();
-                make_provider(&o, &backend, &model, &self.stop)
+                make_provider(&o, &backend, &model, &stop)
             },
             tools,
             config: Config { system_prompt, max_turns: 25, context_window: window },
-            stop: self.stop.clone(),
+            stop,
             falls_back: !fallback_chain(&backend).is_empty(),
             input_budget: (self.o.helper_budget > 0).then_some(self.o.helper_budget),
         }

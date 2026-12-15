@@ -77,8 +77,9 @@ pub enum Step<'a> {
 /// number from 1, in the order the model asked.
 pub trait Host {
     /// A new helper's parts, for one task. `writes`: the paths a writing
-    /// helper may change; None for a read-only helper.
-    fn make(&self, writes: Option<&[String]>) -> Helper;
+    /// helper may change; None for a read-only helper. `stop`: the helper's
+    /// own, for a background job; None: the host's (the chat's Esc).
+    fn make(&self, writes: Option<&[String]>, stop: Option<&Stop>) -> Helper;
     /// How many helpers may call the model at once.
     fn limit(&self) -> usize;
     fn show(&self, helper: Option<usize>, step: Step);
@@ -120,7 +121,7 @@ impl Delegate {
             return tasks.iter().map(|_| ToolResult::err(why.clone())).collect();
         }
         let queue: Mutex<VecDeque<(usize, String, Helper)>> =
-            Mutex::new(tasks.into_iter().enumerate().map(|(i, t)| (i, t.text, self.host.make(t.writes.as_deref()))).collect());
+            Mutex::new(tasks.into_iter().enumerate().map(|(i, t)| (i, t.text, self.host.make(t.writes.as_deref(), None))).collect());
         let workers = self.host.limit().clamp(1, count.max(1));
         let mut results: Vec<Option<Finished>> = (0..count).map(|_| None).collect();
         let (tx, rx) = channel::<Message>();
@@ -496,7 +497,7 @@ mod tests {
     }
 
     impl Host for TestHost {
-        fn make(&self, _: Option<&[String]>) -> Helper {
+        fn make(&self, _: Option<&[String]>, _: Option<&Stop>) -> Helper {
             let config = Config { system_prompt: format!("helper{HELPER_NOTE}"), max_turns: 5, context_window: 10_000 };
             let model: Box<dyn Model + Send> =
                 if self.failing { Box::new(Fails) } else { Box::new(Says("Found it in src/a.rs:12.", self.wait)) };
@@ -561,7 +562,7 @@ mod tests {
 
     struct SilentHost;
     impl Host for SilentHost {
-        fn make(&self, _: Option<&[String]>) -> Helper {
+        fn make(&self, _: Option<&[String]>, _: Option<&Stop>) -> Helper {
             let config = Config { system_prompt: "helper".into(), max_turns: 5, context_window: 10_000 };
             Helper { model: Box::new(Silent), tools: Vec::new(), config, stop: Stop::new(), falls_back: false, input_budget: None }
         }
@@ -616,7 +617,7 @@ mod tests {
 
     struct WanderingHost;
     impl Host for WanderingHost {
-        fn make(&self, _: Option<&[String]>) -> Helper {
+        fn make(&self, _: Option<&[String]>, _: Option<&Stop>) -> Helper {
             let config = Config { system_prompt: "helper".into(), max_turns: 25, context_window: 10_000 };
             Helper { model: Box::new(Wanders), tools: Vec::new(), config, stop: Stop::new(), falls_back: false, input_budget: Some(250) }
         }
@@ -668,7 +669,7 @@ mod tests {
         asked: Rc<RefCell<Vec<String>>>,
     }
     impl Host for WritingHost {
-        fn make(&self, _: Option<&[String]>) -> Helper {
+        fn make(&self, _: Option<&[String]>, _: Option<&Stop>) -> Helper {
             let config = Config { system_prompt: format!("helper{WRITER_NOTE}"), max_turns: 5, context_window: 10_000 };
             let tools: Vec<Box<dyn Tool + Send>> = vec![Box::new(Edits(self.ran.clone()))];
             Helper { model: Box::new(Writes), tools, config, stop: Stop::new(), falls_back: false, input_budget: None }
@@ -776,5 +777,36 @@ mod tests {
             "done · 1 file changed · ran 2 commands (1 failed) · 6 tool calls · backend/api.py · python3 -m pytest ✓; echo x >> README.txt ✗"
         );
         assert_eq!(Tally::default().line(false, 1), "failed · 0 files changed · ran 0 commands · 1 tool call");
+    }
+
+    #[test]
+    fn a_helper_gets_the_stop_it_is_given() {
+        struct StopHost(Stop);
+        impl Host for StopHost {
+            fn make(&self, _: Option<&[String]>, stop: Option<&Stop>) -> Helper {
+                let config = Config { system_prompt: "h".into(), max_turns: 5, context_window: 10_000 };
+                Helper {
+                    model: Box::new(Silent),
+                    tools: Vec::new(),
+                    config,
+                    stop: stop.unwrap_or(&self.0).clone(),
+                    falls_back: false,
+                    input_budget: None,
+                }
+            }
+            fn limit(&self) -> usize {
+                1
+            }
+            fn show(&self, _: Option<usize>, _: Step) {}
+            fn fall_back(&self, _: usize, _: &str, _: Failure) -> Offer {
+                Offer::NoneLeft
+            }
+        }
+        let chat = Stop::new();
+        let own = Stop::new();
+        let host = StopHost(chat.clone());
+        own.request();
+        assert!(host.make(None, Some(&own)).stop.requested());
+        assert!(!host.make(None, None).stop.requested(), "None: the host's own stop");
     }
 }
