@@ -19,7 +19,7 @@ What the agent can do, how every write is checked, and how rak works on a projec
 | `run_shell` | Runs a command with a time limit that kills the whole process tree. Background mode for servers. Long output keeps its start and its end, where a failing build prints its error, and says how much of the middle was cut. | yes |
 | `run_terminal` | Runs an interactive program (a full-screen one, or one that reads keys) in a real pseudo-terminal, types a script of `keys` into it (text, `<enter>`, `<esc>`, `<tab>`, the arrows, `<backspace>`, `<ctrl-c>`, `<ctrl-d>`, `<ctrl-x>` for any letter, `<wait 500>` in milliseconds, and `<screen>` to keep the screen at that point), and returns the screen a person would see. It waits for the screen to settle after each key; when the keys run out, a program still running is stopped with everything it started. The terminal is 24 rows by 80 columns unless `rows` and `cols` say otherwise, and the program gets 10 seconds unless `timeout_seconds` says otherwise (up to 60). Piping input into such a program checks neither its screen nor its keys, which is what this is for. It is offered as the `terminal` group, so its definition is sent only when the model loads it. Off by default: turn it on with `RAK_TERMINAL_CHECK=1` (or `/settings`) or `--terminal-check` for one run. On kimi it cost 1.6x and 2.4x the median input tokens (two comparisons) for no more working programs on three small tasks (bench/terminal), so it is for programs where a real check matters. Never offered in read-only or check-only mode or on Windows. Whether on or off, `run_shell` says once when a program needed a terminal and the run didn't check it. | yes |
 | `todo` | The agent's task list for work with three or more steps, numbered and shown to you as it changes. The agent marks a step done by writing `[done: n]` in its reply (see [below](#the-task-list)). If it says it is done with steps still open, rak sends it back once. | |
-| `delegate` | Hands a question to a helper agent with a fresh context. The helper has only `list_dir`, `search_files`, `code_map`, `read_file`, `fetch_url` (and `web_search` with a key): no shell, no edits. Only its answer comes back, so a big search doesn't fill the main context. Several `delegate` calls in one reply run at the same time: up to 3 on a commercial cloud API, 2 on Ollama's cloud, 1 on a model on this machine (the rest wait their turn). Their steps show indented, tagged `[1]`, `[2]`… Each helper may spend 200,000 input tokens (`--helper-budget`); near that it is told to wrap up, and at it to answer with what it found. With `writes` it becomes a writing helper (see [Writing helpers](#writing-helpers)). | |
+| `delegate` | Hands a question to a helper agent with a fresh context. The helper has only `list_dir`, `search_files`, `code_map`, `read_file`, `fetch_url` (and `web_search` with a key): no shell, no edits. Only its answer comes back, so a big search doesn't fill the main context. Several `delegate` calls in one reply run at the same time: up to 3 on a commercial cloud API, 2 on Ollama's cloud, 1 on a model on this machine (the rest wait their turn). Their steps show indented, tagged `[1]`, `[2]`… Each helper may spend 200,000 input tokens (`--helper-budget`); near that it is told to wrap up, and at it to answer with what it found. With `writes` it becomes a writing helper (see [Writing helpers](#writing-helpers)). In a chat, `background` runs a read-only helper while you keep talking (see [Background helpers](#background-helpers)). Helpers use the chat's model unless you give them their own (see [A model for helpers](#a-model-for-helpers)). | |
 | `web_search` | Searches the web through [Tavily](https://tavily.com). Only there when `TAVILY_API_KEY` is set; each search spends a Tavily credit. | |
 | `fetch_url` | Reads one public web page as Markdown, text or HTML. Addresses on this machine or a private network are refused, even through a redirect. | |
 | `remember` | Keeps a one-line note for later sessions, for this project or for all. | yes |
@@ -66,6 +66,54 @@ When a helper finishes, rak prints one line for it, counts first so a narrow ter
 ```
 
 Files are counted once, and only for edits that applied. A command that exits non-zero counts as failed. A yellow ✗ means the helper failed or ran out of turns.
+
+## Background helpers
+
+In a chat you can ask for work in the background and keep talking:
+
+```
+❯ check every link in docs/ in the background; meanwhile, what does parse_keys do?
+Started helper 1 in the background. …answer about parse_keys…
+
+❯ …you keep chatting…
+
+● helper 1 finished: check every link in docs/ · 23 tool calls · 41k tokens
+Helper 1 found 3 dead links: …
+```
+
+- **The model starts it** with `delegate` and `background: true`, when you ask or when the work is long and nothing in its reply needs it. The call returns at once, so the prompt is free.
+- **The answer comes back by itself.** At an empty prompt rak hands it to the model, which tells you briefly what came back. If you are typing, nothing interrupts you: a dim line says a helper finished, and its answer goes with your next message (or by itself if you clear the line).
+- **Under the prompt**, `2 helpers working · /helpers` shows while any run. `/helpers` lists them (running, done, reported); `/helpers stop N` or `/helpers stop all` stops them, and the model is told.
+- **Read-only.** A background helper has the same tools as a read-only helper (no edits, no commands), so it never asks you anything. Work that changes files stays in the foreground.
+- **Esc stops your current reply only**, never a background helper. Quitting with helpers running asks first (`Quit? [y/N]`); they don't survive a quit or `rak -c`.
+- **How many at once.** Background helpers count against the same limit as other helpers (3 on a commercial cloud API, 2 on Ollama's cloud). When they share the chat's server, one place is kept for the chat, so on Ollama's cloud one background helper runs at a time; with [a model for helpers](#a-model-for-helpers) on another server, the full limit.
+- **Where it is offered.** Only in a chat at a terminal (never a one-off `rak "task"` or piped input), and only when the helpers' model takes more than one request at once: a model on this machine (local Ollama, LM Studio) serves one, so the chat and a helper would wait for each other. `RAK_BACKGROUND_HELPERS=off` (or Background helpers in `/settings`) turns it off; with it off, requests are exactly as before.
+- **A report doesn't start new work.** The request rak sends by itself to report a result can't start another background helper, so a failing helper can't loop with nobody watching; the model tells you, and you decide.
+- **`/clear` and `/resume`** with helpers running say their answers will still arrive in this chat.
+
+On kimi-k2.6 and glm-5.2 both started background helpers when asked and stayed in the foreground otherwise, never waited on or repeated one, and reported each answer in a few lines (2026-12-15; details in the [design notes](superpowers/specs/2026-12-15-background-helpers-design.md)).
+
+## A model for helpers
+
+Helpers use the chat's model unless you give them one of their own, for example a cheaper or faster cloud model while you chat with a strong one:
+
+```
+rak --helper-provider ollama-cloud --helper-model glm-5.2:cloud
+```
+
+or for every chat, in `/settings` (Helpers: provider, Helpers: model) or `~/.config/rak/.env`:
+
+```
+RAK_HELPER_PROVIDER=ollama-cloud     # empty: the chat's provider
+RAK_HELPER_MODEL=glm-5.2:cloud       # empty: the chat's model
+```
+
+- Every helper uses it: foreground, writing and background. `/model` then changes the chat's model only, and says where helpers stay.
+- The welcome panel shows it on its `helpers` line.
+- It gets no effort level or reply cap from the chat's settings (they are the chat model's), as the image reader doesn't.
+- How many helpers run at once follows the helper model's server: a chat on a model on this machine with a cloud helper model gets 2 or 3 helpers at once, and can use background helpers.
+- If it can't be used (no key, unknown provider), rak says so at the start and helpers use the chat's model.
+- The next-request guess uses it too.
 
 ## Tools of your own
 

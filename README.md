@@ -30,7 +30,7 @@
 
 https://github.com/user-attachments/assets/f4240c81-fa2b-43c0-81f5-cdcfeb9a56ef
 
-📘 **New to rak?** Read [The rak Manual](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) (PDF, covers alpha.74): every feature step by step, from the first install to teams of agents.
+📘 **New to rak?** Read [The rak Manual](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) (PDF, covers alpha.75): every feature step by step, from the first install to teams of agents.
 
 rak is the cross-platform sibling of [sak](https://github.com/ayman3000/sak). sak is built on SwiftAgentKit and stays the Mac tool; rak carries the same prompt, the same tool designs and the same loop to Linux and macOS.
 
@@ -136,10 +136,12 @@ The full walkthrough, every chat command and every option are in [docs/usage.md]
 
 ## What's new
 
-**v0.1.0-alpha.74** (2026-12-13): an easier first ten minutes. `rak setup` finds Ollama on another machine through `OLLAMA_HOST`; a server that is down or unreachable is reported in seconds, saying where its address came from and what to do; a chat started with a model the server doesn't have opens the model picker at once; a run before setup points to `rak setup`; a model that stays silent for a minute gets a hint; and approval prompts say they end with Enter.
+**v0.1.0-alpha.75** (2026-12-15): helpers in the background. Ask for work "in the background" and keep chatting: a read-only helper does it, and its answer comes back by itself when you're not typing (or with your next message when you are). `/helpers` lists and stops them. Helpers can also run on a model of their own (`--helper-model`, or Helpers in `/settings`), say a cheaper cloud model while you chat with a strong one. See [Background helpers](docs/tools.md#background-helpers). Also: keys typed while a reply runs show at the next prompt at once.
 
 <details>
 <summary><b>Earlier releases</b></summary>
+
+**v0.1.0-alpha.74** (2026-12-13): an easier first ten minutes. `rak setup` finds Ollama on another machine through `OLLAMA_HOST`; a server that is down or unreachable is reported in seconds, saying where its address came from and what to do; a chat started with a model the server doesn't have opens the model picker at once; a run before setup points to `rak setup`; a model that stays silent for a minute gets a hint; and approval prompts say they end with Enter.
 
 **v0.1.0-alpha.73** (2026-12-12): rak can check an interactive terminal program (a full-screen app, a menu, a game) in a real terminal: `run_terminal` starts it, types keys, and returns the screen a person would see, even after a curses app quits. It is opt-in (`--terminal-check`, or Terminal check in `/settings`), because on our tests it cost more tokens without more working programs ([numbers](bench/terminal/README.md)). For everyone, when a piped run shows a program needed a terminal, rak says it wasn't checked in one.
 
@@ -349,7 +351,7 @@ rak is measured on tasks graded by tests the agent never sees: six small Python 
 
 | Guide | What's in it |
 |---|---|
-| [The rak Manual (PDF)](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) | The whole of rak step by step for alpha.74: install, the chat, providers, project notes, your own tools, skills, MCP servers, helpers, talk mode and your phone |
+| [The rak Manual (PDF)](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) | The whole of rak step by step for alpha.75: install, the chat, providers, project notes, your own tools, skills, MCP servers, helpers, talk mode and your phone |
 | [Using rak](docs/usage.md) | Setup, the chat and its commands, every command-line option, exit codes |
 | [Providers and models](docs/providers.md) | The providers (seven tested, more upcoming), signing in with ChatGPT, choosing a model, keys, fallback, prompt caching |
 | [Tools and large projects](docs/tools.md) | Every tool, tools of your own, the write check, working on big codebases |
