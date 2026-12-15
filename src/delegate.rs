@@ -103,6 +103,13 @@ pub trait Host {
     fn offers_background(&self) -> bool {
         false
     }
+    /// True while a request only reports ended background helpers: a
+    /// background call is refused then, so a failing helper can't be started
+    /// again and again with nobody at the keyboard. The tool itself is
+    /// unchanged (changing tools mid-chat breaks the prompt cache).
+    fn background_paused(&self) -> bool {
+        false
+    }
 }
 
 pub struct Delegate {
@@ -237,6 +244,9 @@ impl Delegate {
         out
     }
 }
+
+const PAUSED_REFUSAL: &str = "This request only reports what background helpers found, so no new background work starts \
+                              now. Tell the person what came back; they can ask for more.";
 
 const READ_ONLY_REFUSAL: &str = "Background helpers are read-only. Drop \"writes\" to run it in the background, or run it \
                                  in the foreground to let it change files.";
@@ -547,6 +557,9 @@ impl Tool for Delegate {
         for (i, call) in calls.iter().enumerate() {
             match task_of(call) {
                 None => out[i] = Some(ToolResult::err("delegate requires `task`.")),
+                Some(_) if offered && flag(call.get("background")) && self.host.background_paused() => {
+                    out[i] = Some(ToolResult::err(PAUSED_REFUSAL))
+                }
                 Some(task) if offered && flag(call.get("background")) => out[i] = Some(self.start_background(task)),
                 Some(task) => {
                     at.push(i);
@@ -933,6 +946,7 @@ mod tests {
         wait: Duration,
         limit: usize,
         chat: Stop,
+        paused: bool,
     }
     impl Host for BackgroundHost {
         fn make(&self, _: Option<&[String]>, stop: Option<&Stop>) -> Helper {
@@ -956,11 +970,35 @@ mod tests {
         fn offers_background(&self) -> bool {
             true
         }
+        fn background_paused(&self) -> bool {
+            self.paused
+        }
     }
 
     fn background(wait_ms: u64, limit: usize) -> (Delegate, Stop) {
         let chat = Stop::new();
-        (Delegate::new(Box::new(BackgroundHost { wait: Duration::from_millis(wait_ms), limit, chat: chat.clone() })), chat)
+        let host = BackgroundHost { wait: Duration::from_millis(wait_ms), limit, chat: chat.clone(), paused: false };
+        (Delegate::new(Box::new(host)), chat)
+    }
+
+    #[test]
+    fn a_paused_host_refuses_background_calls_and_still_runs_foreground_ones() {
+        let host = BackgroundHost { wait: Duration::ZERO, limit: 3, chat: Stop::new(), paused: true };
+        let tool = Delegate::new(Box::new(host));
+        let results = tool.run_together(&[json!({ "task": "a", "background": true }), json!({ "task": "b" })]);
+        assert!(!results[0].ok);
+        assert_eq!(
+            results[0].text,
+            "This request only reports what background helpers found, so no new background work starts now. Tell the \
+             person what came back; they can ask for more."
+        );
+        assert_eq!(tool.jobs.running_count() + tool.jobs.ended_waiting(), 0, "nothing started");
+        assert!(results[1].ok && results[1].text.starts_with("Found it"), "{}", results[1].text);
+        // The schema is the same either way (the prompt cache holds).
+        assert_eq!(tool.parameters()["properties"]["background"]["type"], "boolean");
+        // Not paused: it starts.
+        let (tool, _) = background(0, 3);
+        assert!(tool.run(&json!({ "task": "a", "background": true })).text.starts_with("Started helper 1"));
     }
 
     fn wait_for_end(jobs: &HelperJobs) -> Vec<(usize, String, Ended)> {

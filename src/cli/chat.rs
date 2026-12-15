@@ -442,7 +442,10 @@ fn deliver_helpers(s: &mut Session) {
         link.set_busy(true);
         link.begin(&title, false);
     }
+    // No new background helpers from this request: nobody asked for it.
+    let paused = super::session::PauseBackground::new(&s.background_paused);
     run_one(s, &title);
+    drop(paused);
     if let Some(link) = &link {
         link.set_busy(false);
     }

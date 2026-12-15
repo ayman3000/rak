@@ -126,6 +126,11 @@ Otherwise the tool's schema and description are byte-identical to today's.
 - Refused, with the reason as the tool result (nothing started):
   - with `writes`: `Background helpers are read-only. Drop "writes" to run it in the background, or run it in the foreground to let it change files.`
   - at the limit: `N helpers are already running in the background (the most at once for this model). Run this one in the foreground, or start it when one has finished.`
+  - during a request rak sends by itself to report ended helpers (a delivery;
+    `Host::background_paused`): `This request only reports what background helpers found, so no new background work starts now. Tell the person what came back; they can ask for more.`
+    Otherwise a failing helper could be reported, started again and fail again
+    with nobody at the keyboard. The schema and description stay as they are
+    (changing tools mid-chat breaks the prompt cache); foreground calls still run.
 - `label`: the task's first line, cut to 50 characters (`shorten`).
 
 #### HelperJobs (new, src/helper_jobs.rs, in the library; apart from `ctx.jobs`, the run_shell servers)
@@ -188,6 +193,9 @@ pub enum JobOutcome { Answered(String), Failed(String), Stopped }
   title (`Background helper 1 finished: <label>`; what logs and the next-request
   guess see) and whose `s.extra` is `delivery_text(take_ended(), running())`.
   It is not added to the editor's history.
+  While it runs, `Session::background_paused` (shared with `Helpers`) is set,
+  through a guard (`PauseBackground`) that clears it when the request ends,
+  however it ends.
 - **`s.extra`** (new `Option<String>` on `Session`, taken once per request):
   `run_one` appends it to the model's text **after** `attach_images`, so a
   path in a helper's answer is never read as an image to attach.

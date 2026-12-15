@@ -97,6 +97,9 @@ pub struct Session {
     pub suggestion: std::sync::Arc<std::sync::Mutex<rak::suggest::Suggestion>>,
     /// Background helpers started by delegate, and their results.
     pub jobs: rak::helper_jobs::HelperJobs,
+    /// True while a request only reports ended helpers (`PauseBackground`):
+    /// shared with `Helpers`, which then refuses background calls.
+    pub background_paused: Rc<Cell<bool>>,
     /// Text rak adds to the next request, after the person's own; taken by `run_one`.
     pub extra: Option<String>,
     /// The model delegate's helpers use, and what they spent since it was last counted.
@@ -471,6 +474,24 @@ pub fn helper_target<T: Clone>(fixed: Option<&T>, chat: T) -> T {
     fixed.cloned().unwrap_or(chat)
 }
 
+/// While a request only reports ended background helpers: no new background
+/// helper starts (`Host::background_paused`). Set by `new`, cleared when
+/// dropped, so an early return or a panic can't leave it set.
+pub struct PauseBackground(Rc<Cell<bool>>);
+
+impl PauseBackground {
+    pub fn new(flag: &Rc<Cell<bool>>) -> Self {
+        flag.set(true);
+        PauseBackground(flag.clone())
+    }
+}
+
+impl Drop for PauseBackground {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+
 /// After the chat's model, window or helper settings change: helpers follow
 /// the chat unless a helper model is set.
 pub fn sync_helper_model(s: &Session) {
@@ -819,6 +840,7 @@ pub fn run(mut o: Options) -> i32 {
     // A writing helper's edits and commands are asked about like the agent's
     // own; the question is set up below, with the agent's.
     let helper_approve: HelperApprove = Default::default();
+    let background_paused = Rc::new(Cell::new(false));
     let delegate = rak::delegate::Delegate::new(Box::new(Helpers {
         approve: helper_approve.clone(),
         current: helper_model.clone(),
@@ -833,6 +855,7 @@ pub fn run(mut o: Options) -> i32 {
         chains: RefCell::new(Vec::new()),
         on_terminal: chat && interactive,
         background_setting: o.background_helpers,
+        paused: background_paused.clone(),
     }));
     let (helper_usage, helper_calls) = (delegate.usage.clone(), delegate.calls.clone());
     let helper_jobs = delegate.jobs.clone();
@@ -1080,6 +1103,7 @@ pub fn run(mut o: Options) -> i32 {
         todo,
         suggestion: Default::default(),
         jobs: helper_jobs,
+        background_paused,
         extra: None,
         helper_model,
         helper_fixed,
@@ -1297,6 +1321,8 @@ struct Helpers {
     on_terminal: bool,
     /// RAK_BACKGROUND_HELPERS.
     background_setting: bool,
+    /// Shared with `Session::background_paused`.
+    paused: Rc<Cell<bool>>,
 }
 
 impl rak::delegate::Host for Helpers {
@@ -1345,6 +1371,9 @@ impl rak::delegate::Host for Helpers {
     }
     fn offers_background(&self) -> bool {
         offers_background(self.on_terminal, self.background_setting, self.limit())
+    }
+    fn background_paused(&self) -> bool {
+        self.paused.get()
     }
     fn limit(&self) -> usize {
         // The end-to-end check's fake server is on 127.0.0.1, where the limit is 1.
@@ -2155,6 +2184,22 @@ mod tests {
         // Same provider: the address stays.
         o.helper_provider = Some("openai".into());
         assert_eq!(super::helper_options(&o).base_url.as_deref(), Some("http://example.test/v1"));
+    }
+
+    #[test]
+    fn background_work_is_paused_for_a_delivery_and_resumed_after_it_even_on_a_panic() {
+        let flag = std::rc::Rc::new(std::cell::Cell::new(false));
+        {
+            let _paused = super::PauseBackground::new(&flag);
+            assert!(flag.get());
+        }
+        assert!(!flag.get(), "cleared when the delivery ends");
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _paused = super::PauseBackground::new(&flag);
+            panic!("the request failed");
+        }));
+        assert!(caught.is_err());
+        assert!(!flag.get(), "cleared on the way out of a failure too");
     }
 
     #[test]
