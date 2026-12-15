@@ -31,7 +31,8 @@ Linux, in Docker (source copied in so the container's build doesn't share `targe
    `REPORTED-OK`; the request carries `Background helper 1 ("…") finished. Its answer:` and `HELPER-ANSWER`.
    It is sent within ~1 s of the helper's answer (the log's times), and the footer drops the helper.
 6. A second helper; `half` is typed and left. When it ends: `● a background helper finished; its answer goes
-   with your next message` above the prompt, `half` still on the prompt line, the footer redrawn without the
+   with your next message, or by itself if you clear the line` above the prompt (two rows at 80 columns),
+   `half` still on the prompt line, the footer redrawn without the
    helper. ` typed` + Enter → the request starts `half typed` and carries
    `(Also, from rak, not typed by the person:)` and the delivery.
 7. `/helpers` lists `1  check every link in docs/  done, reported`.

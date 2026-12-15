@@ -13,8 +13,20 @@ sys.path.insert(0, os.path.join(REPO, "bench", "terminal"))
 import ptycheck  # noqa: E402
 
 LABEL = "check every link in docs/"
+NOTE = "● a background helper finished; its answer goes with your next message, or by itself if you clear the line"
 ANSI = re.compile(r"\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b[()][0-9A-Za-z]|\x1b[@-Z\\-_]")
 results = []
+
+
+def note_fills(rows, note_at, at, cols):
+    """The note starts at row `note_at` and fills the rows down to the prompt (row `at`), wrapped at `cols`;
+    anything left between is blank or a rule."""
+    if not 0 <= note_at < at:
+        return False
+    text, i = rows[note_at], note_at + 1
+    while len(text.rstrip()) < len(NOTE) and i < at:
+        text, i = text.ljust(cols) + rows[i], i + 1
+    return text.rstrip() == NOTE and all(not x.strip() or x.startswith("──") for x in rows[i:at])
 
 
 def step(name, ok, detail=""):
@@ -127,8 +139,9 @@ def scenario(r):
     at, rows = prompt_line(s.screen())
     note_at = max((i for i, x in enumerate(rows) if "● a background helper finished" in x), default=-1)
     kept = at >= 0 and rows[at].rstrip().endswith("half")
-    above = 0 <= note_at < at and all(not x.strip() or x.startswith("──") for x in rows[note_at + 1:at])
-    step("6b. the note shows above the prompt; 'half' is still on the prompt line", noted and kept and above,
+    above = note_fills(rows, note_at, at, s.cols)
+    step("6b. the note (two rows at 80 columns) shows above the prompt; 'half' is still on the prompt line",
+         noted and kept and above,
          s.screen())
     step("6c. the footer was redrawn when the helper ended (no 'helper working')", "helper working" not in s.screen(),
          s.screen())
