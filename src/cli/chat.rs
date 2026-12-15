@@ -162,6 +162,10 @@ pub fn run(s: &mut Session, editor: &mut Editor) {
     }
     // A release this look finds is said in this chat too, once, before the next prompt.
     let found = super::update::check_in_background(at_start);
+    // What the prompt last said about background helpers, kept across prompts
+    // so a note is shown once per result.
+    let seen = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let count = std::rc::Rc::new(std::cell::Cell::new(s.jobs.running_count()));
     // Once ever: offer to fill in the person's profile (user.md).
     super::me::offer(s);
     if s.o.remote {
@@ -213,19 +217,11 @@ pub fn run(s: &mut Session, editor: &mut Editor) {
         editor.set_footer(Some(Box::new(move |cols, guess| welcome::input_footer(mode, cols, guess, color, jobs.running_count()))));
         // Background helpers: a note when one ends, the footer redrawn when
         // their count changes, and the answers reported at an empty prompt.
-        let (jobs, mut seen, mut count) = (s.jobs.clone(), 0usize, s.jobs.running_count());
+        let (jobs, seen, count) = (s.jobs.clone(), seen.clone(), count.clone());
         editor.set_news(Some(Box::new(move || {
-            let waiting = jobs.ended_waiting();
-            let now = jobs.running_count();
-            let note = (waiting > seen).then(|| {
-                if waiting == 1 {
-                    "● a background helper finished; its answer goes with your next message".to_string()
-                } else {
-                    format!("● {waiting} background helpers ended; their answers go with your next message")
-                }
-            });
-            let news = super::editor::News { waiting: waiting > 0, note, redraw: now != count };
-            (seen, count) = (waiting, now);
+            let (news, now_seen, now_count) = news_from(seen.get(), count.get(), jobs.ended_waiting(), jobs.running_count());
+            seen.set(now_seen);
+            count.set(now_count);
             news
         })));
         editor.set_ghost(Some(s.suggestion.clone()));
@@ -250,7 +246,8 @@ pub fn run(s: &mut Session, editor: &mut Editor) {
             println!();
             link.set_busy(true);
             link.begin(&line, true);
-            s.extra = helpers_extra(s);
+            let more = helpers_extra(s);
+            s.extra = join_extra(s.extra.take(), more);
             run_one(s, &line);
             link.set_busy(false);
             continue;
@@ -280,7 +277,8 @@ pub fn run(s: &mut Session, editor: &mut Editor) {
             link.set_busy(true);
             link.begin(&input, false);
         }
-        s.extra = helpers_extra(s);
+        let more = helpers_extra(s);
+        s.extra = join_extra(s.extra.take(), more);
         run_one(s, &input);
         if let Some(link) = &link {
             link.set_busy(false);
@@ -428,15 +426,55 @@ fn deliver_helpers(s: &mut Session) {
     if ended.is_empty() {
         return;
     }
+    report_ended(s, &ended);
+    println!();
+    let text = rak::helper_jobs::delivery_text(&ended, &s.jobs.running());
+    s.extra = join_extra(s.extra.take(), Some(text));
+    let title = rak::helper_jobs::delivery_title(&ended);
+    // The phone (with /remote) sees the request like any other.
+    let link = super::remote::live(s);
+    if let Some(link) = &link {
+        link.set_busy(true);
+        link.begin(&title, false);
+    }
+    run_one(s, &title);
+    if let Some(link) = &link {
+        link.set_busy(false);
+    }
+}
+
+/// Ended helpers' lines, and what they spent added to the chat's totals.
+fn report_ended(s: &mut Session, ended: &[(usize, String, rak::helper_jobs::Ended)]) {
     let color = s.ui.borrow().out_color;
-    for (n, label, e) in &ended {
+    for (n, label, e) in ended {
         println!("{}", paint(color, Style::Dim, &rak::helper_jobs::finished_line(*n, label, e)));
         s.agent.usage.add(e.usage);
         s.helper_calls_total += e.tool_calls;
     }
-    println!();
-    s.extra = Some(rak::helper_jobs::delivery_text(&ended, &s.jobs.running()));
-    run_one(s, &rak::helper_jobs::delivery_title(&ended));
+}
+
+/// Pure — unit-tested. Text rak adds to a request: what was carried over
+/// (kept after a failed image read), then what is new.
+pub fn join_extra(a: Option<String>, b: Option<String>) -> Option<String> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(format!("{a}\n\n{b}")),
+        (a, b) => a.or(b),
+    }
+}
+
+/// Pure — unit-tested. What the prompt hears about background helpers, given
+/// what it last saw (`seen` ended waiting, `count` running) and what is so
+/// now; returns the new `seen` and `count`. A note once per new ended count,
+/// a redraw only when the running count changes.
+pub fn news_from(seen: usize, count: usize, waiting: usize, now: usize) -> (super::editor::News, usize, usize) {
+    let note = (waiting > seen).then(|| {
+        if waiting == 1 {
+            "● a background helper finished; its answer goes with your next message".to_string()
+        } else {
+            format!("● {waiting} background helpers ended; their answers go with your next message")
+        }
+    });
+    (super::editor::News { waiting: waiting > 0, note, redraw: now != count }, waiting, now)
 }
 
 /// What a request the person sends carries: answers that ended meanwhile, or
@@ -447,12 +485,7 @@ fn helpers_extra(s: &mut Session) -> Option<String> {
     if ended.is_empty() {
         return (!running.is_empty()).then(|| rak::helper_jobs::running_note(&running));
     }
-    let color = s.ui.borrow().out_color;
-    for (n, label, e) in &ended {
-        println!("{}", paint(color, Style::Dim, &rak::helper_jobs::finished_line(*n, label, e)));
-        s.agent.usage.add(e.usage);
-        s.helper_calls_total += e.tool_calls;
-    }
+    report_ended(s, &ended);
     Some(format!("(Also, from rak, not typed by the person:)\n{}", rak::helper_jobs::delivery_text(&ended, &running)))
 }
 
@@ -488,6 +521,7 @@ fn helpers_command(s: &mut Session, args: &str) {
                 println!("{line}");
             }
         }
+        ["stop", "all"] if s.jobs.running_count() == 0 => println!("No background helpers are running."),
         ["stop", "all"] => {
             s.jobs.stop_all();
             println!("Stopping them; each one's report says it was stopped.");
@@ -1365,6 +1399,35 @@ mod tests {
     use super::*;
     use rak::tools::shell::JobInfo;
     use std::path::PathBuf;
+
+    #[test]
+    fn extra_text_carried_over_is_kept() {
+        assert_eq!(join_extra(None, None), None);
+        assert_eq!(join_extra(Some("a".into()), None), Some("a".into()));
+        assert_eq!(join_extra(None, Some("b".into())), Some("b".into()));
+        assert_eq!(join_extra(Some("a".into()), Some("b".into())), Some("a\n\nb".into()));
+    }
+
+    #[test]
+    fn the_prompt_notes_each_ended_count_once_and_redraws_when_the_count_changes() {
+        // Nothing yet: nothing to say.
+        let (news, seen, count) = news_from(0, 1, 0, 1);
+        assert!(!news.waiting && news.note.is_none() && !news.redraw);
+        // One ended: noted once, the footer redrawn (1 running -> 0).
+        let (news, seen, count) = news_from(seen, count, 1, 0);
+        assert!(news.waiting && news.redraw);
+        assert_eq!(news.note.as_deref(), Some("● a background helper finished; its answer goes with your next message"));
+        // Asked again: still waiting, no note again, no redraw.
+        let (news, seen, count) = news_from(seen, count, 1, 0);
+        assert!(news.waiting && news.note.is_none() && !news.redraw);
+        // A second one ends while the first waits: a note for both.
+        let (news, seen, count) = news_from(seen, count, 2, 0);
+        assert_eq!(news.note.as_deref(), Some("● 2 background helpers ended; their answers go with your next message"));
+        // Delivered: nothing waits, nothing to note.
+        let (news, seen, _) = news_from(seen, count, 0, 0);
+        assert!(!news.waiting && news.note.is_none() && !news.redraw);
+        assert_eq!(seen, 0);
+    }
 
     #[test]
     fn helpers_are_listed_with_where_they_are() {
