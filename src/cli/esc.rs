@@ -212,6 +212,12 @@ pub fn typed_key() -> Option<u8> {
     None
 }
 
+/// Keys as if typed while a request ran, for tests.
+#[cfg(all(test, unix))]
+pub fn push_typed(keys: &[u8]) {
+    unix::TYPED.lock().unwrap().extend(keys);
+}
+
 /// Drops the keys typed while the request ran.
 pub fn drop_typed() {
     #[cfg(unix)]

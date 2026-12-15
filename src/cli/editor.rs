@@ -811,11 +811,22 @@ thread_local! {
 /// Whether a key comes within `ms`; it is kept for the next read.
 /// The end of input counts as a key too, so the prompt reads it and ends.
 fn wait_for_key(ms: i32) -> bool {
+    wait_for_key_from(ms, term::input_waiting)
+}
+
+/// `wait_for_key`, with whether the terminal has input within `ms`.
+fn wait_for_key_from(ms: i32, terminal_waiting: impl Fn(i32) -> bool) -> bool {
     PEEKED.with(|p| {
         if p.get().is_some() {
             return true;
         }
-        if !term::input_waiting(ms) {
+        // Keys typed while the last request ran are already read off the
+        // terminal (esc.rs keeps them): they wait too.
+        if let Some(key) = super::esc::typed_key() {
+            p.set(Some(key));
+            return true;
+        }
+        if !terminal_waiting(ms) {
             return false;
         }
         p.set(term::read_byte(Some(0)));
@@ -841,6 +852,16 @@ mod tests {
     fn a_note_goes_above_the_prompt_and_the_prompt_is_drawn_again() {
         assert_eq!(note_above("● helper 1 finished", 0), "\r\x1b[J● helper 1 finished\r\n");
         assert_eq!(note_above("x", 2), "\x1b[2A\r\x1b[Jx\r\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keys_typed_while_a_request_ran_count_as_waiting_though_the_terminal_has_none() {
+        // The prompt waits for a key between checks for helpers' news; keys
+        // typed during the reply must not sit unread until another one comes.
+        super::super::esc::push_typed(b"x");
+        assert!(wait_for_key_from(0, |_| false));
+        assert_eq!(next_byte(Some(0)), Some(b'x'));
     }
 
     #[test]
