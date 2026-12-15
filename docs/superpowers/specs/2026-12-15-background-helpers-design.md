@@ -242,8 +242,9 @@ pub enum JobOutcome { Answered(String), Failed(String), Stopped }
 - **`/clear`, `/new`, `/resume`** while helpers run or have answers waiting:
   helpers belong to the terminal, not to a conversation, so their answers
   arrive in the chat now shown. One dim line says so
-  (`helpers_after_switch`): `N helper(s) still working; their answers will arrive in this chat. /helpers stop all stops them.`
-  (`1 helper`, `2 helpers`), or with none running and answers waiting,
+  (`helpers_after_switch`): `1 helper still working; its answer will arrive in this chat. /helpers stop all stops it.`,
+  or for several `N helpers still working; their answers will arrive in this chat. /helpers stop all stops them.`,
+  or with none running and answers waiting,
   `Answers from background helpers will arrive in this chat.`
 - **Quitting** with jobs running: the question above; yes → `stop_all()` and
   leave without waiting for the threads; no → back to the prompt. Off a

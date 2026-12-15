@@ -505,8 +505,11 @@ fn helpers_extra(s: &mut Session) -> Option<String> {
 /// come here. `running` and `waiting` (ended, not yet reported) helpers.
 pub fn helpers_after_switch(running: usize, waiting: usize) -> Option<String> {
     if running > 0 {
-        let n = if running == 1 { "1 helper".to_string() } else { format!("{running} helpers") };
-        Some(format!("{n} still working; their answers will arrive in this chat. /helpers stop all stops them."))
+        Some(if running == 1 {
+            "1 helper still working; its answer will arrive in this chat. /helpers stop all stops it.".to_string()
+        } else {
+            format!("{running} helpers still working; their answers will arrive in this chat. /helpers stop all stops them.")
+        })
     } else if waiting > 0 {
         Some("Answers from background helpers will arrive in this chat.".to_string())
     } else {
@@ -1439,7 +1442,7 @@ mod tests {
         assert_eq!(helpers_after_switch(0, 0), None);
         assert_eq!(
             helpers_after_switch(1, 0).as_deref(),
-            Some("1 helper still working; their answers will arrive in this chat. /helpers stop all stops them.")
+            Some("1 helper still working; its answer will arrive in this chat. /helpers stop all stops it.")
         );
         assert_eq!(
             helpers_after_switch(2, 1).as_deref(),
