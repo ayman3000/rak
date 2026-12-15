@@ -217,11 +217,13 @@ pub fn run(s: &mut Session, editor: &mut Editor) {
         editor.set_footer(Some(Box::new(move |cols, guess| welcome::input_footer(mode, cols, guess, color, jobs.running_count()))));
         // Background helpers: a note when one ends, the footer redrawn when
         // their count changes, and the answers reported at an empty prompt.
-        let (jobs, seen, count) = (s.jobs.clone(), seen.clone(), count.clone());
+        // Helpers started during the last request: no redraw just for them.
+        count.set(s.jobs.running_count());
+        let (jobs, said, counted) = (s.jobs.clone(), seen.clone(), count.clone());
         editor.set_news(Some(Box::new(move || {
-            let (news, now_seen, now_count) = news_from(seen.get(), count.get(), jobs.ended_waiting(), jobs.running_count());
-            seen.set(now_seen);
-            count.set(now_count);
+            let (news, now_seen, now_count) = news_from(said.get(), counted.get(), jobs.ended_waiting(), jobs.running_count());
+            said.set(now_seen);
+            counted.set(now_count);
             news
         })));
         editor.set_ghost(Some(s.suggestion.clone()));
@@ -233,6 +235,7 @@ pub fn run(s: &mut Session, editor: &mut Editor) {
         };
         if editor.take_deliver() {
             deliver_helpers(s);
+            seen.set(0); // taken: the next result is noted afresh
             continue;
         }
         let from_phone = link.as_ref().is_some_and(|link| link.take_from_phone());
@@ -247,6 +250,7 @@ pub fn run(s: &mut Session, editor: &mut Editor) {
             link.set_busy(true);
             link.begin(&line, true);
             let more = helpers_extra(s);
+            seen.set(0); // taken: a result that ends during the request is noted
             s.extra = join_extra(s.extra.take(), more);
             run_one(s, &line);
             link.set_busy(false);
@@ -278,6 +282,7 @@ pub fn run(s: &mut Session, editor: &mut Editor) {
             link.begin(&input, false);
         }
         let more = helpers_extra(s);
+        seen.set(0); // taken: a result that ends during the request is noted
         s.extra = join_extra(s.extra.take(), more);
         run_one(s, &input);
         if let Some(link) = &link {
@@ -1427,6 +1432,18 @@ mod tests {
         let (news, seen, _) = news_from(seen, count, 0, 0);
         assert!(!news.waiting && news.note.is_none() && !news.redraw);
         assert_eq!(seen, 0);
+    }
+
+    #[test]
+    fn a_new_result_is_noted_after_an_earlier_one_was_taken() {
+        // One noted: seen 1.
+        let (news, seen, count) = news_from(0, 0, 1, 0);
+        assert!(news.note.is_some());
+        assert_eq!(seen, 1);
+        // Its result is taken with a request (the chat resets seen to 0);
+        // another ends during that request: noted, though the count is 1 again.
+        let (news, _, _) = news_from(0, count, 1, 0);
+        assert_eq!(news.note.as_deref(), Some("● a background helper finished; its answer goes with your next message"));
     }
 
     #[test]
