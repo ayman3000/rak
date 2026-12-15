@@ -43,11 +43,11 @@ Started helper 1 in the background. I'll tell you what it finds.
 Helper 1 found 3 dead links: …                    ← the model's short report
 ```
 
-- Under the prompt, while any run: `2 helpers working · /jobs`.
+- Under the prompt, while any run: `2 helpers working · /helpers`.
 - If the person is typing when a helper finishes, nothing interrupts them. A
   dim line appears above the prompt, `● helper 1 finished, reported with your
   next message`, and the result goes to the model together with what they send.
-- `/jobs` lists them; `/jobs stop 1` or `/jobs stop all` stops them.
+- `/helpers` lists them; `/helpers stop 1` or `/helpers stop all` stops them.
 - Esc / Ctrl-C during a reply stops that reply only, never a background helper.
 - Quitting (Ctrl-D, `/exit`) with helpers running asks once:
   `2 helpers are still working; quitting stops them. Quit? [y/N]`.
@@ -96,7 +96,9 @@ The `background` parameter, and the sentence about it in `delegate`'s
 description, exist only when **all** hold:
 - a chat on a terminal (not a one-off `rak "task"`, not piped input);
 - `delegate` is allowed (`--tools`);
-- `RAK_BACKGROUND_HELPERS` is on (new on/off setting, default **on**);
+- `RAK_BACKGROUND_HELPERS` is on (new on/off setting, default **on**; read at
+  start, `now: false`, since changing the tools mid-chat would also void the
+  prompt cache);
 - the helper model allows more than one helper at once
   (`limit_for(helper backend) > 1`). A model on this machine serves one
   request at a time, so the chat and the helper would wait for each other.
@@ -126,10 +128,10 @@ Otherwise the tool's schema and description are byte-identical to today's.
   - at the limit: `N helpers are already running in the background (the most at once for this model). Run this one in the foreground, or start it when one has finished.`
 - `label`: the task's first line, cut to 50 characters (`shorten`).
 
-#### Jobs (new, src/jobs.rs, in the library)
+#### HelperJobs (new, src/helper_jobs.rs, in the library; apart from `ctx.jobs`, the run_shell servers)
 
 ```rust
-pub struct Jobs(Arc<Mutex<State>>);   // Clone; shared by Delegate and the chat
+pub struct HelperJobs(Arc<Mutex<State>>);   // Clone; shared by Delegate and the chat
 struct State { next: usize, jobs: Vec<Job> }
 pub struct Job { pub number: usize, pub label: String, pub started: Instant,
                  pub stop: Stop, pub tool_calls: usize, pub last_step: String,
@@ -138,13 +140,13 @@ pub struct Ended { pub outcome: JobOutcome, pub usage: Usage, pub summary: Strin
 pub enum JobOutcome { Answered(String), Failed(String), Stopped }
 ```
 
-- `start(label, limit, run: impl FnOnce(Stop, Sender<Message>) -> Finished + Send + 'static) -> Result<usize, String>`:
-  checks the limit (jobs without `end`), numbers the job (1, 2, … per chat),
-  spawns a detached `std::thread`. A second thread per job drains its
-  messages and updates `tool_calls` and `last_step`. When `run` returns it
-  writes `end`.
+- `add(label, stop, limit) -> Result<usize, String>`: checks the limit (jobs
+  without `end`), numbers the job (1, 2, … per chat). `step(number, text)`
+  counts a tool call and keeps it as `last_step`; `finish(number, ended)`.
+  `Delegate` owns the threads: one detached `std::thread` per job runs
+  `run_helper`, and a second drains its messages into `step`.
 - `running() -> Vec<(usize, String)>`, `take_ended() -> Vec<(usize, String, Ended)>`
-  (marks them delivered), `stop(number)`, `stop_all()`, `list()` for `/jobs`.
+  (marks them delivered), `stop(number)`, `stop_all()`, `list()` for `/helpers`.
 - Pure functions, unit-tested:
   - `delivery_text(ended, still_running) -> String`
   - `running_note(running) -> String`
@@ -155,7 +157,7 @@ pub enum JobOutcome { Answered(String), Failed(String), Stopped }
 - **Its own `Stop`.** `Host::make` gains a `stop: &Stop` parameter; the
   provider (`make_provider(..., stop)`) and `Helper.stop` use it. Foreground
   calls pass the chat's stop as now; background ones a fresh `Stop` kept in
-  the `Job`. So Esc stops replies, `/jobs stop` stops jobs.
+  the `Job`. So Esc stops replies, `/helpers stop` stops jobs.
 - **Read-only**: `make(None, …)`, the same tools a read-only helper has today
   (reading tools, plus `web_search` with a key, filtered by `--tools`). None
   needs approval, so a background helper never asks the person anything.
@@ -175,34 +177,38 @@ pub enum JobOutcome { Answered(String), Failed(String), Stopped }
   ```
   On `Ended`:
   - the line is empty (and no paste, history search or menu is in progress):
-    `read_line` ends and returns `Line::Deliver`;
+    `read_line` ends, returning an empty line, and `editor.take_deliver()`
+    is then true (an empty line is already skipped by every caller, so no
+    caller is surprised);
   - otherwise: a dim line above the prompt, the text kept, editing goes on.
 
-  `read_line` returns a new `enum Line { Typed(String), Deliver }` inside the
-  existing `Option` (None is still end of input). Callers other than the main
-  chat prompt (`… ` continuation lines and other prompts) don't set the hook
-  and only ever see `Typed`.
-- **Delivering.** On `Deliver`, the chat prints each `finished_line`, then
-  runs one request whose text is `delivery_text(take_ended(), running())`,
-  as a phone request runs today (chat.rs:221). It is not added to the
-  editor's history.
+  Only the main chat prompt sets the hook.
+- **Delivering.** When `take_deliver()` is true, the chat prints each
+  `finished_line`, then runs one request (`run_one`) whose task is the short
+  title (`Background helper 1 finished: <label>`; what logs and the next-request
+  guess see) and whose `s.extra` is `delivery_text(take_ended(), running())`.
+  It is not added to the editor's history.
+- **`s.extra`** (new `Option<String>` on `Session`, taken once per request):
+  `run_one` appends it to the model's text **after** `attach_images`, so a
+  path in a helper's answer is never read as an image to attach.
 - **Attached.** When the person sends a request and jobs have ended
-  undelivered, the request text becomes
-  `<what they typed>\n\n(Also, from rak, not typed by the person:)\n<delivery_text>`.
+  undelivered, `s.extra` is
+  `(Also, from rak, not typed by the person:)\n<delivery_text>`, appended after
+  what they typed.
   Slash commands never carry results; after one, the prompt comes back empty
   and delivery happens on its own.
 - **While a reply runs**, results wait; the prompt that follows the reply
   delivers them at once (empty line) or with the next request.
 - **Running note.** Each request sent while jobs run (and no delivery is in
-  it) gets `running_note(running())` appended to the text the model sees.
+  it) gets `running_note(running())` as its `s.extra`.
   Never in the system prompt, so the prompt cache holds.
 - **Footer.** `welcome::input_footer` gains the count:
-  `N helper(s) working · /jobs`. The `Count` news redraws it.
-- **`/jobs`** (commands.rs, `HELP` and `KNOWN`):
+  `N helper(s) working · /helpers`. The `Count` news redraws it.
+- **`/helpers`** (commands.rs, `HELP` and `KNOWN`; not `/jobs`, which already lists the servers run_shell started in the background):
   ```
   1  check every link in docs/…   running 2m 10s · 14 tool calls · read_file docs/usage.md
   2  map the auth flow…           done, reported
-  /jobs stop N · /jobs stop all
+  /helpers stop N · /helpers stop all
   ```
   With none: `No background helpers in this chat.`
 - **Quitting** with jobs running: the question above; yes → `stop_all()` and
@@ -237,7 +243,7 @@ and, if others still run, the running note:
 - Writing helpers in the background (approvals at an idle prompt, file clashes).
 - Fallback to another model inside a background helper.
 - Jobs surviving a quit or carried into `rak -c`.
-- Live step lines for background helpers (only `/jobs` shows progress).
+- Live step lines for background helpers (only `/helpers` shows progress).
 - Mirroring a delivery's reply to the phone with `/remote` beyond what any
   reply already does (checked, not promised; see Checks).
 
@@ -247,7 +253,7 @@ and, if others still run, the running note:
   call returns before its helper finishes (a fake model blocked on a channel);
   `writes` + background refused; the limit refused; `flag()` cases; mixed
   foreground and background calls keep their order.
-- jobs.rs: numbering; `take_ended` once only; `stop(n)` ends that job as
+- helper_jobs.rs: numbering; `take_ended` once only; `stop(n)` ends that job as
   `Stopped` and not the others; the chat's `Stop` doesn't reach a job;
   `delivery_text`, `running_note`, `finished_line` texts.
 - session.rs: helper model resolution (flag > setting > none; other provider
@@ -256,10 +262,17 @@ and, if others still run, the running note:
   and falls back to the chat's model.
 - editor.rs: `News::Ended` on an empty line returns `Deliver`; with text typed,
   the text is kept and the line printed.
-- tests/cli.rs (fake server): a chat starts a background helper, the next
-  typed request runs while it works and carries the running note, the result
-  is delivered as its own request with the delivery text; with the setting off,
-  the request body equals today's.
+- An offering function, pure: chat on a terminal, delegate allowed, setting on,
+  limit > 1; and with it false, `delegate`.s schema and description equal
+  today.s (one-off runs are already covered by tests/cli.rs `first_request`).
+- End to end, in a pseudo-terminal (bench/background/e2e.py on
+  bench/terminal/ptycheck.py, against a scripted fake model server): a
+  background helper starts, a typed request runs while it works and carries
+  the running note, the result is delivered by itself on an empty prompt, and
+  attached to a half-typed line. Run by hand before merging, not by cargo test.
+  The fake server is on 127.0.0.1, where the limit is 1; debug builds only
+  (`cfg(debug_assertions)`) read `RAK_TEST_HELPER_LIMIT` in `Helpers::limit`
+  to raise it. Release builds ignore it.
 
 ## Checks before release
 
@@ -279,6 +292,6 @@ and, if others still run, the running note:
 
 ## Docs at release (after asking)
 
-docs/tools.md (`delegate`: background, read-only, `/jobs`), docs/usage.md
+docs/tools.md (`delegate`: background, read-only, `/helpers`), docs/usage.md
 (helper model, `RAK_BACKGROUND_HELPERS`), `.env.example`, README What's new,
 manual.
