@@ -232,6 +232,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("RAK_ALLOW_HOURS", "hours a continued chat keeps what you allowed (default 24; 0: never)"),
     ("RAK_UPDATE_CHECK", "0 stops a chat from looking for a newer release (every few hours, behind the prompt)"),
     ("RAK_TERMINAL_CHECK", "1 lets rak check interactive programs in a real terminal (run_terminal; off by default, costs more calls)"),
+    ("RAK_BACKGROUND_HELPERS", "background helpers in a chat (on/off)"),
     ("RAK_VISION_PROVIDER", "the provider of the model that reads images"),
     ("RAK_VISION_MODEL", "the model that reads images for one that can't"),
     ("RAK_HELPER_PROVIDER", "the provider of the model helpers use"),
@@ -258,6 +259,7 @@ pub fn shows_value(name: &str) -> bool {
             | "RAK_ALLOW_HOURS"
             | "RAK_UPDATE_CHECK"
             | "RAK_TERMINAL_CHECK"
+            | "RAK_BACKGROUND_HELPERS"
             | "RAK_VISION_PROVIDER"
             | "RAK_VISION_MODEL"
             | "RAK_HELPER_PROVIDER"

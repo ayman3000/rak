@@ -197,6 +197,8 @@ pub struct Options {
     pub review: bool,
     /// Offer run_terminal (checking interactive programs in a real terminal). Opt-in.
     pub terminal_check: bool,
+    /// Offer delegate's background helpers in a chat (RAK_BACKGROUND_HELPERS; on by default).
+    pub background_helpers: bool,
     /// The model that looks at images when the main one can't, and its
     /// provider (--vision-model / RAK_VISION_MODEL, --vision-provider /
     /// RAK_VISION_PROVIDER).
@@ -289,6 +291,7 @@ pub fn parse_args(args: Vec<String>) -> Options {
         no_notes: false,
         no_suggest: false,
         terminal_check: false,
+        background_helpers: true,
         continue_last: false,
         cwd: None,
         max_turns: None,

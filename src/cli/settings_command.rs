@@ -103,6 +103,14 @@ pub const SETTINGS: &[Setting] = &[
         kind: Kind::OnOff,
     },
     Setting {
+        name: "RAK_BACKGROUND_HELPERS",
+        label: "Background helpers",
+        about: "let the model run helpers in the background while you keep chatting",
+        default: "on",
+        now: false,
+        kind: Kind::OnOff,
+    },
+    Setting {
         name: "RAK_TERMINAL_CHECK",
         label: "Terminal check",
         about: "check interactive programs in a real terminal (run_terminal; more calls)",
@@ -580,6 +588,8 @@ mod tests {
         assert_eq!(shown_value(setting("RAK_EFFORT"), Some("high")), "high");
         assert_eq!(shown_value(setting("RAK_SUGGEST"), Some("0")), "off");
         // Off unless switched on.
+        assert_eq!(shown_value(setting("RAK_BACKGROUND_HELPERS"), None), "on (default)");
+        assert_eq!(shown_value(setting("RAK_BACKGROUND_HELPERS"), Some("0")), "off");
         assert_eq!(shown_value(setting("RAK_TERMINAL_CHECK"), None), "off (default)");
         assert_eq!(shown_value(setting("RAK_TERMINAL_CHECK"), Some("1")), "on");
         assert_eq!(shown_value(setting("RAK_SUGGEST"), Some("1")), "on");

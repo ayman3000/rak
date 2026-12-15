@@ -95,6 +95,11 @@ pub struct Session {
     pub todo: rak::tools::todo::TodoList,
     /// The next request, guessed in the background after each one in a chat.
     pub suggestion: std::sync::Arc<std::sync::Mutex<rak::suggest::Suggestion>>,
+    /// Background helpers started by delegate, and their results.
+    #[allow(dead_code)] // read once the chat reports finished jobs
+    pub jobs: rak::helper_jobs::HelperJobs,
+    /// Text rak adds to the next request, after the person's own; taken by `run_one`.
+    pub extra: Option<String>,
     /// The model delegate's helpers use, and what they spent since it was last counted.
     pub helper_model: Rc<RefCell<(Backend, String, usize)>>,
     /// The helper model (--helper-model), when one is set: helpers stay on it
@@ -583,6 +588,7 @@ pub fn run(mut o: Options) -> i32 {
     o.vision_provider = o.vision_provider.or_else(|| key("RAK_VISION_PROVIDER")).filter(|p| !p.trim().is_empty());
     o.helper_model = o.helper_model.or_else(|| key("RAK_HELPER_MODEL")).filter(|m| !m.trim().is_empty());
     o.helper_provider = o.helper_provider.or_else(|| key("RAK_HELPER_PROVIDER")).filter(|p| !p.trim().is_empty());
+    o.background_helpers = !super::settings_command::is_off(key("RAK_BACKGROUND_HELPERS").as_deref());
 
     let stdin_tty = std::io::stdin().is_terminal();
     let stdout_tty = std::io::stdout().is_terminal();
@@ -826,8 +832,10 @@ pub fn run(mut o: Options) -> i32 {
         notes: notes.clone(),
         tavily: key("TAVILY_API_KEY"),
         chains: RefCell::new(Vec::new()),
+        background: chat && o.background_helpers && interactive,
     }));
     let (helper_usage, helper_calls) = (delegate.usage.clone(), delegate.calls.clone());
+    let helper_jobs = delegate.jobs.clone();
     tools.push(Box::new(delegate));
     // When to use code_map, delegate and todo: without this line, models
     // searched and read whole files of a 45-file project instead.
@@ -1071,6 +1079,8 @@ pub fn run(mut o: Options) -> i32 {
         chat_id: rak::sessions::new_id(),
         todo,
         suggestion: Default::default(),
+        jobs: helper_jobs,
+        extra: None,
         helper_model,
         helper_fixed,
         helper_effort,
@@ -1242,6 +1252,21 @@ pub fn tool_allowed(list: Option<&[String]>, name: &str) -> bool {
 }
 
 /// How a writing helper's tool is approved: set once the session's question is.
+/// Pure — unit-tested. Background helpers need a chat at a terminal (results
+/// come back at its prompt), the setting on, and a helper model that serves
+/// more than one request at once.
+pub fn offers_background(chat_on_terminal: bool, setting_on: bool, limit: usize) -> bool {
+    chat_on_terminal && setting_on && limit > 1
+}
+
+/// Pure — unit-tested. The model's text with what rak adds to this request.
+fn with_extra(text: String, extra: Option<&str>) -> String {
+    match extra {
+        Some(extra) => format!("{text}\n\n{extra}"),
+        None => text,
+    }
+}
+
 type HelperApprove = Rc<RefCell<Option<Box<dyn FnMut(&str, &serde_json::Value) -> rak::agent::Approval>>>>;
 
 struct Helpers {
@@ -1256,6 +1281,8 @@ struct Helpers {
     notes: Option<String>,
     tavily: Option<String>,
     chains: RefCell<Vec<chain::State>>,
+    /// A chat at a terminal with the setting on: background helpers can report back.
+    background: bool,
 }
 
 impl rak::delegate::Host for Helpers {
@@ -1302,7 +1329,15 @@ impl rak::delegate::Host for Helpers {
             input_budget: (self.o.helper_budget > 0).then_some(self.o.helper_budget),
         }
     }
+    fn offers_background(&self) -> bool {
+        offers_background(self.background, true, self.limit())
+    }
     fn limit(&self) -> usize {
+        // The end-to-end check's fake server is on 127.0.0.1, where the limit is 1.
+        #[cfg(debug_assertions)]
+        if let Some(n) = std::env::var("RAK_TEST_HELPER_LIMIT").ok().and_then(|v| v.parse().ok()) {
+            return n;
+        }
         let current = self.current.borrow();
         rak::delegate::limit_for(&current.0.base_url, &current.1)
     }
@@ -1907,9 +1942,10 @@ pub fn run_one(s: &mut Session, task: &str) -> Outcome {
         Some(note) => format!("{note}\n\n{task}"),
         None => task.to_string(),
     };
+    let extra = s.extra.take();
     let RunResult { outcome, answer, turns } = match attach_images(s, &told) {
-        Ok((text, images)) if images.is_empty() => s.agent.run(&text),
-        Ok((text, images)) => s.agent.run_with_images(&text, images),
+        Ok((text, images)) if images.is_empty() => s.agent.run(&with_extra(text, extra.as_deref())),
+        Ok((text, images)) => s.agent.run_with_images(&with_extra(text, extra.as_deref()), images),
         Err(why) => RunResult { outcome: Outcome::Failed(why), answer: String::new(), turns: 0 },
     };
     let fell_back_to: Vec<String> = s.agent.switches[switches_before..].to_vec();
@@ -2104,6 +2140,23 @@ mod tests {
         // Same provider: the address stays.
         o.helper_provider = Some("openai".into());
         assert_eq!(super::helper_options(&o).base_url.as_deref(), Some("http://example.test/v1"));
+    }
+
+    #[test]
+    fn background_helpers_are_offered_only_where_they_can_work() {
+        assert!(super::offers_background(true, true, 2));
+        assert!(!super::offers_background(false, true, 3), "a one-off run or piped input");
+        assert!(!super::offers_background(true, false, 3), "switched off");
+        assert!(!super::offers_background(true, true, 1), "a model on this machine: chat and helper would wait for each other");
+    }
+
+    #[test]
+    fn extra_text_goes_after_the_images_are_read() {
+        assert_eq!(
+            super::with_extra("look at a.png".into(), Some("Background helper 1 … see b.png")),
+            "look at a.png\n\nBackground helper 1 … see b.png"
+        );
+        assert_eq!(super::with_extra("hi".into(), None), "hi");
     }
 
     #[test]
