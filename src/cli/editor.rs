@@ -328,6 +328,41 @@ pub fn decode_entry(line: &str) -> String {
 
 const HISTORY_KEPT: usize = 1000;
 
+/// What the chat's background helpers have to say at the prompt.
+pub struct News {
+    /// Ended helpers wait to be reported.
+    pub waiting: bool,
+    /// A line to show above the prompt, once ("● helper 1 finished, …").
+    pub note: Option<String>,
+    /// The footer changed (a helper started or ended).
+    pub redraw: bool,
+}
+
+#[derive(Debug, PartialEq)]
+enum NewsAction {
+    Deliver,
+    Note,
+    Nothing,
+}
+
+/// Pure — unit-tested. Ended helpers are reported by themselves only on an
+/// empty line nobody is busy in; otherwise they go with the next request.
+fn on_news(waiting: bool, line_empty: bool, busy: bool) -> NewsAction {
+    match (waiting, line_empty && !busy) {
+        (true, true) => NewsAction::Deliver,
+        (true, false) => NewsAction::Note,
+        _ => NewsAction::Nothing,
+    }
+}
+
+/// Pure — unit-tested. Clears the drawn prompt (the cursor is `row` rows
+/// into it), writes `note` (already painted) on its own line; the prompt is
+/// drawn under it next.
+pub fn note_above(note: &str, row: usize) -> String {
+    let up = if row > 0 { format!("\x1b[{row}A") } else { String::new() };
+    format!("{up}\r\x1b[J{note}\r\n")
+}
+
 /// Rows under the line being typed, given the screen's width and whether a
 /// guess is shown.
 pub type Footer = Box<dyn Fn(usize, bool) -> Vec<String>>;
@@ -349,6 +384,10 @@ pub struct Editor {
     /// The next request, guessed in the background: shown dim in the empty
     /// line, taken with Tab (or →).
     ghost: Option<Arc<Mutex<rak::suggest::Suggestion>>>,
+    /// Asked while the prompt waits for a key: the chat's background helpers.
+    news: Option<Box<dyn FnMut() -> News>>,
+    /// read_line ended (with an empty line) so ended helpers are reported.
+    deliver: bool,
 }
 
 impl Editor {
@@ -358,7 +397,18 @@ impl Editor {
             .and_then(|f| std::fs::read_to_string(f).ok())
             .map(|text| text.lines().filter(|l| !l.is_empty()).map(decode_entry).collect())
             .unwrap_or_default();
-        Editor { history, history_file, commands, color, starts_with: None, wake: None, footer: None, ghost: None }
+        Editor {
+            history,
+            history_file,
+            commands,
+            color,
+            starts_with: None,
+            wake: None,
+            footer: None,
+            ghost: None,
+            news: None,
+            deliver: false,
+        }
     }
 
     /// The next line read begins with this text, the cursor after it.
@@ -375,6 +425,16 @@ impl Editor {
     /// given the screen's width and whether a guess is shown.
     pub fn set_footer(&mut self, footer: Option<Footer>) {
         self.footer = footer;
+    }
+
+    /// The chat's background helpers (main prompt only).
+    pub fn set_news(&mut self, news: Option<Box<dyn FnMut() -> News>>) {
+        self.news = news;
+    }
+
+    /// True once after read_line ended to report ended helpers (it returned an empty line).
+    pub fn take_deliver(&mut self) -> bool {
+        std::mem::take(&mut self.deliver)
     }
 
     /// Where the guessed next request comes from (None: no guesses).
@@ -414,6 +474,7 @@ impl Editor {
     /// text, `styled_prompt` the same with colour.
     pub fn read_line(&mut self, plain_prompt: &str, style: Style, with_menu: bool) -> Option<String> {
         let prompt = paint(self.color, style, plain_prompt);
+        self.deliver = false;
         let Some(raw) = term::Raw::enter() else {
             return self.read_plain(&prompt);
         };
@@ -490,13 +551,35 @@ impl Editor {
 
             // While nothing is typed, a line from the phone may come instead;
             // what was half typed here is kept for the next prompt.
-            if self.wake.is_some() || guess_pending {
+            if self.wake.is_some() || guess_pending || (with_menu && self.news.is_some()) {
                 let mut came = None;
                 let mut guessed = false;
+                let mut deliver = false;
+                let mut note: Option<String> = None;
+                let mut redraw = false;
                 while !wait_for_key(250) {
                     if let Some(text) = self.wake.as_mut().and_then(|wake| wake()) {
                         came = Some(text);
                         break;
+                    }
+                    if let Some(news) = self.news.as_mut().filter(|_| with_menu) {
+                        let news = news();
+                        let busy = pasting || searching.is_some() || !matches.is_empty();
+                        match on_news(news.waiting, buffer.chars.is_empty(), busy) {
+                            NewsAction::Deliver => {
+                                deliver = true;
+                                break;
+                            }
+                            NewsAction::Note if news.note.is_some() => {
+                                note = news.note;
+                                break;
+                            }
+                            _ if news.redraw => {
+                                redraw = true;
+                                break;
+                            }
+                            _ => {}
+                        }
                     }
                     if guess_pending && !self.ghost_now().1 {
                         guessed = true;
@@ -505,6 +588,20 @@ impl Editor {
                 }
                 if guessed {
                     continue; // drawn again, with the guess
+                }
+                if deliver {
+                    // Left like any other line: the cleanup below runs.
+                    self.deliver = true;
+                    break Some(String::new());
+                }
+                if let Some(note) = note {
+                    let painted = paint(self.color, Style::Dim, &note);
+                    let _ = out.write_all(note_above(&painted, row).as_bytes());
+                    row = 0;
+                    continue;
+                }
+                if redraw {
+                    continue; // drawn again, with the new footer
                 }
                 if let Some(text) = came {
                     if !buffer.chars.is_empty() {
@@ -739,6 +836,20 @@ fn peek() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_note_goes_above_the_prompt_and_the_prompt_is_drawn_again() {
+        assert_eq!(note_above("● helper 1 finished", 0), "\r\x1b[J● helper 1 finished\r\n");
+        assert_eq!(note_above("x", 2), "\x1b[2A\r\x1b[Jx\r\n");
+    }
+
+    #[test]
+    fn ended_helpers_are_delivered_only_on_an_empty_quiet_line() {
+        assert_eq!(on_news(true, true, false), NewsAction::Deliver);
+        assert_eq!(on_news(true, false, false), NewsAction::Note);
+        assert_eq!(on_news(true, true, true), NewsAction::Note, "a paste, history search or open menu");
+        assert_eq!(on_news(false, true, false), NewsAction::Nothing);
+    }
 
     /// Keys from a fixed list of bytes; a timed read past the end gives None.
     fn keys(bytes: &[u8]) -> Vec<Key> {

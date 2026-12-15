@@ -96,7 +96,6 @@ pub struct Session {
     /// The next request, guessed in the background after each one in a chat.
     pub suggestion: std::sync::Arc<std::sync::Mutex<rak::suggest::Suggestion>>,
     /// Background helpers started by delegate, and their results.
-    #[allow(dead_code)] // read once the chat reports finished jobs
     pub jobs: rak::helper_jobs::HelperJobs,
     /// Text rak adds to the next request, after the person's own; taken by `run_one`.
     pub extra: Option<String>,

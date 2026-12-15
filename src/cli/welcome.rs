@@ -125,13 +125,20 @@ pub fn panel(info: &Info, requested: usize, color: bool) -> Vec<String> {
 /// The two rows under the line being typed, closing the box the status rule
 /// opens: a rule, then the mode and a few keys. Cut to fit; never wider than
 /// the screen, so the editor can count its rows.
-pub fn input_footer(mode: &str, cols: usize, guess: bool, color: bool) -> Vec<String> {
+/// `working`: background helpers still running (said after the mode).
+pub fn input_footer(mode: &str, cols: usize, guess: bool, color: bool, working: usize) -> Vec<String> {
     let cols = cols.max(20);
     let rule = rendered(&[span("─".repeat(cols), &[Style::C37])], color);
     let mode_style: &[Style] = if mode.starts_with("auto") { &[Style::Yellow] } else { &[Style::Dim] };
+    let helpers = match working {
+        0 => String::new(),
+        1 => " · 1 helper working · /helpers".to_string(),
+        n => format!(" · {n} helpers working · /helpers"),
+    };
     let mut hint: Line = vec![
         span("  ", &[]),
         span(mode, mode_style),
+        span(helpers, &[Style::Yellow]),
         span(
             if guess {
                 " · Tab takes the suggestion · / for commands · Ctrl-R history"
@@ -344,9 +351,18 @@ pub fn server_name(base_url: &str) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn the_footer_says_when_helpers_work() {
+        let plain = super::input_footer("asks before changes", 120, false, false, 0);
+        assert!(!plain[1].contains("helper"));
+        let one = super::input_footer("asks before changes", 120, false, false, 1);
+        assert!(one[1].contains("1 helper working · /helpers"), "{}", one[1]);
+        assert!(super::input_footer("asks before changes", 120, false, false, 2)[1].contains("2 helpers working · /helpers"));
+    }
+
+    #[test]
     fn the_footer_under_the_input_fits_the_screen() {
         for cols in [20, 50, 120] {
-            let rows = super::input_footer("auto mode", cols, cols == 50, false);
+            let rows = super::input_footer("auto mode", cols, cols == 50, false, 0);
             assert_eq!(rows.len(), 2);
             assert_eq!(super::text_width(&rows[0]), cols);
             assert!(super::text_width(&rows[1]) < cols);

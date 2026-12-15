@@ -209,9 +209,36 @@ pub fn run(s: &mut Session, editor: &mut Editor) {
             editor.start_with(&text);
         }
         let mode = mode_label(s);
-        editor.set_footer(Some(Box::new(move |cols, guess| welcome::input_footer(mode, cols, guess, color))));
+        let jobs = s.jobs.clone();
+        editor.set_footer(Some(Box::new(move |cols, guess| welcome::input_footer(mode, cols, guess, color, jobs.running_count()))));
+        // Background helpers: a note when one ends, the footer redrawn when
+        // their count changes, and the answers reported at an empty prompt.
+        let (jobs, mut seen, mut count) = (s.jobs.clone(), 0usize, s.jobs.running_count());
+        editor.set_news(Some(Box::new(move || {
+            let waiting = jobs.ended_waiting();
+            let now = jobs.running_count();
+            let note = (waiting > seen).then(|| {
+                if waiting == 1 {
+                    "● a background helper finished; its answer goes with your next message".to_string()
+                } else {
+                    format!("● {waiting} background helpers ended; their answers go with your next message")
+                }
+            });
+            let news = super::editor::News { waiting: waiting > 0, note, redraw: now != count };
+            (seen, count) = (waiting, now);
+            news
+        })));
         editor.set_ghost(Some(s.suggestion.clone()));
-        let Some(mut line) = editor.read_line("❯ ", Style::C45, true) else { break };
+        let Some(mut line) = editor.read_line("❯ ", Style::C45, true) else {
+            if may_quit(s) {
+                break;
+            }
+            continue;
+        };
+        if editor.take_deliver() {
+            deliver_helpers(s);
+            continue;
+        }
         let from_phone = link.as_ref().is_some_and(|link| link.take_from_phone());
         if from_phone {
             let link = link.clone().unwrap();
@@ -223,6 +250,7 @@ pub fn run(s: &mut Session, editor: &mut Editor) {
             println!();
             link.set_busy(true);
             link.begin(&line, true);
+            s.extra = helpers_extra(s);
             run_one(s, &line);
             link.set_busy(false);
             continue;
@@ -241,7 +269,7 @@ pub fn run(s: &mut Session, editor: &mut Editor) {
             continue;
         }
         if input.starts_with('/') {
-            if !run_command(s, &input) {
+            if !run_command(s, &input) && may_quit(s) {
                 break;
             }
             continue;
@@ -252,6 +280,7 @@ pub fn run(s: &mut Session, editor: &mut Editor) {
             link.set_busy(true);
             link.begin(&input, false);
         }
+        s.extra = helpers_extra(s);
         run_one(s, &input);
         if let Some(link) = &link {
             link.set_busy(false);
@@ -390,6 +419,105 @@ pub fn job_lines(jobs: &[rak::tools::shell::JobInfo], home: &str) -> Vec<String>
         lines.push(format!("     log: {}", welcome::short_path(&job.log.to_string_lossy(), home, 90)));
     }
     lines
+}
+
+/// Ended background helpers, reported by themselves: their lines, then one
+/// request with their answers, which the model reports.
+fn deliver_helpers(s: &mut Session) {
+    let ended = s.jobs.take_ended();
+    if ended.is_empty() {
+        return;
+    }
+    let color = s.ui.borrow().out_color;
+    for (n, label, e) in &ended {
+        println!("{}", paint(color, Style::Dim, &rak::helper_jobs::finished_line(*n, label, e)));
+        s.agent.usage.add(e.usage);
+        s.helper_calls_total += e.tool_calls;
+    }
+    println!();
+    s.extra = Some(rak::helper_jobs::delivery_text(&ended, &s.jobs.running()));
+    run_one(s, &rak::helper_jobs::delivery_title(&ended));
+}
+
+/// What a request the person sends carries: answers that ended meanwhile, or
+/// the note that helpers still run.
+fn helpers_extra(s: &mut Session) -> Option<String> {
+    let ended = s.jobs.take_ended();
+    let running = s.jobs.running();
+    if ended.is_empty() {
+        return (!running.is_empty()).then(|| rak::helper_jobs::running_note(&running));
+    }
+    let color = s.ui.borrow().out_color;
+    for (n, label, e) in &ended {
+        println!("{}", paint(color, Style::Dim, &rak::helper_jobs::finished_line(*n, label, e)));
+        s.agent.usage.add(e.usage);
+        s.helper_calls_total += e.tool_calls;
+    }
+    Some(format!("(Also, from rak, not typed by the person:)\n{}", rak::helper_jobs::delivery_text(&ended, &running)))
+}
+
+/// Pure — unit-tested. /helpers: each background helper and where it is.
+pub fn helper_lines(views: &[rak::helper_jobs::JobView]) -> Vec<String> {
+    if views.is_empty() {
+        return vec!["No background helpers in this chat.".to_string()];
+    }
+    let mut lines: Vec<String> = views
+        .iter()
+        .map(|v| {
+            let state = match v.ended {
+                None => {
+                    let calls = if v.tool_calls == 1 { "1 tool call".to_string() } else { format!("{} tool calls", v.tool_calls) };
+                    let step = if v.last_step.is_empty() { String::new() } else { format!(" · {}", v.last_step) };
+                    format!("running {}m {}s · {calls}{step}", v.seconds / 60, v.seconds % 60)
+                }
+                Some(word) => format!("{word}, {}", if v.delivered { "reported" } else { "not yet reported" }),
+            };
+            format!("{}  {}  {state}", v.number, v.label)
+        })
+        .collect();
+    lines.push("/helpers stop N · /helpers stop all".to_string());
+    lines
+}
+
+/// /helpers, /helpers stop N, /helpers stop all.
+fn helpers_command(s: &mut Session, args: &str) {
+    let words: Vec<&str> = args.split_whitespace().collect();
+    match words.as_slice() {
+        [] => {
+            for line in helper_lines(&s.jobs.snapshot()) {
+                println!("{line}");
+            }
+        }
+        ["stop", "all"] => {
+            s.jobs.stop_all();
+            println!("Stopping them; each one's report says it was stopped.");
+        }
+        ["stop", n] => match n.parse::<usize>() {
+            Ok(n) if s.jobs.stop(n) => println!("Stopping helper {n}; its report says it was stopped."),
+            _ => println!("No running helper {n}: /helpers lists them with their numbers."),
+        },
+        _ => println!("Usage: /helpers, /helpers stop N, /helpers stop all"),
+    }
+}
+
+/// Quitting with background helpers working: they end with rak, so ask once.
+/// Off a terminal, or when the answer can't be read (input closed), quit.
+fn may_quit(s: &Session) -> bool {
+    let count = s.jobs.running_count();
+    if count == 0 || !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        s.jobs.stop_all();
+        return true;
+    }
+    let what = if count == 1 { "1 helper is".to_string() } else { format!("{count} helpers are") };
+    print!("{what} still working; quitting stops {}. Quit? [y/N] ", if count == 1 { "it" } else { "them" });
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+    let mut answer = String::new();
+    let closed = !matches!(std::io::stdin().read_line(&mut answer), Ok(n) if n > 0);
+    let quit = closed || matches!(answer.trim().to_lowercase().as_str(), "y" | "yes");
+    if quit {
+        s.jobs.stop_all();
+    }
+    quit
 }
 
 /// /jobs: the servers rak started in the background; /jobs stop N or all.
@@ -1145,6 +1273,7 @@ pub fn run_command(s: &mut Session, line: &str) -> bool {
             }
         }
         "jobs" => jobs_command(s, args),
+        "helpers" => helpers_command(s, args),
         "talk" => match &s.talk {
             Some(member) => {
                 println!("{}", super::talk_command::room_line(member));
@@ -1236,6 +1365,26 @@ mod tests {
     use super::*;
     use rak::tools::shell::JobInfo;
     use std::path::PathBuf;
+
+    #[test]
+    fn helpers_are_listed_with_where_they_are() {
+        use rak::helper_jobs::JobView;
+        let view = |number, ended, delivered| JobView {
+            number,
+            label: "check every link".into(),
+            seconds: 130,
+            tool_calls: 14,
+            last_step: "read_file docs/usage.md".into(),
+            ended,
+            delivered,
+        };
+        assert_eq!(helper_lines(&[]), vec!["No background helpers in this chat.".to_string()]);
+        let lines = helper_lines(&[view(1, None, false), view(2, Some("done"), true), view(3, Some("failed"), false)]);
+        assert_eq!(lines[0], "1  check every link  running 2m 10s · 14 tool calls · read_file docs/usage.md");
+        assert_eq!(lines[1], "2  check every link  done, reported");
+        assert_eq!(lines[2], "3  check every link  failed, not yet reported");
+        assert_eq!(lines.last().unwrap(), "/helpers stop N · /helpers stop all");
+    }
 
     #[test]
     fn a_picked_engine_starts_the_prompt_with_what_it_makes() {
