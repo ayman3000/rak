@@ -12,10 +12,15 @@ Rules, first match wins:
 1. the system prompt contains "You are a helper:" -> wait 3 s, answer "HELPER-ANSWER: 3 dead links"
    (the log line is written when the answer is sent, so its time is when the helper ends). A helper started by a
    request with "slow" in it waits 30 s instead, so it is still working when the check quits;
-2. the last message is a tool result -> "STARTED-OK";
+   A helper whose task has "RETRY-ME" in it answers "HELPER-ANSWER: RETRY-ME" instead;
+2. the last message is a tool result -> "STARTED-OK"; but after a delivery with "RETRY-ME" in it (rule 3),
+   "REPORTED-AFTER-REFUSAL", logged with "refused": whether the tool result is rak's refusal to start background
+   work during a delivery;
 3. the last user message contains "Background helper N" (a delivery; not the running note "Background helpers
-   still running") -> "REPORTED-OK";
-4. the last user message contains "in the background" -> one call to delegate, background;
+   still running") -> "REPORTED-OK"; if it has "RETRY-ME" in it, one call to delegate, background, instead (the
+   model tries to start the work again; rak must refuse);
+4. the last user message contains "in the background" -> one call to delegate, background (its task has
+   "RETRY-ME" in it when the message says "retry");
 5. otherwise -> "PLAIN-ANSWER".
 """
 import json, re, sys, threading, time
@@ -25,6 +30,10 @@ PORT, LOG = int(sys.argv[1]), sys.argv[2]
 LOCK = threading.Lock()
 SLOW = {"next": False}  # the next helper started is a slow one
 DELEGATE_ARGS = json.dumps({"task": "check every link in docs/", "background": True})
+RETRY_ARGS = json.dumps({"task": "find RETRY-ME", "background": True})
+AGAIN_ARGS = json.dumps({"task": "check every link in docs/ again", "background": True})
+REFUSAL = ("This request only reports what background helpers found, so no new background work starts now. "
+           "Tell the person what came back; they can ask for more.")
 
 
 def text_of(content):
@@ -70,26 +79,34 @@ class Handler(BaseHTTPRequestHandler):
         last_user = users[-1] if users else ""
         helper = "You are a helper:" in system
         suggest = "Guess what the person types next" in last_user
-        tool = None
+        tool, refused = None, None
+        delivery = bool(re.search(r"Background helper \d", last_user))
         if suggest:
             answer = "NONE"
         elif helper:
             with LOCK:
                 slow, SLOW["next"] = SLOW["next"], False
             time.sleep(30 if slow else 3)
-            answer = "HELPER-ANSWER: 3 dead links"
+            answer = "HELPER-ANSWER: RETRY-ME" if "RETRY-ME" in last_user else "HELPER-ANSWER: 3 dead links"
         elif messages and messages[-1].get("role") == "tool":
-            answer = "STARTED-OK"
-        elif re.search(r"Background helper \d", last_user):
+            if delivery and "RETRY-ME" in last_user:
+                refused = REFUSAL in text_of(messages[-1].get("content"))
+                answer = "REPORTED-AFTER-REFUSAL"
+            else:
+                answer = "STARTED-OK"
+        elif delivery and "RETRY-ME" in last_user:
+            answer, tool = "", {"id": "c2", "type": "function", "function": {"name": "delegate", "arguments": AGAIN_ARGS}}
+        elif delivery:
             answer = "REPORTED-OK"
         elif "in the background" in last_user:
             with LOCK:
                 SLOW["next"] = "slow" in last_user
-            answer, tool = "", {"id": "c1", "type": "function", "function": {"name": "delegate", "arguments": DELEGATE_ARGS}}
+            args = RETRY_ARGS if "retry" in last_user else DELEGATE_ARGS
+            answer, tool = "", {"id": "c1", "type": "function", "function": {"name": "delegate", "arguments": args}}
         else:
             answer = "PLAIN-ANSWER"
         log({"helper": helper, "suggest": suggest, "last_user": last_user, "time": time.time(), "answer": answer or "delegate",
-             "stream": bool(request.get("stream"))})
+             "stream": bool(request.get("stream")), "refused": refused})
         if request.get("stream"):
             if tool:
                 delta = {"tool_calls": [dict(tool, index=0)]}

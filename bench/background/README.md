@@ -38,6 +38,11 @@ Linux, in Docker (source copied in so the container's build doesn't share `targe
 7. `/helpers` lists `1  check every link in docs/  done, reported`.
    7b. A third helper with a typed line that wraps over two rows: the note shows once, above the prompt; the
    line is intact on its two rows, no copy of it left above.
+   7c–7f. `retry in the background` starts a helper whose answer has `RETRY-ME` in it. On its delivery the model
+   calls `delegate` with `background: true` again; rak refuses ("This request only reports what background helpers
+   found, so no new background work starts now. …") and the refusal reaches the model, nothing starts (no
+   "Started helper", no helper request, no helper in the footer), and the model's `REPORTED-AFTER-REFUSAL` is the
+   delivery's last answer (rak doesn't ask it to fix the refusal).
 8. A slow helper (30 s). An idle prompt while it works prints nothing for 1.2 s. Ctrl-D asks
    `1 helper is still working; quitting stops it. Quit? [y/N]` on its own line; `n` keeps the chat (prompt and
    footer back); Ctrl-D, `y` → rak exits 0 within 3 s.
@@ -52,9 +57,12 @@ Rules, first match wins:
 
 0. rak's guess of the next request → `NONE`, so no guess is shown on the prompt (logged with `"suggest": true`).
 1. A helper's request (system prompt has "You are a helper:") → after 3 s (30 s if the request that started it
-   said "slow"), `HELPER-ANSWER: 3 dead links`.
-2. After a tool result → `STARTED-OK`.
+   said "slow"), `HELPER-ANSWER: 3 dead links`; `HELPER-ANSWER: RETRY-ME` when its task has `RETRY-ME`.
+2. After a tool result → `STARTED-OK`; after one in a delivery with `RETRY-ME`, `REPORTED-AFTER-REFUSAL`, logged
+   with `"refused"`: whether the tool result was rak's refusal.
 3. The last user message has a delivery (`Background helper N`; the running note's "Background helpers still
-   running" does not count) → `REPORTED-OK`.
-4. "in the background" → one `delegate` call, `{"task":"check every link in docs/","background":true}`.
+   running" does not count) → `REPORTED-OK`; with `RETRY-ME` in it, one `delegate` call with `background: true`
+   instead.
+4. "in the background" → one `delegate` call, `{"task":"check every link in docs/","background":true}`
+   (`{"task":"find RETRY-ME",…}` when the message says "retry").
 5. Otherwise → `PLAIN-ANSWER`.

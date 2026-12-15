@@ -184,6 +184,29 @@ def scenario(r):
     r.wait_new("REPORTED-OK", m)
     s.settle(quiet=0.5)
 
+    # 7c. A delivery can't start background work: the model tries, rak refuses, the report ends normally.
+    m = r.mark()
+    s.send("retry in the background\r", settle=False)
+    step("7c. STARTED-OK for a helper whose answer asks to retry", r.wait_new("STARTED-OK", m) and
+         s.wait_for("1 helper working", 5))
+    s.settle(quiet=0.5)
+    m = r.mark()
+    reported = r.wait_new("REPORTED-AFTER-REFUSAL", m, 10)
+    tried = r.wait_request(m, lambda e: e["answer"] == "delegate" and "RETRY-ME" in e["last_user"], 1)
+    e = r.wait_request(m, lambda e: e["answer"] == "REPORTED-AFTER-REFUSAL", 1)
+    step("7d. on delivery the model tries to start background work again; the refusal reached it",
+         tried and e and e.get("refused"), e)
+    s.settle(quiet=0.5)
+    shown = r.new_text(m)
+    started = len([x for x in r.entries()[m[1]:] if x["helper"] and "RETRY-ME" not in x["last_user"]])
+    step("7e. nothing started: no 'Started helper', no helper request, no helper working in the footer",
+         "Started helper" not in shown and started == 0 and "helper working" not in s.screen(), s.screen())
+    after = [x for x in r.entries()[m[1]:] if not x["helper"]][-1:]
+    step("7f. the delivery ends normally: REPORTED-AFTER-REFUSAL is the last answer (not asked to fix the refusal), "
+         "the prompt back",
+         reported and after and after[0]["answer"] == "REPORTED-AFTER-REFUSAL" and "asked to fix it" not in shown
+         and s.wait_for(r"^❯", 3), s.screen())
+
     # 8. Quitting while one works asks first; "n" stays, "y" quits.
     m = r.mark()
     s.send("slow in the background\r", settle=False)
