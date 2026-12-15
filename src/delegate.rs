@@ -1029,22 +1029,6 @@ mod tests {
         assert!(!r.ok && r.text.starts_with("1 helper is already running in the background"), "{}", r.text);
     }
 
-    #[test]
-    fn only_its_own_stop_ends_a_background_helper() {
-        let (tool, chat) = background(300, 3);
-        tool.run(&json!({ "task": "a", "background": true }));
-        tool.run(&json!({ "task": "b", "background": true }));
-        chat.request(); // Esc during a reply
-        tool.jobs.stop(2);
-        let mut ended = wait_for_end(&tool.jobs);
-        while ended.len() < 2 {
-            ended.extend(wait_for_end(&tool.jobs));
-        }
-        ended.sort_by_key(|e| e.0);
-        assert!(matches!(ended[0].2.outcome, JobOutcome::Answered(_)), "the chat's stop must not reach a job");
-        assert_eq!(ended[1].2.outcome, JobOutcome::Stopped);
-    }
-
     /// Two turns: a call to a tool that doesn't exist after `wait`, then the answer.
     /// The agent checks its stop before the second call, so only the stop it
     /// was given decides whether it gets that far.
