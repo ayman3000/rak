@@ -17,6 +17,7 @@
 
 use crate::agent::{Agent, Approval, Config, Event, Outcome};
 use crate::fallback::{Failure, Next, Switch};
+use crate::helper_jobs::{Ended, HelperJobs, JobOutcome};
 use crate::interrupt::Stop;
 use crate::provider::{Model, Usage};
 use crate::tools::{str_arg, Tool, ToolResult};
@@ -97,6 +98,11 @@ pub trait Host {
     fn resolve(&self, path: &str) -> std::path::PathBuf {
         crate::tools::normalize(std::path::Path::new(path))
     }
+    /// Whether `delegate` offers `background: true` (a chat on a terminal, the
+    /// setting on, more than one helper at once). False: the tool is as before.
+    fn offers_background(&self) -> bool {
+        false
+    }
 }
 
 pub struct Delegate {
@@ -105,16 +111,75 @@ pub struct Delegate {
     pub usage: Rc<Cell<Usage>>,
     /// The tool calls the helpers made, counted apart from the caller's own.
     pub calls: Rc<Cell<usize>>,
+    /// The helpers running (and ended, not yet reported) in the background.
+    pub jobs: HelperJobs,
 }
 
 impl Delegate {
     pub fn new(host: Box<dyn Host>) -> Self {
-        Delegate { host, usage: Rc::new(Cell::new(Usage::default())), calls: Rc::new(Cell::new(0)) }
+        Delegate { host, usage: Rc::new(Cell::new(Usage::default())), calls: Rc::new(Cell::new(0)), jobs: HelperJobs::default() }
+    }
+
+    /// Starts one background helper and returns at once. Its thread runs
+    /// `run_helper` (read-only, its own stop, no fallback questions); a second
+    /// thread joins it, so a panic still ends the job.
+    fn start_background(&self, task: Task) -> ToolResult {
+        if task.writes.is_some() {
+            return ToolResult::err(READ_ONLY_REFUSAL);
+        }
+        let label = shorten(task.text.lines().next().unwrap_or("").trim(), 50);
+        let stop = Stop::new();
+        let number = match self.jobs.add(&label, stop.clone(), self.host.limit()) {
+            Ok(number) => number,
+            Err(why) => return ToolResult::err(why),
+        };
+        let mut helper = self.host.make(None, Some(&stop));
+        helper.falls_back = false;
+        let (jobs, text) = (self.jobs.clone(), task.text);
+        std::thread::spawn(move || {
+            let (tx, rx) = channel::<Message>();
+            let worker = std::thread::spawn(move || run_helper(0, &text, helper, &tx));
+            // Ask/Approve can't come from a read-only helper without fallback; if
+            // one did, dropping its reply sender answers no.
+            for message in rx {
+                if let Message::Tool(_, name, args) = message {
+                    jobs.step(number, &step_text(&name, &args));
+                }
+            }
+            let ended = match worker.join() {
+                Ok(f) => Ended {
+                    outcome: if stop.requested() {
+                        JobOutcome::Stopped
+                    } else if f.result.ok {
+                        JobOutcome::Answered(f.result.text)
+                    } else {
+                        JobOutcome::Failed(f.result.text)
+                    },
+                    usage: f.usage,
+                    tool_calls: f.tool_calls,
+                    summary: f.summary,
+                },
+                Err(_) => Ended {
+                    outcome: JobOutcome::Failed("The helper stopped unexpectedly.".into()),
+                    usage: Usage::default(),
+                    tool_calls: 0,
+                    summary: "failed".into(),
+                },
+            };
+            jobs.finish(number, ended);
+        });
+        ToolResult::ok(format!(
+            "Started helper {number} in the background (\"{label}\"). Its answer will arrive as a message of its own; don't \
+             wait or check on it. Tell the person it has started."
+        ))
     }
 
     /// Runs one helper per task, `Host::limit` at a time, and returns their
     /// results in the order of `tasks`.
     fn run_all(&self, tasks: Vec<Task>) -> Vec<ToolResult> {
+        if tasks.is_empty() {
+            return Vec::new();
+        }
         let count = tasks.len();
         self.host.begin(count);
         if let Some(why) = overlap(&tasks, &|p| self.host.resolve(p)) {
@@ -171,6 +236,28 @@ impl Delegate {
         self.calls.set(calls);
         out
     }
+}
+
+const READ_ONLY_REFUSAL: &str = "Background helpers are read-only. Drop \"writes\" to run it in the background, or run it \
+                                 in the foreground to let it change files.";
+
+/// `true`, "true", "yes", "1" or 1: models send booleans every way.
+pub fn flag(value: Option<&Value>) -> bool {
+    match value {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::String(s)) => matches!(s.trim().to_lowercase().as_str(), "true" | "yes" | "1"),
+        Some(Value::Number(n)) => n.as_u64() == Some(1),
+        _ => false,
+    }
+}
+
+/// "read_file docs/usage.md": a step as /helpers shows it.
+fn step_text(name: &str, args: &Value) -> String {
+    ["path", "pattern", "url", "query"]
+        .iter()
+        .find_map(|k| args[*k].as_str())
+        .map(|v| format!("{name} {}", shorten(v, 40)))
+        .unwrap_or_else(|| name.to_string())
 }
 
 /// What a helper thread sends back.
@@ -397,11 +484,8 @@ pub fn overlap(tasks: &[Task], resolve: &dyn Fn(&str) -> std::path::PathBuf) -> 
     None
 }
 
-impl Tool for Delegate {
-    fn name(&self) -> &str {
-        "delegate"
-    }
-    fn description(&self) -> &str {
+macro_rules! base_description {
+    () => {
         "Give a self-contained task to a helper agent with a fresh context; you get back only its answer. Without \
          `writes` it is a read-only researcher (list_dir, search_files, code_map, read_file, fetch_url): use it to examine \
          folders or a large codebase without filling your own context. With `writes` (paths it owns, e.g. [\"frontend\"]) \
@@ -409,37 +493,71 @@ impl Tool for Delegate {
          separate work such as one helper for the frontend and one for the backend. Several delegate calls in one reply \
          run at the same time; writing helpers in one reply must own separate paths. It sees none of this conversation: \
          put everything it needs in `task`, and review what it changed before you rely on it."
+    };
+}
+const BASE_DESCRIPTION: &str = base_description!();
+const WITH_BACKGROUND: &str = concat!(
+    base_description!(),
+    "\n\nBackground: with `background: true` the helper runs in the background and this call returns at once, so your \
+     reply can end and the person can keep talking to you. Its answer arrives later as a message of its own; then tell \
+     the person what came back. Use it for long, separate work that nothing in your current reply needs, or when the \
+     person asks to keep talking meanwhile. Never wait or check on a background helper, and never start the same work \
+     again because its answer hasn't arrived. Background helpers are read-only."
+);
+
+impl Tool for Delegate {
+    fn name(&self) -> &str {
+        "delegate"
+    }
+    fn description(&self) -> &str {
+        if self.host.offers_background() {
+            WITH_BACKGROUND
+        } else {
+            BASE_DESCRIPTION
+        }
     }
     fn parameters(&self) -> Value {
-        json!({
+        let mut parameters = json!({
             "type": "object",
             "properties": {
                 "task": { "type": "string", "description": "The whole task, with the context it needs." },
                 "writes": { "type": "array", "items": { "type": "string" }, "description": "Optional: files or folders this helper owns and may change. Omit for a read-only helper." }
             },
             "required": ["task"]
-        })
+        });
+        if self.host.offers_background() {
+            parameters["properties"]["background"] = json!({
+                "type": "boolean",
+                "description": "Run in the background: return at once and deliver the answer later as a message of its own. Default false."
+            });
+        }
+        parameters
     }
     fn run(&self, args: &Value) -> ToolResult {
-        match task_of(args) {
-            Some(task) => self.run_all(vec![task]).pop().unwrap_or_else(|| ToolResult::err("The helper did not run.")),
-            None => ToolResult::err("delegate requires `task`."),
-        }
+        self.run_together(std::slice::from_ref(args)).pop().unwrap_or_else(|| ToolResult::err("The helper did not run."))
     }
     fn runs_together(&self) -> bool {
         true
     }
     fn run_together(&self, calls: &[Value]) -> Vec<ToolResult> {
-        // Calls without a task get their error; the rest run together.
-        let tasks: Vec<Option<Task>> = calls.iter().map(task_of).collect();
-        let mut ran = self.run_all(tasks.iter().flatten().cloned().collect()).into_iter();
-        tasks
-            .iter()
-            .map(|task| match task {
-                Some(_) => ran.next().unwrap_or_else(|| ToolResult::err("The helper did not run.")),
-                None => ToolResult::err("delegate requires `task`."),
-            })
-            .collect()
+        // Calls without a task get their error; background ones start; the rest run together.
+        let offered = self.host.offers_background();
+        let mut out: Vec<Option<ToolResult>> = calls.iter().map(|_| None).collect();
+        let (mut foreground, mut at) = (Vec::new(), Vec::new());
+        for (i, call) in calls.iter().enumerate() {
+            match task_of(call) {
+                None => out[i] = Some(ToolResult::err("delegate requires `task`.")),
+                Some(task) if offered && flag(call.get("background")) => out[i] = Some(self.start_background(task)),
+                Some(task) => {
+                    at.push(i);
+                    foreground.push(task);
+                }
+            }
+        }
+        for (i, result) in at.into_iter().zip(self.run_all(foreground)) {
+            out[i] = Some(result);
+        }
+        out.into_iter().map(|r| r.unwrap_or_else(|| ToolResult::err("The helper did not run."))).collect()
     }
 }
 
@@ -808,5 +926,144 @@ mod tests {
         own.request();
         assert!(host.make(None, Some(&own)).stop.requested());
         assert!(!host.make(None, None).stop.requested(), "None: the host's own stop");
+    }
+
+    /// Offers background; its helpers answer after `wait`, on their given stop.
+    struct BackgroundHost {
+        wait: Duration,
+        limit: usize,
+        chat: Stop,
+    }
+    impl Host for BackgroundHost {
+        fn make(&self, _: Option<&[String]>, stop: Option<&Stop>) -> Helper {
+            let config = Config { system_prompt: format!("helper{HELPER_NOTE}"), max_turns: 5, context_window: 10_000 };
+            Helper {
+                model: Box::new(Says("Found it in src/a.rs:12.", self.wait)),
+                tools: Vec::new(),
+                config,
+                stop: stop.unwrap_or(&self.chat).clone(),
+                falls_back: true,
+                input_budget: None,
+            }
+        }
+        fn limit(&self) -> usize {
+            self.limit
+        }
+        fn show(&self, _: Option<usize>, _: Step) {}
+        fn fall_back(&self, _: usize, _: &str, _: Failure) -> Offer {
+            Offer::NoneLeft
+        }
+        fn offers_background(&self) -> bool {
+            true
+        }
+    }
+
+    fn background(wait_ms: u64, limit: usize) -> (Delegate, Stop) {
+        let chat = Stop::new();
+        (Delegate::new(Box::new(BackgroundHost { wait: Duration::from_millis(wait_ms), limit, chat: chat.clone() })), chat)
+    }
+
+    fn wait_for_end(jobs: &HelperJobs) -> Vec<(usize, String, Ended)> {
+        let started = Instant::now();
+        while jobs.ended_waiting() == 0 {
+            assert!(started.elapsed() < Duration::from_secs(5), "the job never ended");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        jobs.take_ended()
+    }
+
+    #[test]
+    fn without_background_the_tool_is_as_before() {
+        let tool = Delegate::new(Box::new(host(1, Duration::ZERO)));
+        assert_eq!(
+            tool.parameters(),
+            json!({
+                "type": "object",
+                "properties": {
+                    "task": { "type": "string", "description": "The whole task, with the context it needs." },
+                    "writes": { "type": "array", "items": { "type": "string" }, "description": "Optional: files or folders this helper owns and may change. Omit for a read-only helper." }
+                },
+                "required": ["task"]
+            })
+        );
+        assert!(tool.description().ends_with("review what it changed before you rely on it."));
+        assert!(!tool.description().contains("Background"));
+        // `background: true` is ignored where it isn't offered: the helper runs in the foreground.
+        let r = tool.run(&json!({ "task": "x", "background": true }));
+        assert!(r.text.starts_with("Found it"), "{}", r.text);
+    }
+
+    #[test]
+    fn where_offered_the_tool_says_so() {
+        let (tool, _) = background(0, 3);
+        assert_eq!(tool.parameters()["properties"]["background"]["type"], "boolean");
+        assert!(tool.description().contains("Background: with `background: true`"));
+    }
+
+    #[test]
+    fn a_background_helper_returns_at_once_and_reports_later() {
+        let (tool, _) = background(400, 3);
+        let started = Instant::now();
+        let r = tool.run(&json!({ "task": "check every link in docs/\nthoroughly", "background": true }));
+        assert!(started.elapsed() < Duration::from_millis(200), "took {:?}", started.elapsed());
+        assert!(r.ok);
+        assert_eq!(
+            r.text,
+            "Started helper 1 in the background (\"check every link in docs/\"). Its answer will arrive as a message \
+    of its own; don't wait or check on it. Tell the person it has started."
+        );
+        assert_eq!(tool.jobs.running_count(), 1);
+        let ended = wait_for_end(&tool.jobs);
+        assert!(matches!(&ended[0].2.outcome, JobOutcome::Answered(t) if t.starts_with("Found it in src/a.rs:12.")));
+        assert_eq!(ended[0].2.usage.input, 7);
+        assert_eq!(tool.usage.get().input, 0, "a job's tokens are counted when it is reported, not in this reply");
+    }
+
+    #[test]
+    fn background_helpers_are_read_only_and_limited() {
+        let (tool, _) = background(400, 1);
+        let r = tool.run(&json!({ "task": "fix it", "background": true, "writes": ["src"] }));
+        assert!(!r.ok && r.text.starts_with("Background helpers are read-only."), "{}", r.text);
+        assert!(tool.run(&json!({ "task": "a", "background": true })).ok);
+        let r = tool.run(&json!({ "task": "b", "background": true }));
+        assert!(!r.ok && r.text.starts_with("1 helper is already running in the background"), "{}", r.text);
+    }
+
+    #[test]
+    fn only_its_own_stop_ends_a_background_helper() {
+        let (tool, chat) = background(300, 3);
+        tool.run(&json!({ "task": "a", "background": true }));
+        tool.run(&json!({ "task": "b", "background": true }));
+        chat.request(); // Esc during a reply
+        tool.jobs.stop(2);
+        let mut ended = wait_for_end(&tool.jobs);
+        while ended.len() < 2 {
+            ended.extend(wait_for_end(&tool.jobs));
+        }
+        ended.sort_by_key(|e| e.0);
+        assert!(matches!(ended[0].2.outcome, JobOutcome::Answered(_)), "the chat's stop must not reach a job");
+        assert_eq!(ended[1].2.outcome, JobOutcome::Stopped);
+    }
+
+    #[test]
+    fn foreground_and_background_calls_keep_their_order() {
+        let (tool, _) = background(0, 3);
+        let results =
+            tool.run_together(&[json!({ "task": "a" }), json!({ "task": "b", "background": true }), json!({}), json!({ "task": "c" })]);
+        assert!(results[0].text.starts_with("Found it"));
+        assert!(results[1].text.starts_with("Started helper 1"));
+        assert!(results[2].text.contains("requires `task`"));
+        assert!(results[3].text.starts_with("Found it"));
+    }
+
+    #[test]
+    fn booleans_come_every_way() {
+        for yes in [json!(true), json!("true"), json!("True"), json!("yes"), json!("1"), json!(1)] {
+            assert!(flag(Some(&yes)), "{yes}");
+        }
+        for no in [json!(false), json!("no"), json!(0), json!(null)] {
+            assert!(!flag(Some(&no)), "{no}");
+        }
+        assert!(!flag(None));
     }
 }
