@@ -330,3 +330,29 @@ and, if others still run, the running note:
 docs/tools.md (`delegate`: background, read-only, `/helpers`), docs/usage.md
 (helper model, `RAK_BACKGROUND_HELPERS`), `.env.example`, README What's new,
 manual.
+
+## Outcome (real models, 2026-12-15)
+
+Check 1 and the idle-CPU part of check 5, run with kimi-k2.6:cloud and glm-5.2:cloud on ollama-cloud, a fresh chat per prompt, in a pty. Times are seconds from sending.
+
+| Model | Prompt | Background used | Polled / waited / re-delegated | Delivery by itself, report ok | Start of helper (s) | Delivery (s after send) |
+|---|---|---|---|---|---|---|
+| kimi | A1 links + helper_jobs.rs | yes | no | yes: "All relative links valid, 21 files, 45 links" | 24 | 216 (report done 236) |
+| kimi | A2 TODO/FIXME + limit_for | yes | no | yes, but the helper hit its budget; kimi said so and offered a grep | 8 | 111 (report 113) |
+| kimi | B1 limit_for | no | no | n/a | n/a | n/a |
+| kimi | B2 --helper-budget | no | no | n/a | n/a | n/a |
+| kimi | C1 env reads | no (foreground) | no | n/a | n/a | n/a |
+| kimi | C2 delegate vs helper_jobs | no (foreground) | no | n/a | n/a | n/a |
+| glm | A1 links + helper_jobs.rs | yes | no | yes, but the helper hit its budget; glm checked 3 unconfirmed targets itself with one ls | 7 | 55 (report 63) |
+| glm | A2 TODO/FIXME + limit_for | yes | no | yes: "no TODO or FIXME in src/" (correct) | 7 | 63 (report 65) |
+| glm | B1 | no | no | n/a | n/a | n/a |
+| glm | B2 | no | no | n/a | n/a | n/a |
+| glm | C1 | no (foreground) | no | n/a | n/a | n/a |
+| glm | C2 | no (foreground) | no | n/a | n/a | n/a |
+
+- Background was used on all four prompts that asked for it, and on none of the eight others, including the two long searches (C1, C2): both models stayed in the foreground.
+- No model waited, polled, or started a second helper; "already running" and the "only reports what background helpers found" refusal never appeared. The footer, the `● helper N finished` line and the model's report all came by themselves, within 1-3 seconds of the helper ending.
+- Reports were short and correct. Two helpers (kimi A2, glm A1) hit their budget (23-31 tool calls, 350-410k tokens) on easy jobs; kimi said so and offered a grep, glm checked three unconfirmed link targets itself with one `ls` (a little redoing, acceptable).
+- Helpers are heavy for what they are asked (kimi A1: 34 calls, 352k tokens, 212 s; kimi A2 found nothing in 23 calls). Not a defect of this feature, but a cost to know about.
+- Idle cost (check 5, one helper running): CPU 0.0% in six samples over about 12 s, and no CPU time added over 10 s.
+- Not yet done: check 1 with two helpers at once, checks 2 and 4 (typing, /remote).
