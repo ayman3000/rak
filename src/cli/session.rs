@@ -832,7 +832,8 @@ pub fn run(mut o: Options) -> i32 {
         notes: notes.clone(),
         tavily: key("TAVILY_API_KEY"),
         chains: RefCell::new(Vec::new()),
-        background: chat && o.background_helpers && interactive,
+        on_terminal: chat && interactive,
+        background_setting: o.background_helpers,
     }));
     let (helper_usage, helper_calls) = (delegate.usage.clone(), delegate.calls.clone());
     let helper_jobs = delegate.jobs.clone();
@@ -1251,8 +1252,7 @@ pub fn tool_allowed(list: Option<&[String]>, name: &str) -> bool {
     list.is_none_or(|list| list.iter().any(|n| n == name))
 }
 
-/// How a writing helper's tool is approved: set once the session's question is.
-/// Pure — unit-tested. Background helpers need a chat at a terminal (results
+/// Background helpers need a chat at a terminal (results
 /// come back at its prompt), the setting on, and a helper model that serves
 /// more than one request at once.
 pub fn offers_background(chat_on_terminal: bool, setting_on: bool, limit: usize) -> bool {
@@ -1267,6 +1267,19 @@ fn with_extra(text: String, extra: Option<&str>) -> String {
     }
 }
 
+type Read<T> = Result<(String, Vec<T>), String>;
+
+/// Pure — unit-tested. Reads the images in the person's text only, then adds
+/// rak's extra text, so paths in it are never attached. When the read fails
+/// the extra comes back, to be sent with the next request.
+fn read_then_extra<T>(told: &str, extra: Option<String>, attach: impl FnOnce(&str) -> Read<T>) -> (Read<T>, Option<String>) {
+    match attach(told) {
+        Ok((text, images)) => (Ok((with_extra(text, extra.as_deref()), images)), None),
+        Err(why) => (Err(why), extra),
+    }
+}
+
+/// How a writing helper's tool is approved: set once the session's question is.
 type HelperApprove = Rc<RefCell<Option<Box<dyn FnMut(&str, &serde_json::Value) -> rak::agent::Approval>>>>;
 
 struct Helpers {
@@ -1281,8 +1294,10 @@ struct Helpers {
     notes: Option<String>,
     tavily: Option<String>,
     chains: RefCell<Vec<chain::State>>,
-    /// A chat at a terminal with the setting on: background helpers can report back.
-    background: bool,
+    /// A chat at a terminal: background helpers' results can come back at its prompt.
+    on_terminal: bool,
+    /// RAK_BACKGROUND_HELPERS.
+    background_setting: bool,
 }
 
 impl rak::delegate::Host for Helpers {
@@ -1330,7 +1345,7 @@ impl rak::delegate::Host for Helpers {
         }
     }
     fn offers_background(&self) -> bool {
-        offers_background(self.background, true, self.limit())
+        offers_background(self.on_terminal, self.background_setting, self.limit())
     }
     fn limit(&self) -> usize {
         // The end-to-end check's fake server is on 127.0.0.1, where the limit is 1.
@@ -1942,10 +1957,11 @@ pub fn run_one(s: &mut Session, task: &str) -> Outcome {
         Some(note) => format!("{note}\n\n{task}"),
         None => task.to_string(),
     };
-    let extra = s.extra.take();
-    let RunResult { outcome, answer, turns } = match attach_images(s, &told) {
-        Ok((text, images)) if images.is_empty() => s.agent.run(&with_extra(text, extra.as_deref())),
-        Ok((text, images)) => s.agent.run_with_images(&with_extra(text, extra.as_deref()), images),
+    let (read, left) = read_then_extra(&told, s.extra.take(), |t| attach_images(s, t));
+    s.extra = left;
+    let RunResult { outcome, answer, turns } = match read {
+        Ok((text, images)) if images.is_empty() => s.agent.run(&text),
+        Ok((text, images)) => s.agent.run_with_images(&text, images),
         Err(why) => RunResult { outcome: Outcome::Failed(why), answer: String::new(), turns: 0 },
     };
     let fell_back_to: Vec<String> = s.agent.switches[switches_before..].to_vec();
@@ -2151,12 +2167,30 @@ mod tests {
     }
 
     #[test]
-    fn extra_text_goes_after_the_images_are_read() {
-        assert_eq!(
-            super::with_extra("look at a.png".into(), Some("Background helper 1 … see b.png")),
-            "look at a.png\n\nBackground helper 1 … see b.png"
-        );
+    fn extra_text_is_appended_with_a_blank_line() {
+        assert_eq!(super::with_extra("hi".into(), Some("more")), "hi\n\nmore");
         assert_eq!(super::with_extra("hi".into(), None), "hi");
+    }
+
+    #[test]
+    fn extra_text_goes_after_the_images_are_read() {
+        let mut seen = String::new();
+        let (read, left) = super::read_then_extra("look at a.png", Some("Background helper 1: see b.png".into()), |t| {
+            seen = t.to_string();
+            Ok((t.to_string(), vec![1u8]))
+        });
+        assert_eq!(seen, "look at a.png", "attach never saw the extra's paths");
+        assert!(!seen.contains("b.png"));
+        let (text, images) = read.unwrap();
+        assert_eq!((text.as_str(), images.len()), ("look at a.png\n\nBackground helper 1: see b.png", 1));
+        assert_eq!(left, None);
+    }
+
+    #[test]
+    fn extra_text_survives_a_failed_image_read() {
+        let (read, left) = super::read_then_extra::<u8>("look at a.png", Some("answer".into()), |_| Err("no such file".into()));
+        assert_eq!(read.unwrap_err(), "no such file");
+        assert_eq!(left.as_deref(), Some("answer"));
     }
 
     #[test]
