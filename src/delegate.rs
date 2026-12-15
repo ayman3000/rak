@@ -127,7 +127,7 @@ impl Delegate {
         if task.writes.is_some() {
             return ToolResult::err(READ_ONLY_REFUSAL);
         }
-        let label = shorten(task.text.lines().next().unwrap_or("").trim(), 50);
+        let label = shorten(task.text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or(""), 50);
         let stop = Stop::new();
         let number = match self.jobs.add(&label, stop.clone(), self.host.limit()) {
             Ok(number) => number,
@@ -148,10 +148,10 @@ impl Delegate {
             }
             let ended = match worker.join() {
                 Ok(f) => Ended {
-                    outcome: if stop.requested() {
-                        JobOutcome::Stopped
-                    } else if f.result.ok {
+                    outcome: if f.result.ok {
                         JobOutcome::Answered(f.result.text)
+                    } else if stop.requested() {
+                        JobOutcome::Stopped
                     } else {
                         JobOutcome::Failed(f.result.text)
                     },
@@ -1004,7 +1004,7 @@ mod tests {
     fn a_background_helper_returns_at_once_and_reports_later() {
         let (tool, _) = background(400, 3);
         let started = Instant::now();
-        let r = tool.run(&json!({ "task": "check every link in docs/\nthoroughly", "background": true }));
+        let r = tool.run(&json!({ "task": "\n  check every link in docs/\nthoroughly", "background": true }));
         assert!(started.elapsed() < Duration::from_millis(200), "took {:?}", started.elapsed());
         assert!(r.ok);
         assert_eq!(
@@ -1042,6 +1042,67 @@ mod tests {
         }
         ended.sort_by_key(|e| e.0);
         assert!(matches!(ended[0].2.outcome, JobOutcome::Answered(_)), "the chat's stop must not reach a job");
+        assert_eq!(ended[1].2.outcome, JobOutcome::Stopped);
+    }
+
+    /// Two turns: a call to a tool that doesn't exist after `wait`, then the answer.
+    /// The agent checks its stop before the second call, so only the stop it
+    /// was given decides whether it gets that far.
+    struct TwoTurns(usize, Duration);
+    impl Model for TwoTurns {
+        fn chat(&mut self, _: &[Value], _: &[Value]) -> Result<Reply, ModelError> {
+            std::thread::sleep(self.1);
+            self.0 += 1;
+            let mut reply = Reply { usage: Usage { input: 7, output: 3, ..Default::default() }, ..Default::default() };
+            if self.0 == 1 {
+                reply.tool_calls = vec![crate::provider::ToolCall { id: "c1".into(), name: "nope".into(), arguments: "{}".into() }];
+            } else {
+                reply.content = "Found it in src/a.rs:12.".into();
+            }
+            Ok(reply)
+        }
+    }
+
+    struct TwoTurnHost(Stop);
+    impl Host for TwoTurnHost {
+        fn make(&self, _: Option<&[String]>, stop: Option<&Stop>) -> Helper {
+            let config = Config { system_prompt: format!("helper{HELPER_NOTE}"), max_turns: 5, context_window: 10_000 };
+            Helper {
+                model: Box::new(TwoTurns(0, Duration::from_millis(200))),
+                tools: Vec::new(),
+                config,
+                stop: stop.unwrap_or(&self.0).clone(),
+                falls_back: false,
+                input_budget: None,
+            }
+        }
+        fn limit(&self) -> usize {
+            3
+        }
+        fn show(&self, _: Option<usize>, _: Step) {}
+        fn fall_back(&self, _: usize, _: &str, _: Failure) -> Offer {
+            Offer::NoneLeft
+        }
+        fn offers_background(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn the_chats_stop_does_not_reach_a_job_between_its_turns() {
+        let chat = Stop::new();
+        let tool = Delegate::new(Box::new(TwoTurnHost(chat.clone())));
+        tool.run(&json!({ "task": "a", "background": true }));
+        tool.run(&json!({ "task": "b", "background": true }));
+        std::thread::sleep(Duration::from_millis(50));
+        chat.request(); // Esc during the first model call
+        tool.jobs.stop(2);
+        let mut ended = wait_for_end(&tool.jobs);
+        while ended.len() < 2 {
+            ended.extend(wait_for_end(&tool.jobs));
+        }
+        ended.sort_by_key(|e| e.0);
+        assert!(matches!(ended[0].2.outcome, JobOutcome::Answered(_)), "the chat's stop reached job 1: {:?}", ended[0].2.outcome);
         assert_eq!(ended[1].2.outcome, JobOutcome::Stopped);
     }
 
