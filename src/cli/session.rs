@@ -458,6 +458,20 @@ pub fn helper_options(o: &Options) -> Options {
     h
 }
 
+/// Pure — unit-tested. The options a helper's model is made with. On the
+/// chat's model: the chat's effort (`effort`, kept up to date by /effort)
+/// and reply cap. On a helper model of its own (`own_model`): neither, as
+/// `make_vision` does, since they were meant for the chat's model.
+pub fn helper_make_options(o: &Options, effort: (Option<String>, bool), own_model: bool) -> Options {
+    let mut h = o.clone();
+    if own_model {
+        (h.effort, h.effort_auto, h.max_tokens) = (None, false, None);
+    } else {
+        (h.effort, h.effort_auto) = effort;
+    }
+    h
+}
+
 /// The helper model from --helper-model / RAK_HELPER_MODEL, on
 /// --helper-provider / RAK_HELPER_PROVIDER, else on the chat's provider.
 /// None when none is named; an error when it can't be reached (no key).
@@ -1381,8 +1395,7 @@ impl rak::delegate::Host for Helpers {
         }
         rak::delegate::Helper {
             model: {
-                let mut o = self.o.clone();
-                (o.effort, o.effort_auto) = self.effort.borrow().clone();
+                let o = helper_make_options(&self.o, self.effort.borrow().clone(), self.place.get().own_model);
                 make_provider(&o, &backend, &model, &stop)
             },
             tools,
@@ -2225,6 +2238,19 @@ mod tests {
         assert!(same.own_model && same.shares_chat_server, "its own model on the chat's server");
         let other = super::helper_place(Some(&at("https://openrouter.ai/api/v1")), &chat);
         assert!(other.own_model && !other.shares_chat_server);
+    }
+
+    #[test]
+    fn a_helper_on_its_own_model_gets_no_effort_or_reply_cap_meant_for_the_chat() {
+        let mut o = super::super::args::parse_args(Vec::new());
+        o.max_tokens = Some(4_000);
+        let effort = (Some("high".to_string()), true);
+        // No helper model: the chat's effort (kept up to date by /effort) and cap, as before.
+        let chat = super::helper_make_options(&o, effort.clone(), false);
+        assert_eq!((chat.effort.as_deref(), chat.effort_auto, chat.max_tokens), (Some("high"), true, Some(4_000)));
+        // A helper model: neither, as for the vision model.
+        let own = super::helper_make_options(&o, effort, true);
+        assert_eq!((own.effort, own.effort_auto, own.max_tokens), (None, false, None));
     }
 
     #[test]

@@ -70,7 +70,11 @@ Helper 1 found 3 dead links: …                    ← the model's short report
 - **Resolution:** a new `make_helper_backend(o) -> Result<Option<(Backend, String, usize)>, String>`
   in session.rs, modelled on `make_vision`: on the helper provider if given,
   else the main provider (`base_url` cleared when the provider differs); the
-  window from `window_for`. The effort setting is passed as today (see Checks).
+  window from `window_for`. A helper on the helper model gets no effort and
+  no reply cap (`effort = None`, `effort_auto = false`, `max_tokens = None`,
+  as `make_vision` does): they were set for the chat's model. With no helper
+  model, helpers keep the chat's effort and cap as before
+  (`helper_make_options`, from `Session::helper_place`).
 - **Where it plugs in:** `helper_model` (`Rc<RefCell<(Backend, String, usize)>>`)
   already holds what `Helpers::make`, `limit` and `begin` use. Rules:
   - At start: the helper model when one is set, else the chat's model.
@@ -305,8 +309,8 @@ and, if others still run, the running note:
 2. **Typing**: a result arriving mid-line, mid-paste and during history
    search, on macOS and Linux.
 3. **Effort with a different helper model**: an effort setting meant for the
-   chat's model must not break a helper on another provider; if it can, the
-   helper model gets no effort (as the vision model does).
+   chat's model must not break a helper on another provider. Settled: the
+   helper model gets no effort and no reply cap (as the vision model does).
 4. **/remote**: a delivery while the phone is linked; note what the phone sees.
 5. Idle cost: CPU with two jobs running and the prompt idle stays near zero
    (the 250 ms wait already exists for the phone).
