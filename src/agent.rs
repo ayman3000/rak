@@ -1487,7 +1487,7 @@ fn time_note(elapsed: Duration, limit: Duration, warned: &mut f64) -> Option<Str
 }
 
 fn repairable(error: &str) -> bool {
-    !error.starts_with("There is no tool named")
+    !error.starts_with("There is no tool named") && !error.starts_with(crate::delegate::PAUSED_REFUSAL)
 }
 
 /// Pure — unit-tested. The note sent after an answer that followed a failed tool.
@@ -2373,6 +2373,13 @@ mod tests {
         assert_eq!(s.agent.run("go").answer, "Wrote it.");
         assert_eq!(s.seen.borrow().len(), 3);
         assert!(repairable("Cannot read file to edit: x") && !repairable("There is no tool named `fly`."));
+    }
+
+    #[test]
+    fn a_refused_background_start_during_a_delivery_is_not_asked_about() {
+        // The refusal tells the model to report what came back; "fix the cause
+        // and try again" would undo it, with nobody at the keyboard.
+        assert!(!repairable(crate::delegate::PAUSED_REFUSAL));
     }
 
     #[test]

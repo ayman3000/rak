@@ -250,7 +250,9 @@ impl Delegate {
     }
 }
 
-const PAUSED_REFUSAL: &str = "This request only reports what background helpers found, so no new background work starts \
+/// Refused during a delivery (`Host::background_paused`). Not a failure to
+/// repair: the agent doesn't ask the model to fix it and try again.
+pub const PAUSED_REFUSAL: &str = "This request only reports what background helpers found, so no new background work starts \
                               now. Tell the person what came back; they can ask for more.";
 
 const READ_ONLY_REFUSAL: &str = "Background helpers are read-only. Drop \"writes\" to run it in the background, or run it \
