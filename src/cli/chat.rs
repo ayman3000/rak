@@ -497,6 +497,27 @@ fn helpers_extra(s: &mut Session) -> Option<String> {
     Some(format!("(Also, from rak, not typed by the person:)\n{}", rak::helper_jobs::delivery_text(&ended, &running)))
 }
 
+/// Pure — unit-tested. After /clear, /new or /resume: background helpers
+/// belong to this terminal, not to a conversation, so their answers still
+/// come here. `running` and `waiting` (ended, not yet reported) helpers.
+pub fn helpers_after_switch(running: usize, waiting: usize) -> Option<String> {
+    if running > 0 {
+        let n = if running == 1 { "1 helper".to_string() } else { format!("{running} helpers") };
+        Some(format!("{n} still working; their answers will arrive in this chat. /helpers stop all stops them."))
+    } else if waiting > 0 {
+        Some("Answers from background helpers will arrive in this chat.".to_string())
+    } else {
+        None
+    }
+}
+
+/// The line `helpers_after_switch` gives, dim, if any.
+fn note_helpers_after_switch(s: &Session) {
+    if let Some(line) = helpers_after_switch(s.jobs.running_count(), s.jobs.ended_waiting()) {
+        println!("{}", paint(s.ui.borrow().out_color, Style::Dim, &line));
+    }
+}
+
 /// Pure — unit-tested. /helpers: each background helper and where it is.
 pub fn helper_lines(views: &[rak::helper_jobs::JobView]) -> Vec<String> {
     if views.is_empty() {
@@ -1344,6 +1365,7 @@ pub fn run_command(s: &mut Session, line: &str) -> bool {
             s.agent.clear();
             s.chat_id = rak::sessions::new_id();
             println!("{}", dim("(new conversation — the last one is saved: /resume)"));
+            note_helpers_after_switch(s);
         }
         "resume" | "load" => resume(s, args.trim(), color),
         "exit" | "quit" | "q" => return false,
@@ -1397,6 +1419,7 @@ fn resume(s: &mut Session, args: &str, color: bool) {
             if let Some(still) = s.continued_note.clone() {
                 println!("{}", paint(color, Style::Yellow, &still));
             }
+            note_helpers_after_switch(s);
         }
         Err(why) => println!("{}", paint(color, Style::Yellow, &why)),
     }
@@ -1407,6 +1430,20 @@ mod tests {
     use super::*;
     use rak::tools::shell::JobInfo;
     use std::path::PathBuf;
+
+    #[test]
+    fn a_new_or_resumed_chat_says_where_helpers_answers_go() {
+        assert_eq!(helpers_after_switch(0, 0), None);
+        assert_eq!(
+            helpers_after_switch(1, 0).as_deref(),
+            Some("1 helper still working; their answers will arrive in this chat. /helpers stop all stops them.")
+        );
+        assert_eq!(
+            helpers_after_switch(2, 1).as_deref(),
+            Some("2 helpers still working; their answers will arrive in this chat. /helpers stop all stops them.")
+        );
+        assert_eq!(helpers_after_switch(0, 2).as_deref(), Some("Answers from background helpers will arrive in this chat."));
+    }
 
     #[test]
     fn extra_text_carried_over_is_kept() {
