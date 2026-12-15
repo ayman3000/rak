@@ -600,9 +600,10 @@ pub fn foreground_workers(limit: usize, running_background: usize, count: usize)
 }
 
 /// Pure — unit-tested. How many helpers may call a model at once, from
-/// Naseem's measured limits: a model on this machine serves one request at a
-/// time; Ollama's cloud slowed to timeouts with three (2026-09-08); the
-/// commercial APIs take three comfortably.
+/// measured limits: a model on this machine serves one request at a time;
+/// the cloud APIs take three comfortably. Ollama's cloud slowed to timeouts
+/// with three on 2026-09-08, but held its speed with three on 2026-12-15
+/// (kimi-k2.6, deepseek-v4.1-flash; four began to slow it).
 pub fn limit_for(base_url: &str, model: &str) -> usize {
     let after_scheme = base_url.split("://").nth(1).unwrap_or(base_url);
     let host = after_scheme.split(['/', ':']).next().unwrap_or("");
@@ -612,7 +613,7 @@ pub fn limit_for(base_url: &str, model: &str) -> usize {
         || host.ends_with(".local");
     let ollama_cloud = host.ends_with("ollama.com") || (local && (model.ends_with(":cloud") || model.ends_with("-cloud")));
     if ollama_cloud {
-        2
+        3
     } else if local {
         1
     } else {
@@ -876,8 +877,8 @@ mod tests {
     #[test]
     fn the_limit_follows_the_provider() {
         assert_eq!(limit_for("http://localhost:11434/v1", "gemma4:31b"), 1);
-        assert_eq!(limit_for("http://localhost:11434/v1", "kimi-k2.6:cloud"), 2);
-        assert_eq!(limit_for("https://ollama.com/v1", "kimi-k2.6"), 2);
+        assert_eq!(limit_for("http://localhost:11434/v1", "kimi-k2.6:cloud"), 3);
+        assert_eq!(limit_for("https://ollama.com/v1", "kimi-k2.6"), 3);
         assert_eq!(limit_for("https://api.anthropic.com/v1", "claude-haiku-5-5"), 3);
         assert_eq!(limit_for("http://127.0.0.1:1234/v1", "qwen"), 1);
     }
@@ -1014,7 +1015,7 @@ mod tests {
     #[test]
     fn background_helpers_leave_the_chat_one_request_on_its_server() {
         assert_eq!(background_limit(3, true), 2);
-        assert_eq!(background_limit(2, true), 1, "ollama-cloud with no helper model: one at a time");
+        assert_eq!(background_limit(2, true), 1, "a server taking two: one for the chat, one in the background");
         assert_eq!(background_limit(1, true), 1, "at least one");
         assert_eq!(background_limit(2, false), 2, "a helper model on another server: the full limit");
         assert_eq!(background_limit(3, false), 3);
