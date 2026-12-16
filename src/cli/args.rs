@@ -49,6 +49,8 @@ MORE COMMANDS
   rak mcp login NAME              sign in to an MCP server that asks for it (your browser
                                   opens); rak mcp logout NAME forgets it
   rak talk log|who|say|clear      the room of agents started with --talk (see `rak talk --help`)
+  rak workflow FILE               run a workflow file as Naseem writes it: numbered steps,
+                                  each on its model (see `rak workflow --help`)
   rak engines [install|remove]    engines kept once for every project: remotion for
                                   videos, typst for PDFs (see `rak engines --help`)
 
@@ -142,6 +144,8 @@ EXIT CODES
 #[derive(Clone)]
 pub struct Options {
     pub task: Option<String>,
+    /// `rak workflow FILE`: the workflow to run instead of one request.
+    pub workflow: Option<std::sync::Arc<super::workflow_command::Plan>>,
     pub model: Option<String>,
     /// "openai" or "anthropic"; None: decided from the model and address.
     pub provider: Option<String>,
@@ -264,6 +268,7 @@ pub fn parse_args(args: Vec<String>) -> Options {
     let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
     let mut o = Options {
         task: None,
+        workflow: None,
         model: env("RAK_MODEL"),
         provider: env("RAK_PROVIDER"),
         base_url: env("RAK_BASE_URL"),

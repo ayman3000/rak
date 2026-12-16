@@ -27,6 +27,8 @@ use std::time::Instant;
 /// Everything one run of rak holds.
 pub struct Session {
     pub agent: Agent,
+    /// The last request's answer (a workflow step reads its reply here).
+    pub last_answer: String,
     pub o: Options,
     pub log: Log,
     pub ui: Rc<RefCell<Ui>>,
@@ -829,6 +831,11 @@ pub fn run(mut o: Options) -> i32 {
     if keeps {
         tools.push(Box::new(rak::routines::SaveRoutine { project: routine_folders.0.clone(), user: routine_folders.1.clone() }));
     }
+    // Workflows: saving, scheduling or removing one changes what runs later
+    // on its own, so read-only and unattended runs leave the tool out.
+    if keeps && allowed("workflow") {
+        tools.push(Box::new(super::workflow_command::WorkflowTool { project: ctx.cwd.clone(), options: o.clone() }));
+    }
     // Keeping a note changes what later sessions do, so read-only leaves it out.
     if !o.no_memory && keeps {
         tools.push(Box::new(rak::memory::Remember { project_file: memory_file.clone(), user_file: user_memory_file.clone() }));
@@ -1146,6 +1153,7 @@ pub fn run(mut o: Options) -> i32 {
         helper_usage,
         helper_calls,
         helper_calls_total: 0,
+        last_answer: String::new(),
         chain: Rc::new(RefCell::new(chain::State::default())),
         asker,
         vision,
@@ -1171,6 +1179,11 @@ pub fn run(mut o: Options) -> i32 {
     if chat {
         chat::run(&mut session, &mut editor);
         return 0;
+    }
+
+    // A workflow: its steps, one request each, in this session.
+    if let Some(plan) = session.o.workflow.take() {
+        return super::workflow_command::execute(&mut session, &plan);
     }
 
     // One request: from the arguments, or from a pipe.
@@ -2032,6 +2045,7 @@ pub fn run_one(s: &mut Session, task: &str) -> Outcome {
         Err(why) => RunResult { outcome: Outcome::Failed(why), answer: String::new(), turns: 0 },
     };
     let fell_back_to: Vec<String> = s.agent.switches[switches_before..].to_vec();
+    s.last_answer = answer.clone();
     settle_fallback(s);
     keep_learned_window(s);
     update_notes(s, task, &answer, &outcome);

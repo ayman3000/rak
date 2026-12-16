@@ -62,6 +62,14 @@ pub fn describe(name: &str, args: &Value) -> String {
             let done = args.get("steps").and_then(Value::as_array).map_or(0, |s| s.iter().filter(|s| s["status"] == "done").count());
             format!("todo  ({done}/{steps} done)")
         }
+        "workflow" => match text("action") {
+            "save" => {
+                let (wf, _) = rak::workflow::parse(text("markdown"));
+                let when = wf.when.as_ref().map(|w| format!(", {w}")).unwrap_or_default();
+                format!("workflow save \"{}\"  ({}{when})", one_line(&wf.name, 60), plural(wf.all_steps().len(), "step"))
+            }
+            action => format!("workflow {action} {}", one_line(text("name"), 80)).trim_end().to_string(),
+        },
         "save_skill" => format!("save_skill \"{}\"  ({} lines)", one_line(text("name"), 60), lines("instructions")),
         _ => {
             let mut parts: Vec<String> = args

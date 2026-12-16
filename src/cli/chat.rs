@@ -859,6 +859,20 @@ pub fn switch_provider(s: &mut Session, name: &str) {
 /// pick for that provider.
 fn use_backend(s: &mut Session, o: Options, backend: Backend, model: &str, say_where: bool) {
     let color = s.ui.borrow().out_color;
+    let via = if say_where { format!(" at {}", provider_label(&backend)) } else { String::new() };
+    put_backend(s, o, backend, model);
+    remember_model(&s.backend.memory_key(), model);
+    // And for the next chat in this folder.
+    super::settings::save_pick(&s.backend.memory_key(), model);
+    println!("Now using {}{via}.", paint(color, Style::Bold, model));
+    if let Some((_, helper, _)) = &s.helper_fixed {
+        println!("{}", paint(color, Style::Dim, &format!("Helpers stay on {helper} (the helper model).")));
+    }
+}
+
+/// The session's model from here on, without saying so or keeping it as a
+/// pick (a workflow's step changes model this way).
+pub fn put_backend(s: &mut Session, o: Options, backend: Backend, model: &str) {
     let provider = make_provider(&o, &backend, model, &s.stop);
     (s.window, s.window_source) = window_for(&o, provider.as_ref());
     // A model that sees takes images itself; one that can't, through the vision model.
@@ -873,15 +887,7 @@ fn use_backend(s: &mut Session, o: Options, backend: Backend, model: &str, say_w
     s.backend = backend;
     s.model = model.to_string();
     sync_helper_model(s);
-    remember_model(&s.backend.memory_key(), model);
-    // And for the next chat in this folder.
-    super::settings::save_pick(&s.backend.memory_key(), model);
     s.log.write(json!({ "event": "model", "model": model, "provider": s.backend.provider.as_deref().unwrap_or("custom") }));
-    let via = if say_where { format!(" at {}", provider_label(&s.backend)) } else { String::new() };
-    println!("Now using {}{via}.", paint(color, Style::Bold, model));
-    if let Some((_, helper, _)) = &s.helper_fixed {
-        println!("{}", paint(color, Style::Dim, &format!("Helpers stay on {helper} (the helper model).")));
-    }
 }
 
 /// /add-dir [PATH]: lets the file tools reach another folder, for this chat.

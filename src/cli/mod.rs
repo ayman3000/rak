@@ -57,5 +57,6 @@ pub mod thinking;
 pub mod trust;
 pub mod update;
 pub mod welcome;
+pub mod workflow_command;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

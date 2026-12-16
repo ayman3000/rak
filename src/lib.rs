@@ -37,3 +37,4 @@ pub mod text;
 pub mod tools;
 pub mod undo;
 pub mod vision;
+pub mod workflow;
