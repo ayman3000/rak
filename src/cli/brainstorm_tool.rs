@@ -30,6 +30,19 @@ pub struct BrainstormTool {
     pub used: Rc<Cell<bool>>,
     /// The providers' model lists, asked for once per chat.
     pub lists: RefCell<Vec<Listed>>,
+    /// Brainstorm mode (`/brainstorm on`): the partner (provider, model). The
+    /// chat's model brainstorms with it at decision points by itself.
+    pub mode: RefCell<Option<(String, String)>>,
+}
+
+/// The tool as the agent holds it; the chat keeps the same one for /brainstorm.
+pub struct Shared(pub Rc<BrainstormTool>);
+
+/// Added to each request while brainstorm mode is on.
+pub fn mode_note(model: &str) -> String {
+    format!(
+        "(From rak, not typed by the person:) The person turned on brainstorming with another model in this chat, with {model} as the partner: at a real decision point in this request — a design or product choice, a plan before building, a fix that failed twice — call brainstorm (model empty) before you decide, and give its ideas as its own. Not for simple questions, routine steps or tool work."
+    )
 }
 
 /// The providers set up here: a key, a ChatGPT sign-in, or the default local server.
@@ -80,8 +93,11 @@ impl BrainstormTool {
     }
 
     /// The partner: the one named, else the setting. Err: what to tell the chat's model.
-    fn partner(&self, name: &str) -> Result<(String, String), String> {
+    pub fn partner(&self, name: &str) -> Result<(String, String), String> {
         if name.is_empty() {
+            if let Some(on) = self.mode.borrow().clone() {
+                return Ok(on);
+            }
             let model = key("RAK_BRAINSTORM_MODEL").filter(|m| !m.trim().is_empty());
             let provider = key("RAK_BRAINSTORM_PROVIDER").filter(|p| !p.trim().is_empty());
             return match (provider, model) {
@@ -94,7 +110,7 @@ impl BrainstormTool {
                         .take(4)
                         .collect();
                     Err(format!(
-                        "No brainstorm partner is set (RAK_BRAINSTORM_MODEL, in /settings). Ask the user which model to brainstorm with{} — a different vendor than yours usually adds more.",
+                        "No brainstorm partner is set (/brainstorm on MODEL, or RAK_BRAINSTORM_MODEL in /settings). Ask the user which model to brainstorm with{} — a different vendor than yours usually adds more.",
                         if some.is_empty() { String::new() } else { format!(", e.g. {}", some.join(", ")) }
                     ))
                 }
@@ -103,10 +119,14 @@ impl BrainstormTool {
         let lists = self.lists_for(name);
         match brainstorm::resolve(name, &lists, key("RAK_PROVIDER").as_deref()) {
             Match::One(p, m) => Ok((p, m)),
-            Match::Several(hits) => Err(format!(
-                "“{name}” matches several models set up here: {}. Ask the user which one, then call brainstorm again with that exact name.",
-                hits.iter().map(|(p, m)| format!("{m} ({p})")).collect::<Vec<_>>().join("; ")
-            )),
+            Match::Several(hits) => {
+                let shown: Vec<String> = hits.iter().take(8).map(|(p, m)| format!("{m} ({p})")).collect();
+                let more = if hits.len() > 8 { format!(" and {} more", hits.len() - 8) } else { String::new() };
+                Err(format!(
+                    "“{name}” matches several models set up here: {}{more}. Ask the user which one, then call brainstorm again with that exact name.",
+                    shown.join("; ")
+                ))
+            }
             Match::None(closest) => Err(format!(
                 "I can't find “{name}” among the models set up here{}. Tell the user, and don't brainstorm with another model instead.",
                 if closest.is_empty() { String::new() } else { format!("; closest: {}", closest.join(", ")) }
@@ -177,7 +197,7 @@ impl BrainstormTool {
     }
 }
 
-impl rak::tools::Tool for BrainstormTool {
+impl rak::tools::Tool for Shared {
     fn name(&self) -> &str {
         "brainstorm"
     }
@@ -202,7 +222,7 @@ impl rak::tools::Tool for BrainstormTool {
     fn run(&self, args: &Value) -> rak::tools::ToolResult {
         // A name that matches nothing or several models, or a partner that
         // failed, is something to tell the user, not a step to fix: ok.
-        match self.brainstorm(args) {
+        match self.0.brainstorm(args) {
             Ok(text) | Err(text) => rak::tools::ToolResult::ok(text),
         }
     }

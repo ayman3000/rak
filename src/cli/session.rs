@@ -116,6 +116,8 @@ pub struct Session {
     pub helper_usage: Rc<Cell<rak::provider::Usage>>,
     /// Whether this request has brainstormed (once per request); `run_one` clears it.
     pub brainstormed: Rc<Cell<bool>>,
+    /// The brainstorm tool, for /brainstorm on|off; None when the chat has no such tool.
+    pub brainstorm: Option<Rc<super::brainstorm_tool::BrainstormTool>>,
     /// Tool calls the helpers made since last counted, and in this whole chat.
     pub helper_calls: Rc<Cell<usize>>,
     pub helper_calls_total: usize,
@@ -906,15 +908,19 @@ pub fn run(mut o: Options) -> i32 {
     // brainstorm: a few rounds with another model, no tools on its side; not
     // in a workflow's steps, where nobody asked for it.
     let brainstormed = Rc::new(Cell::new(false));
-    if o.workflow.is_none() && allowed("brainstorm") {
-        tools.push(Box::new(super::brainstorm_tool::BrainstormTool {
+    let brainstorm = (o.workflow.is_none() && allowed("brainstorm")).then(|| {
+        Rc::new(super::brainstorm_tool::BrainstormTool {
             o: o.clone(),
             stop: stop.clone(),
             ui: ui.clone(),
             usage: helper_usage.clone(),
             used: brainstormed.clone(),
             lists: RefCell::new(Vec::new()),
-        }));
+            mode: RefCell::new(None),
+        })
+    });
+    if let Some(b) = &brainstorm {
+        tools.push(Box::new(super::brainstorm_tool::Shared(b.clone())));
     }
     // When to use code_map, delegate and todo: without this line, models
     // searched and read whole files of a 45-file project instead.
@@ -1167,6 +1173,7 @@ pub fn run(mut o: Options) -> i32 {
         helper_effort,
         helper_usage,
         brainstormed,
+        brainstorm,
         helper_calls,
         helper_calls_total: 0,
         last_answer: String::new(),

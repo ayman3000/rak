@@ -133,6 +133,15 @@ Ask in a chat: "brainstorm with opus 5.5 about the database choice", "get a seco
 - **A default partner:** for "brainstorm about X" with no model named, set `RAK_BRAINSTORM_MODEL` (and `RAK_BRAINSTORM_PROVIDER` if the name is ambiguous) in `/settings` or `~/.config/rak/.env`; `RAK_BRAINSTORM_ROUNDS` sets the usual rounds. With no partner set, rak asks which model.
 - **Not in workflows:** a workflow's steps don't have it.
 
+### Brainstorming at every decision
+
+`/brainstorm on kimi k2.6` turns it on for this conversation, like Naseem's Brainstorm chip: the chat's model then brainstorms with that model by itself at real decision points (a design or product choice, a plan before building, a fix that failed twice) and not for simple questions or routine steps. You are not in the back-and-forth: the two models talk, and the chat's model brings you the result. The line under the prompt says `brainstorm with kimi-k2.6` while it is on.
+
+- `/brainstorm on` with no model uses the default partner (`RAK_BRAINSTORM_MODEL`); with none set, rak asks you to name one.
+- `/brainstorm` says whether it is on; `/brainstorm off` stops it.
+- It belongs to the conversation: `/clear`, `/new` and `/resume` start without it.
+- The limits stay: one brainstorm per request, its rounds and tokens as above.
+
 ## Tools of your own
 
 Ask for a tool in plain words ("I need a tool that converts CSV to JSON") or type `/make-tool`. rak writes one small script, shows it to you whole, and asks before saving it:

@@ -212,9 +212,9 @@ pub fn run(s: &mut Session, editor: &mut Editor) {
         if let Some(text) = s.next_line.take() {
             editor.start_with(&text);
         }
-        let mode = mode_label(s);
+        let mode = format!("{}{}", mode_label(s), brainstorm_label(s));
         let jobs = s.jobs.clone();
-        editor.set_footer(Some(Box::new(move |cols, guess| welcome::input_footer(mode, cols, guess, color, jobs.running_count()))));
+        editor.set_footer(Some(Box::new(move |cols, guess| welcome::input_footer(&mode, cols, guess, color, jobs.running_count()))));
         // Background helpers: a note when one ends, the footer redrawn when
         // their count changes, and the answers reported at an empty prompt.
         // Helpers started during the last request: no redraw just for them.
@@ -251,7 +251,7 @@ pub fn run(s: &mut Session, editor: &mut Editor) {
             link.begin(&line, true);
             let more = helpers_extra(s);
             seen.set(0); // taken: a result that ends during the request is noted
-            s.extra = join_extra(s.extra.take(), more);
+            s.extra = join_extra(join_extra(s.extra.take(), more), brainstorm_note(s));
             run_one(s, &line);
             link.set_busy(false);
             continue;
@@ -283,7 +283,7 @@ pub fn run(s: &mut Session, editor: &mut Editor) {
         }
         let more = helpers_extra(s);
         seen.set(0); // taken: a result that ends during the request is noted
-        s.extra = join_extra(s.extra.take(), more);
+        s.extra = join_extra(join_extra(s.extra.take(), more), brainstorm_note(s));
         run_one(s, &input);
         if let Some(link) = &link {
             link.set_busy(false);
@@ -486,6 +486,79 @@ pub fn news_from(seen: usize, count: usize, waiting: usize, now: usize) -> (supe
         }
     });
     (super::editor::News { waiting: waiting > 0, note, redraw: now != count }, waiting, now)
+}
+
+/// " · brainstorm with MODEL" for the footer while brainstorm mode is on.
+fn brainstorm_label(s: &Session) -> String {
+    s.brainstorm.as_ref().and_then(|b| b.mode.borrow().clone()).map(|(_, m)| format!(" · brainstorm with {m}")).unwrap_or_default()
+}
+
+/// The note each request carries while brainstorm mode is on.
+fn brainstorm_note(s: &Session) -> Option<String> {
+    let (_, model) = s.brainstorm.as_ref()?.mode.borrow().clone()?;
+    Some(super::brainstorm_tool::mode_note(&model))
+}
+
+/// Brainstorm mode belongs to a conversation: a new or resumed one starts without it.
+fn brainstorm_off_for_new_chat(s: &mut Session) {
+    let Some(b) = &s.brainstorm else { return };
+    if b.mode.borrow_mut().take().is_some() {
+        let color = s.ui.borrow().out_color;
+        println!(
+            "{}",
+            paint(color, Style::Dim, "Brainstorming with another model is off in this conversation (/brainstorm on MODEL turns it on).")
+        );
+    }
+}
+
+/// `/brainstorm`: show the mode; `on [MODEL]` / a model name: on with that
+/// partner (else the default one); `off`.
+fn brainstorm_command(s: &mut Session, args: &str) {
+    let color = s.ui.borrow().out_color;
+    let dim = |text: &str| println!("{}", paint(color, Style::Dim, text));
+    let Some(b) = s.brainstorm.clone() else {
+        dim("This chat has no brainstorm tool (left out with --tools?).");
+        return;
+    };
+    let words = args.trim();
+    let (verb, name) = match words.split_once(' ') {
+        Some((v, rest)) if v.eq_ignore_ascii_case("on") => ("on", rest.trim()),
+        _ if words.eq_ignore_ascii_case("on") => ("on", ""),
+        _ if words.eq_ignore_ascii_case("off") => ("off", ""),
+        _ if words.is_empty() => ("show", ""),
+        _ => ("on", words),
+    };
+    match verb {
+        "show" => match b.mode.borrow().clone() {
+            Some((p, m)) => dim(&format!("Brainstorming with another model is on: at real decision points the chat's model talks it through with {m} ({p}) first, then tells you what it said. /brainstorm off stops it.")),
+            None => dim("Brainstorming with another model is off: the chat's model asks another model only when you say so (\"brainstorm with opus 5.5 about …\"). /brainstorm on MODEL has it ask that model at every real decision in this conversation."),
+        },
+        "off" => {
+            let was = b.mode.borrow_mut().take();
+            dim(if was.is_some() { "Brainstorming with another model is off." } else { "Brainstorming with another model was already off." });
+        }
+        _ => {
+            *b.mode.borrow_mut() = None;
+            if !name.is_empty() {
+                dim(&format!("Looking for {name} among your models…"));
+            }
+            match b.partner(name) {
+                Ok((p, m)) => {
+                    dim(&format!(
+                        "Brainstorming with another model is on: at real decision points (a design choice, a plan before building, a fix that failed twice) the chat's model talks it through with {m} ({p}) first, then tells you what it said — once per request, its tokens counted. /brainstorm off stops it."
+                    ));
+                    if m == s.model {
+                        dim("That is the chat's own model: a different vendor usually adds more.");
+                    }
+                    *b.mode.borrow_mut() = Some((p, m));
+                }
+                Err(why) => dim(&why.replace("call brainstorm again with that exact name", "type /brainstorm on with that exact name").replace(
+                    "No brainstorm partner is set (/brainstorm on MODEL, or RAK_BRAINSTORM_MODEL in /settings). Ask the user which model to brainstorm with",
+                    "Name the partner: /brainstorm on MODEL (or set RAK_BRAINSTORM_MODEL in /settings)",
+                ).replace("Ask the user which one, then", "Pick one, then").replace(" Tell the user, and don't brainstorm with another model instead.", "")),
+            }
+        }
+    }
 }
 
 /// What a request the person sends carries: answers that ended meanwhile, or
@@ -1377,9 +1450,14 @@ pub fn run_command(s: &mut Session, line: &str) -> bool {
             s.agent.clear();
             s.chat_id = rak::sessions::new_id();
             println!("{}", dim("(new conversation — the last one is saved: /resume)"));
+            brainstorm_off_for_new_chat(s);
             note_helpers_after_switch(s);
         }
-        "resume" | "load" => resume(s, args.trim(), color),
+        "resume" | "load" => {
+            resume(s, args.trim(), color);
+            brainstorm_off_for_new_chat(s);
+        }
+        "brainstorm" => brainstorm_command(s, args),
         "exit" | "quit" | "q" => return false,
         other => {
             // A skill's own command: "/sdd-plan add login" asks for that skill.
