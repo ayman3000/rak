@@ -114,6 +114,8 @@ pub struct Session {
     /// The reasoning effort helpers use, kept up to date by /effort.
     pub helper_effort: Rc<RefCell<(Option<String>, bool)>>,
     pub helper_usage: Rc<Cell<rak::provider::Usage>>,
+    /// Whether this request has brainstormed (once per request); `run_one` clears it.
+    pub brainstormed: Rc<Cell<bool>>,
     /// Tool calls the helpers made since last counted, and in this whole chat.
     pub helper_calls: Rc<Cell<usize>>,
     pub helper_calls_total: usize,
@@ -901,6 +903,19 @@ pub fn run(mut o: Options) -> i32 {
     let (helper_usage, helper_calls) = (delegate.usage.clone(), delegate.calls.clone());
     let helper_jobs = delegate.jobs.clone();
     tools.push(Box::new(delegate));
+    // brainstorm: a few rounds with another model, no tools on its side; not
+    // in a workflow's steps, where nobody asked for it.
+    let brainstormed = Rc::new(Cell::new(false));
+    if o.workflow.is_none() && allowed("brainstorm") {
+        tools.push(Box::new(super::brainstorm_tool::BrainstormTool {
+            o: o.clone(),
+            stop: stop.clone(),
+            ui: ui.clone(),
+            usage: helper_usage.clone(),
+            used: brainstormed.clone(),
+            lists: RefCell::new(Vec::new()),
+        }));
+    }
     // When to use code_map, delegate and todo: without this line, models
     // searched and read whole files of a 45-file project instead.
     if let Some(text) = big_projects(allowed("code_map"), allowed("delegate"), allowed("todo")) {
@@ -1151,6 +1166,7 @@ pub fn run(mut o: Options) -> i32 {
         helper_place,
         helper_effort,
         helper_usage,
+        brainstormed,
         helper_calls,
         helper_calls_total: 0,
         last_answer: String::new(),
@@ -2027,6 +2043,7 @@ pub fn run_one(s: &mut Session, task: &str) -> Outcome {
     s.log.write(json!({ "event": "request", "text": task }));
     s.requests += 1;
     s.stop.clear();
+    s.brainstormed.set(false);
     s.todo.begin_request();
     s.ctx.undo.lock().unwrap().begin(task);
     prepare_fallback(s);

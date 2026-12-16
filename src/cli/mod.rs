@@ -23,6 +23,7 @@
 pub mod add_key;
 pub mod approval;
 pub mod args;
+pub mod brainstorm_tool;
 pub mod chain;
 pub mod chat;
 pub mod clipboard;

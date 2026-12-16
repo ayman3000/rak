@@ -136,10 +136,12 @@ The full walkthrough, every chat command and every option are in [docs/usage.md]
 
 ## What's new
 
-**v0.1.0-alpha.78** (2026-12-16): workflows. `rak workflow FILE` runs a workflow file as Naseem writes it: numbered steps in one conversation, each on its own model, results passed on by name, loops checked against their finish line, and "(ask me first)" steps that show their draft and wait for your OK. It checks the file and finds every model before it starts; `--continue` goes on from where a run stopped. `--schedule` has the computer start it at its When: time (launchd on macOS, cron on Linux). Or ask in a chat: rak writes the workflow with you, and saves, schedules or removes it when you approve. See [Workflows](docs/workflows.md).
+**v0.1.0-alpha.79** (2026-12-16): brainstorm with another model. Say "brainstorm with opus 5.5 about X" in a chat: rak talks it through with any model you've set up for a few rounds, then tells you its ideas, where they agree and disagree, and what it recommends. The other model has no tools and sees only what it's sent. `RAK_BRAINSTORM_MODEL` sets a default partner. See [Brainstorm with another model](docs/tools.md#brainstorm-with-another-model).
 
 <details>
 <summary><b>Earlier releases</b></summary>
+
+**v0.1.0-alpha.78** (2026-12-16): workflows. `rak workflow FILE` runs a workflow file as Naseem writes it: numbered steps in one conversation, each on its own model, results passed on by name, loops checked against their finish line, and "(ask me first)" steps that show their draft and wait for your OK. It checks the file and finds every model before it starts; `--continue` goes on from where a run stopped. `--schedule` has the computer start it at its When: time (launchd on macOS, cron on Linux). Or ask in a chat: rak writes the workflow with you, and saves, schedules or removes it when you approve. See [Workflows](docs/workflows.md).
 
 **v0.1.0-alpha.77** (2026-12-16): some fixes and enhancements.
 
@@ -289,6 +291,7 @@ Everything rak does, grouped by what it is for. The details are in the [docs](#d
 - **Servers in the background.** The agent can start a dev server and keep working; `/jobs` lists and stops them, and a chat that ends with some still running asks first.
 - **Web access:** `fetch_url` reads a page, and `web_search` searches when you give a Tavily key.
 - **Workflows.** `rak workflow FILE` runs a workflow written for Naseem as it is: numbered steps in one conversation, each on its own model, results passed on by name, loops checked against their finish line, and "(ask me first)" steps that show their draft and wait for your OK. It checks the file and finds every model before it starts; `--dry-run` shows each step, `--continue` goes on from where a run stopped, and `--schedule` has the computer start it at its When: time. Or just ask in a chat: rak writes the workflow with you, and saves, schedules or removes it when you approve ([how](docs/workflows.md)).
+- **Brainstorm with another model.** "brainstorm with opus 5.5 about X": the chat's model talks it through with any model you've set up for a few rounds, then tells you its ideas, where they agree and disagree, and what it recommends. The other model has no tools and sees only what it's sent ([how](docs/tools.md#brainstorm-with-another-model)).
 - **Agents that talk to each other.** Start two sessions in one folder with `--talk --name A --role builder` and `--talk --name B --role reviewer`, each on its own model, and they message each other: one builds, the other reviews and answers PASS or NEEDS CHANGES. `rak talk log` shows the conversation ([how](docs/talk.md)).
 - **Your phone follows a chat.** `/remote` shares a chat with your own Telegram bot: send requests from the phone, see the progress, and answer approval questions with a button there or at the computer, whichever comes first. The phone always asks first and only you can use it. With the bot's Threaded Mode on, several chats follow at once, each in its own topic ([how](docs/remote.md)). Send a photo or a file with your request, and `/file PATH` sends you a file from the folder.
 
@@ -361,7 +364,7 @@ rak is measured on tasks graded by tests the agent never sees: six small Python 
 | [The rak Manual (PDF)](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) | The whole of rak step by step for alpha.78: install, the chat, providers, project notes, your own tools, skills, MCP servers, helpers, talk mode, your phone and workflows |
 | [Using rak](docs/usage.md) | Setup, the chat and its commands, every command-line option, exit codes |
 | [Providers and models](docs/providers.md) | The providers (seven tested, more upcoming), signing in with ChatGPT, choosing a model, keys, fallback, prompt caching |
-| [Tools and large projects](docs/tools.md) | Every tool, tools of your own, the write check, working on big codebases |
+| [Tools and large projects](docs/tools.md) | Every tool, brainstorming with another model, tools of your own, the write check, working on big codebases |
 | [Project notes and skills](docs/memory-and-skills.md) | The `rak/` folder, the gate, writing and adding skills |
 | [Agents that talk to each other](docs/talk.md) | Talk mode: several sessions in one folder, builder and reviewer roles, the two message tools, watching and joining in |
 | [MCP servers](docs/mcp.md) | Adding a server from its page, its JSON or a few questions; signing in; approvals; large servers |

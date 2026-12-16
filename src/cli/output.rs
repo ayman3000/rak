@@ -62,6 +62,10 @@ pub fn describe(name: &str, args: &Value) -> String {
             let done = args.get("steps").and_then(Value::as_array).map_or(0, |s| s.iter().filter(|s| s["status"] == "done").count());
             format!("todo  ({done}/{steps} done)")
         }
+        "brainstorm" => {
+            let with = if text("model").is_empty() { String::new() } else { format!(" with {}", one_line(text("model"), 40)) };
+            format!("brainstorm{with}: {}", one_line(text("question"), 80))
+        }
         "workflow" => match text("action") {
             "save" => {
                 let (wf, _) = rak::workflow::parse(text("markdown"));

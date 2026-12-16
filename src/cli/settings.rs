@@ -237,6 +237,9 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("RAK_VISION_MODEL", "the model that reads images for one that can't"),
     ("RAK_HELPER_PROVIDER", "the provider of the model helpers use"),
     ("RAK_HELPER_MODEL", "the model delegate's helpers use"),
+    ("RAK_BRAINSTORM_PROVIDER", "the provider of brainstorm's default partner"),
+    ("RAK_BRAINSTORM_MODEL", "the model brainstorm talks with when you name none"),
+    ("RAK_BRAINSTORM_ROUNDS", "rounds of a brainstorm (default 2, at most 6)"),
     ("RAK_API_KEY", "the key for a server named only by --base-url"),
     ("RAK_REMOTE_WAIT_MINUTES", "minutes a question waits on the phone before it counts as no (default 60)"),
     ("RAK_STT_PROVIDER", "/mic's speech to text: groq or openai (default: whichever has a key)"),
@@ -264,6 +267,9 @@ pub fn shows_value(name: &str) -> bool {
             | "RAK_VISION_MODEL"
             | "RAK_HELPER_PROVIDER"
             | "RAK_HELPER_MODEL"
+            | "RAK_BRAINSTORM_PROVIDER"
+            | "RAK_BRAINSTORM_MODEL"
+            | "RAK_BRAINSTORM_ROUNDS"
             | "RAK_REMOTE_WAIT_MINUTES"
             | "RAK_STT_PROVIDER"
             | "RAK_STT_MODEL"

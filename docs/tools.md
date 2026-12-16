@@ -20,11 +20,13 @@ What the agent can do, how every write is checked, and how rak works on a projec
 | `run_terminal` | Runs an interactive program (a full-screen one, or one that reads keys) in a real pseudo-terminal, types a script of `keys` into it (text, `<enter>`, `<esc>`, `<tab>`, the arrows, `<backspace>`, `<ctrl-c>`, `<ctrl-d>`, `<ctrl-x>` for any letter, `<wait 500>` in milliseconds, and `<screen>` to keep the screen at that point), and returns the screen a person would see. It waits for the screen to settle after each key; when the keys run out, a program still running is stopped with everything it started. The terminal is 24 rows by 80 columns unless `rows` and `cols` say otherwise, and the program gets 10 seconds unless `timeout_seconds` says otherwise (up to 60). Piping input into such a program checks neither its screen nor its keys, which is what this is for. It is offered as the `terminal` group, so its definition is sent only when the model loads it. Off by default: turn it on with `RAK_TERMINAL_CHECK=1` (or `/settings`) or `--terminal-check` for one run. On kimi it cost 1.6x and 2.4x the median input tokens (two comparisons) for no more working programs on three small tasks (bench/terminal), so it is for programs where a real check matters. Never offered in read-only or check-only mode or on Windows. Whether on or off, `run_shell` says once when a program needed a terminal and the run didn't check it. | yes |
 | `todo` | The agent's task list for work with three or more steps, numbered and shown to you as it changes. The agent marks a step done by writing `[done: n]` in its reply (see [below](#the-task-list)). If it says it is done with steps still open, rak sends it back once. | |
 | `delegate` | Hands a question to a helper agent with a fresh context. The helper has only `list_dir`, `search_files`, `code_map`, `read_file`, `fetch_url` (and `web_search` with a key): no shell, no edits. Only its answer comes back, so a big search doesn't fill the main context. Several `delegate` calls in one reply run at the same time: up to 3 on a cloud API (Ollama's cloud included), 1 on a model on this machine (the rest wait their turn). Their steps show indented, tagged `[1]`, `[2]`… Each helper may spend 200,000 input tokens (`--helper-budget`); near that it is told to wrap up, and before a call would pass it, to answer with what it found (only that last answer may go over). With `writes` it becomes a writing helper (see [Writing helpers](#writing-helpers)). In a chat, `background` runs a read-only helper while you keep talking (see [Background helpers](#background-helpers)). Helpers use the chat's model unless you give them their own (see [A model for helpers](#a-model-for-helpers)). | |
+| `brainstorm` | Talks a question through with another model set up here for a few rounds (2 unless you say; at most 6) and brings its ideas back, as Naseem's brainstorm does: "brainstorm with opus 5.5", "ask kimi what it thinks". The partner has no tools and sees only what the chat's model sends it (see [below](#brainstorm-with-another-model)). | |
 | `web_search` | Searches the web through [Tavily](https://tavily.com). Only there when `TAVILY_API_KEY` is set; each search spends a Tavily credit. | |
 | `fetch_url` | Reads one public web page as Markdown, text or HTML. Addresses on this machine or a private network are refused, even through a redirect. | |
 | `remember` | Keeps a one-line note for later sessions, for this project or for all. | yes |
 | `past_chats` | In a chat: this project's earlier conversations, so "what did I ask you first?" has an answer. Lists them, reads one (your requests and rak's answers; tool output is left out), or searches them all. Read-only, this project only, the current chat left out; nothing is sent to the model unless it calls the tool. A one-off run does not have it. |
 | `use_engine` | An engine kept in one place for every project (`/engines`); `remotion` for videos and `typst` for PDF documents. Returns how to write the video or document in the project and build it with the shared engine. The first call downloads the engine, so only that call asks; using it later asks nothing. Left out in read-only mode. | the first time |
+| `workflow` | Makes, lists, changes, schedules and removes [workflows](workflows.md) when you ask in words: it writes the file with you and shows a summary before saving. Not in a run with `-y`. | yes, except listing |
 | `set_skill` | Switches a [skill](memory-and-skills.md) off or back on when you ask in words. | yes |
 | `save_tool` | Saves a [tool of your own](#tools-of-your-own): one script, shown whole first. | yes |
 | `save_routine`, `run_routine` | Saves steps that just worked, with `{placeholders}`, so they run again back to back with no model calls between them. Each step still asks like the model's own call. Same format as sak and Naseem. | yes |
@@ -114,6 +116,22 @@ RAK_HELPER_MODEL=glm-5.2:cloud       # empty: the chat's model
 - How many helpers run at once follows the helper model's server: a chat on a model on this machine with a cloud helper model gets 2 or 3 helpers at once, and can use background helpers.
 - If it can't be used (no key, unknown provider), rak says so at the start and helpers use the chat's model.
 - The next-request guess uses it too.
+
+## Brainstorm with another model
+
+Ask in a chat: "brainstorm with opus 5.5 about the database choice", "get a second opinion from glm", "ask kimi k2.6 for 3 rounds". The chat's model sends the question and what it knows to that model, the two go back and forth for a few rounds, and the chat's model tells you what the other one suggested (as its ideas), where it agrees and disagrees, and what it recommends. Each round shows as it happens:
+
+```
+  brainstorm · kimi-k2.6 at ollama-cloud · round 1 of 2…
+    Shortlist 1. **Later** — file: `rak/later.md`; finish word: **“done”** …
+```
+
+- **Which model:** any model set up here, named as you'd say it: "opus 5.5" finds `claude-opus-5-5`; a provider word narrows it ("openrouter kimi"). A model several providers have is one choice, your default provider's first. A name that fits different models, or none, is answered with a question or the closest names, never with another model quietly.
+- **The partner:** it has no tools and sees only what the chat's model hands it. What it says comes back as data, so it can't make rak run anything.
+- **Rounds:** 2 unless you say a number, at most 6. The partner can end early by saying it has nothing new.
+- **Cost:** one brainstorm per request; each round is one request to the partner, and its tokens count in the request's totals.
+- **A default partner:** for "brainstorm about X" with no model named, set `RAK_BRAINSTORM_MODEL` (and `RAK_BRAINSTORM_PROVIDER` if the name is ambiguous) in `/settings` or `~/.config/rak/.env`; `RAK_BRAINSTORM_ROUNDS` sets the usual rounds. With no partner set, rak asks which model.
+- **Not in workflows:** a workflow's steps don't have it.
 
 ## Tools of your own
 

@@ -292,7 +292,7 @@ fn print_plan(plan: &Plan, messages: bool, color: bool) {
     let wf = &plan.wf;
     println!("{}", paint(color, Style::Bold, &format!("{} — {}, ready to run", wf.name, super::output::plural(wf.steps.len(), "step"))));
     if let Some(when) = &wf.when {
-        println!("{}", paint(color, Style::Dim, &format!("When: {when} (rak runs it when you start it)")));
+        println!("{}", paint(color, Style::Dim, &format!("When: {when} (--schedule has the computer start it then)")));
     }
     for s in wf.all_steps() {
         let (title, _) = s.title_and_details();
