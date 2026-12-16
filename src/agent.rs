@@ -258,9 +258,9 @@ pub struct Agent {
     pub fallback: Option<fallback::Hook>,
     /// Every model fallen back to, in order, since the agent was made.
     pub switches: Vec<String>,
-    /// Input tokens one request may spend (delegate's helpers have one): past
-    /// three quarters the model is told to wrap up; at the budget it must
-    /// answer with what it has. None: no budget.
+    /// Input tokens one request may spend (delegate's helpers have one): near
+    /// it the model is told to wrap up; when the next call would pass it, it
+    /// must answer with what it has. None: no budget.
     pub input_budget: Option<u64>,
     /// The time this run has (`--time-limit`), from the moment given: the task
     /// says how long there is, and past 70% and 90% the model is told how
@@ -698,6 +698,8 @@ impl Agent {
                 return self.stopped(turn);
             }
             let mut overflow_handled = false;
+            // For the budget: what this call sends, to tell the next one's size.
+            let (input_before, size_before) = (self.usage.input, conversation_size(&self.messages));
             let reply = loop {
                 let error = match self.call_model(turn, &definitions) {
                     Ok(r) => break r,
@@ -902,7 +904,11 @@ impl Agent {
             }
             if let Some(budget) = self.input_budget {
                 let spent = self.usage.input - input_at_start;
-                if spent >= budget {
+                // The next call resends all of this one and what the step added:
+                // stop before it would pass the budget, not after.
+                let added = conversation_size(&self.messages).saturating_sub(size_before) / CHARS_PER_TOKEN;
+                let next = (self.usage.input - input_before) as usize + added;
+                if spent >= budget || next_passes_budget(spent, next as u64, budget) {
                     return self.last_word(
                         turn,
                         Outcome::OverBudget,
@@ -910,10 +916,12 @@ impl Agent {
                          found, and say plainly what you could not check.",
                     );
                 }
-                if !budget_warned && spent >= budget.saturating_mul(3) / 4 {
+                // Warned at three quarters, or when about one more step is left.
+                let next = next as u64;
+                if !budget_warned && (spent + next >= budget.saturating_mul(3) / 4 || spent + 2 * next > budget) {
                     budget_warned = true;
                     self.messages.push(json!({ "role": "user", "content":
-                        "[budget note] You have used three quarters of this task's token budget. Stop exploring: \
+                        "[budget note] This task is close to its token budget. Stop exploring: \
                          read only what the answer still needs, then give it." }));
                 }
             }
@@ -1360,6 +1368,13 @@ pub fn prompt_was_cut(before: (usize, u64), now: (usize, u64)) -> bool {
     let sent_more = now.0.saturating_sub(before.0);
     let counted_more = now.1.saturating_sub(before.1) as usize;
     before.1 >= 512 && now.1 > 0 && sent_more >= 1_000 && counted_more * 10 < sent_more
+}
+
+/// Pure — unit-tested. Whether the next call, about `next` input tokens,
+/// would take a request that has spent `spent` past its `budget`. The first
+/// call of a step always goes: a budget smaller than one call still gets work.
+pub fn next_passes_budget(spent: u64, next: u64, budget: u64) -> bool {
+    spent > 0 && spent + next > budget
 }
 
 /// The conversation's size for the context budget, in characters.
@@ -1906,20 +1921,45 @@ mod tests {
         Setup { agent, seen, dir }
     }
 
+    /// Reports what a real server would: the whole conversation as input. With
+    /// tools it reads the big file again; without, it answers.
+    struct Rereads;
+
+    impl Model for Rereads {
+        fn chat(&mut self, messages: &[Value], tools: &[Value]) -> Result<Reply, ModelError> {
+            let input = (conversation_size(messages) / CHARS_PER_TOKEN) as u64;
+            let mut reply = if tools.is_empty() { text("What I found so far.") } else { call("read_file", json!({ "path": "big.txt" })) };
+            reply.usage = Usage { input, output: 5, ..Default::default() };
+            Ok(reply)
+        }
+    }
+
     #[test]
-    fn a_request_over_its_input_budget_is_warned_then_made_to_answer() {
-        let list = || Ok(call("list_dir", json!({ "path": "." })));
-        let mut s = setup("budget", vec![list(), list(), list(), list(), Ok(text("What I found so far."))], 10);
-        s.agent.input_budget = Some(40);
-        let result = s.agent.run("explore");
+    fn a_request_is_warned_then_made_to_answer_before_it_passes_its_budget() {
+        let s = setup("budget", vec![], 50);
+        std::fs::write(s.dir.join("big.txt"), "gold price line\n".repeat(400)).unwrap();
+        let config = Config { system_prompt: "sys".into(), max_turns: 50, context_window: 1_000_000 };
+        let ctx = Ctx::new(&s.dir, false);
+        let mut agent = Agent::new(Box::new(Rereads), core_tools(&ctx, false), config);
+        agent.input_budget = Some(20_000);
+        let result = agent.run("explore");
         assert_eq!(result.outcome, Outcome::OverBudget);
         assert_eq!(result.answer, "What I found so far.");
-        assert_eq!(result.turns, 4, "each call sends 10 tokens: the budget of 40 is used after four");
         let notes: Vec<String> =
-            s.agent.history().iter().filter(|m| m["role"] == "user").filter_map(|m| m["content"].as_str().map(str::to_string)).collect();
-        assert!(notes.iter().any(|n| n.starts_with("[budget note]")), "warned at three quarters");
+            agent.history().iter().filter(|m| m["role"] == "user").filter_map(|m| m["content"].as_str().map(str::to_string)).collect();
+        assert!(notes.iter().any(|n| n.starts_with("[budget note]")), "warned near the budget");
         assert!(notes.last().unwrap().contains("Do not call any tools"));
-        assert!(s.seen.borrow().last().is_some(), "the last call went out");
+        // Every call but the last word stayed inside the budget.
+        let before_last = agent.history()[..agent.history().len() - 2].to_vec();
+        let last_word = (conversation_size(&before_last) / CHARS_PER_TOKEN) as u64;
+        assert!(agent.usage.input - last_word <= 20_000, "spent {} before the last word", agent.usage.input - last_word);
+    }
+
+    #[test]
+    fn the_next_call_is_skipped_when_it_would_pass_the_budget() {
+        assert!(!next_passes_budget(0, 300_000, 200_000), "the first call always goes");
+        assert!(!next_passes_budget(150_000, 50_000, 200_000), "exactly reaching it is fine");
+        assert!(next_passes_budget(190_000, 150_000, 200_000), "the 490k helper: stop at 190k, not after");
     }
 
     #[test]

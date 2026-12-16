@@ -136,10 +136,12 @@ The full walkthrough, every chat command and every option are in [docs/usage.md]
 
 ## What's new
 
-**v0.1.0-alpha.76** (2026-12-15): Ollama's cloud now takes three requests at once (measured again today), so a chat on it runs two background helpers while you keep talking.
+**v0.1.0-alpha.77** (2026-12-16): some fixes and enhancements.
 
 <details>
 <summary><b>Earlier releases</b></summary>
+
+**v0.1.0-alpha.76** (2026-12-15): Ollama's cloud now takes three requests at once (measured again today), so a chat on it runs two background helpers while you keep talking.
 
 **v0.1.0-alpha.75** (2026-12-15): helpers in the background. Ask for work "in the background" and keep chatting: a read-only helper does it, and its answer comes back by itself when you're not typing (or with your next message when you are). `/helpers` lists and stops them. Helpers can also run on a model of their own (`--helper-model`, or Helpers in `/settings`), say a cheaper cloud model while you chat with a strong one. See [Background helpers](docs/tools.md#background-helpers). Also: keys typed while a reply runs show at the next prompt at once.
 

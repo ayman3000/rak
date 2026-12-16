@@ -871,7 +871,7 @@ mod tests {
         let result = tool.run(&json!({ "task": "look everywhere" }));
         assert!(result.ok, "{}", result.text);
         assert!(result.text.starts_with("Partial answer.\n[The helper reached its budget of 250 input tokens"), "{}", result.text);
-        assert_eq!(tool.usage.get().input, 400, "three calls to pass 250, then the answer");
+        assert_eq!(tool.usage.get().input, 200, "a second call (100 plus its tool result) would pass 250: the answer instead");
     }
 
     #[test]
