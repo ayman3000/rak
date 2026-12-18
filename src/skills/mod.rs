@@ -332,11 +332,7 @@ pub fn index(skills: &[Skill]) -> String {
         return String::new();
     }
     let lines: Vec<String> = skills.iter().map(|s| format!("- {} — {}", s.name, s.description)).collect();
-    format!(
-        "\n\nSkills — reusable procedures. BEFORE starting a task that matches one, load it with `use_skill(name)` \
-         and follow it:\n{}",
-        lines.join("\n")
-    )
+    format!("\n\nSkills (load one with use_skill before a task that matches it, and follow it):\n{}", lines.join("\n"))
 }
 
 /// Loads a skill's full instructions.

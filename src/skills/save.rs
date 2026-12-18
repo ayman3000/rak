@@ -149,9 +149,9 @@ pub fn share(skills: &Shared, skill: Skill) {
 
 /// Added to the system prompt with `save_skill`: the tool's description alone
 /// did not make a model keep a lesson after the user corrected it.
-pub const LEARNING: &str = "\n\nLearning: if the user corrected how you work, or something worked only after failed tries, \
-     then before your final answer keep the lesson for next time: load the skill \"Write a skill\" and save it with \
-     save_skill. Skip one-off slips. Don't wait to be asked; the user approves each save.";
+pub const LEARNING: &str = "\n\nWhen the user corrected how you work, or something worked only after failed tries, keep the lesson \
+     before your final answer: load the skill \"Write a skill\" and save it with save_skill (in the keep group). The \
+     user approves each save.";
 
 /// Added to what the model is told when the user says no to a tool call: a
 /// "no" is the clearest sign the agent was about to do something the wrong
