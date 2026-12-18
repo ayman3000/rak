@@ -95,9 +95,13 @@ def provider_keys():
     keys = {}
     f = pathlib.Path.home() / ".config/rak/.env"
     for line in f.read_text().splitlines() if f.exists() else []:
-        k, sep, v = line.strip().partition("=")
-        if sep and k.endswith("_API_KEY") and v.strip():
-            keys[k.strip()] = v.strip().strip('"').strip("'")
+        line = line.strip().removeprefix("export ").strip()
+        if line.startswith("#"):
+            continue
+        k, sep, v = line.partition("=")
+        v = v.split(" #")[0].strip().strip('"').strip("'")
+        if sep and k.strip().endswith("_API_KEY") and v:
+            keys[k.strip()] = v
     return keys
 
 
@@ -213,7 +217,8 @@ def one_run(a, agent, task, attempt, out_dir, tmp, bins):
     text = (task / "task.md").read_text().strip()
     env = {"PATH": os.path.dirname(shutil.which("node") or "/usr/bin/node") + ":" + str(pathlib.Path(sys.executable).parent) + ":/usr/local/bin:/usr/bin:/bin",
            "HOME": str(home), "NO_COLOR": "1", "TERM": "dumb"}
-    env.update(provider_keys())
+    if agent in RAK_AGENTS:
+        env.update(provider_keys())
     log = tmp / "agent-log.jsonl"  # inside the run's temp folder, copied to the results afterwards
     base = f"{task.name}-{attempt}-{agent}"
     if agent in RAK_AGENTS:

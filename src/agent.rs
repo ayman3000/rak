@@ -407,6 +407,11 @@ impl Agent {
                 self.config.system_prompt.replace_range(at..at + old.len(), "");
             }
         }
+        for group in &mut groups {
+            if self.groups.iter().any(|g| g.id == group.id) {
+                group.id = format!("mcp-{}", group.id);
+            }
+        }
         self.groups.append(&mut groups);
         self.config.system_prompt.push_str(&group_index(&self.groups));
         self.messages[0] = json!({ "role": "system", "content": self.config.system_prompt });
@@ -1212,9 +1217,9 @@ impl Agent {
     /// so the helpers' steps follow all of their calls.
     fn run_together(&mut self, calls: &[crate::provider::ToolCall], from: usize, done: &mut [Option<(bool, String)>]) {
         let name = calls[from].name.as_str();
-        let Some(tool) = self.tools.iter().find(|t| t.name() == name && t.runs_together() && !t.needs_approval()) else {
+        if !self.tools.iter().any(|t| t.name() == name && t.runs_together() && !t.needs_approval()) {
             return;
-        };
+        }
         let mut batch: Vec<(usize, Value)> = Vec::new();
         for (index, call) in calls.iter().enumerate().skip(from).filter(|(_, c)| c.name == name) {
             let text = if call.arguments.trim().is_empty() { "{}" } else { call.arguments.as_str() };
@@ -1225,6 +1230,10 @@ impl Agent {
         if batch.len() < 2 {
             return;
         }
+        self.load_group_of(name);
+        let Some(tool) = self.tools.iter().find(|t| t.name() == name) else {
+            return;
+        };
         for (_, args) in &batch {
             self.tool_calls += 1;
             (self.on_event)(&Event::ToolStarted { name, args });
@@ -1236,6 +1245,14 @@ impl Agent {
         for ((index, _), result) in batch.iter().zip(results) {
             (self.on_event)(&Event::ToolFinished { name, ok: result.ok, denied: false, text: &result.text, millis });
             done[*index] = Some((result.ok, result.text));
+        }
+    }
+
+    /// A tool of a group not loaded yet (a resumed chat, a model that
+    /// skipped the step) runs, and its group is loaded from here on.
+    fn load_group_of(&mut self, name: &str) {
+        if let Some(group) = self.groups.iter().find(|g| g.tools.iter().any(|t| t == name) && !self.loaded.contains(&g.id)) {
+            self.loaded.push(group.id.clone());
         }
     }
 
@@ -1264,11 +1281,7 @@ impl Agent {
             (self.on_event)(&Event::ToolFinished { name, ok, denied: false, text: &text, millis: 0 });
             return (ok, text, None);
         }
-        // A tool of a group not loaded yet (a resumed chat, a model that
-        // skipped the step): it runs, and its group is loaded from here on.
-        if let Some(group) = self.groups.iter().find(|g| g.tools.iter().any(|t| t == name) && !self.loaded.contains(&g.id)) {
-            self.loaded.push(group.id.clone());
-        }
+        self.load_group_of(name);
         let Some(tool) = self.tools.iter().find(|t| t.name() == name) else {
             return (false, format!("There is no tool named `{name}`. The tools are: {}.", self.tool_names().join(", ")), None);
         };
@@ -2183,6 +2196,29 @@ mod tests {
         assert!(results[1].starts_with("[list_dir .]\n"), "{}", results[1]);
         assert_eq!(results[2], "[ask]\nanswer 2", "results stay in the order the model asked");
         assert_eq!(results[3], "answer 3", "a lone call's result is not labelled");
+    }
+
+    #[test]
+    fn several_calls_to_a_grouped_tool_in_one_reply_load_its_group() {
+        let mut s = setup("together-group", vec![Ok(calls(vec![("ask", json!({ "q": 1 })), ("ask", json!({ "q": 2 }))])), Ok(text("done"))], 10);
+        let batches = Rc::new(RefCell::new(Vec::new()));
+        s.agent.tools.push(Box::new(Batched(batches.clone())));
+        s.agent.defer(vec![ToolGroup { id: "helpers".into(), description: "x".into(), tools: vec!["ask".into()] }]);
+        assert_eq!(s.agent.run("go").outcome, Outcome::Done);
+        assert_eq!(*batches.borrow(), vec![2], "they ran together");
+        assert_eq!(s.agent.loaded_groups(), ["helpers"]);
+    }
+
+    #[test]
+    fn a_group_arriving_later_with_a_taken_id_is_renamed() {
+        let group = |id: &str, tool: &str| ToolGroup { id: id.into(), description: format!("{tool} things"), tools: vec![tool.into()] };
+        let mut s = setup("groups-clash", vec![], 10);
+        s.agent.defer(vec![group("web", "fetch_url")]);
+        s.agent.defer_more(vec![group("web", "web__search")]);
+        let ids: Vec<&str> = s.agent.groups().iter().map(|g| g.id.as_str()).collect();
+        assert_eq!(ids, ["web", "mcp-web"]);
+        assert!(s.agent.load_group("mcp-web"));
+        assert_eq!(s.agent.loaded_groups(), ["mcp-web"]);
     }
 
     #[test]

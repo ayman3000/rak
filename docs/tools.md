@@ -33,7 +33,7 @@ What the agent can do, how every write is checked, and how rak works on a projec
 
 Two more are there only in [talk mode](talk.md) (`--talk`): `send_message` and `wait_message`, for agents in one folder messaging each other.
 
-Two more appear only when needed: `load_tools` for a [large MCP server](mcp.md), and `artifact_read` / `artifact_search` once [old output has been set aside](#large-projects).
+`load_tools` loads a [tool group](#tool-groups) (rak's own, or a [large MCP server](mcp.md)'s); `artifact_read` / `artifact_search` appear once [old output has been set aside](#large-projects).
 
 ## Tool groups
 
