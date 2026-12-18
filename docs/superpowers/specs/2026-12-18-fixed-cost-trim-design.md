@@ -1,6 +1,6 @@
 # Fixed cost per call: send less with every model call
 
-Status: draft for review (2026-12-18). Branch `fixed-cost-trim`.
+Status: built and measured (2026-12-18); part 3 dropped, see Outcome. Branch `fixed-cost-trim`.
 
 ## Why
 
@@ -106,3 +106,14 @@ docs/tools.md: the tools table gains a column for the group each tool is in, and
 - **A model doesn't load a group it needs** (forgets it can fetch a page or start a helper). Mitigations: clear one-line descriptions, loading at the start where the situation says so, a hidden tool called by name still runs; measured by the benchmarks and live checks above.
 - **One extra call** the first time a group is used in a conversation, and one cache miss.
 - **Shorter descriptions lose guidance** a model relied on. Mitigation: guidance moves to tool results where possible; the benchmarks compare before and after on two models plus a small local one.
+
+## Outcome (2026-12-18)
+
+Parts 1 and 2 shipped on the branch; part 3 (tighter prompt wording) was built, measured and dropped.
+
+- **Size:** one-off 16,232 → 9,369 characters (−42%), kimi first call 3,081 → 1,794 tokens; chat 22,838 → 10,468 characters (−54%). The 1,600 / 2,000-token targets are missed: they assumed part 3.
+- **Why part 3 went:** a bisect on kimi `1-fix-inventory` (the docstring says to raise `KeyError`): main 3/3 full, groups only 3/3, plus shorter descriptions 3/3, plus the shorter prompt 0/3; restoring one rule's wording got 3/5. The prompt saved only about 530 characters on top of parts 1–2.
+- **`remember` is always sent in a chat**, not in `keep`: in its group, "remember that I indent with tabs" kept a note in 1 of 3 tries on kimi (main 3/3); always sent, 5/5.
+- **Benchmarks, main against the branch:** small tasks kimi 122/123 both, GLM-5.3-Flash 123/123 both, input per task about a third lower. With part 3 still in: deepseek 123/123 both; long task 106/108 both, no changed tests; large_feature 65/69 against 68/69, delegate used by neither. gpt-oss:20b: two runs of main gave 81/82 and 105/123, so its differences were noise (both sometimes wrote a tool call as text). qwen2.5 local: 17/82 against 5/82.
+- **Live, in a chat on kimi:** a background link check started a helper (2 of 3 tries; the third used `run_shell` in the background); brainstorm loaded its group and brainstormed; `/brainstorm on deepseek-v4.1-flash` showed brainstorm loaded in `/tools`; "remember that I indent with tabs" saved a note; `/resume` of a chat that fetched a page showed `web` (and `brainstorm`) loaded. No "There is no tool named" errors.
+- **Context:** on the harness leaderboard (cells.csv, release 0.1.19) harnesses send about 80–120k tokens per call, so a 1–2k fixed part is 1–3% there; caching sets cost. The trim matters most for short tasks and small windows.

@@ -257,10 +257,10 @@ python3 bench/fixed_cost.py [--rak target/release/rak] [--model kimi-k2.6:cloud]
 
 | | before (main) | after |
 |---|---|---|
-| One-off: prompt + tools | 16,232 chars (15 tools) | 8,821 chars (10 tools) |
-| Chat: prompt + tools | 22,838 chars (22 tools) | 9,427 chars (10 tools) |
-| kimi first call, input tokens (one-off run) | 3,081 | 1,671 |
+| One-off: prompt + tools | 16,232 chars (15 tools) | 9,369 chars (10 tools) |
+| Chat: prompt + tools | 22,838 chars (22 tools) | 10,468 chars (11 tools) |
+| kimi first call, input tokens (one-off run) | 3,081 | 1,794 |
 
-What moved: rarely used tools wait in groups until the model loads them, the always-sent tool descriptions are shorter, and the system prompt says the same rules in fewer words.
+What moved: rarely used tools wait in groups until the model loads them, and the always-sent tool descriptions are shorter. The system prompt keeps its wording: a shorter one saved about 530 more characters but lost a docstring rule on kimi (1-fix-inventory, 0 of 3 full against 3 of 3), so it was dropped. In a chat, `remember` is always sent: in its group, "remember that I indent with tabs" was kept as a note in 1 of 3 tries (main 3 of 3; always sent, 5 of 5).
 
-The one-off kimi figure is 71 tokens over the 1,600 target (the rule wording restored after review costs that). Chat is measured in characters only.
+Correctness, main against this change (same day): small tasks kimi 122/123 both, GLM-5.3-Flash 123/123 both; median input per small task down about a third (kimi 25.0k → 17.0k, GLM 31.9k → 21.6k). Measured with the shorter prompt, since dropped: deepseek small tasks 123/123 both; long task 106/108 both, no test changed (main changed a test in 1 run); bench/large_feature hidden tests 65/69 against main's 68/69, neither using delegate. gpt-oss:20b varied as much between two runs of main (81/82, 105/123) as between main and the change.
