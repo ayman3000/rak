@@ -138,8 +138,9 @@ pub fn working_sections(roadmap: &str, cap: usize) -> String {
 /// to keep them current, or how to start them.
 pub fn prompt_block(snapshot: &Snapshot) -> String {
     if !snapshot.exists() {
-        return "\n\nThis project has no rak notes yet (rak/project.md, rak/roadmap.md). If the person asks, create them; after you have explained or \
-            checked the project, suggest /init to keep what you found."
+        return "\n\nThis project has no rak notes yet (rak/project.md, rak/roadmap.md). If the person asks you to set \
+            them up, create them; when you have just explained or checked the project, suggest they type /init to keep \
+            what you found for later sessions."
             .to_string();
     }
     let mut block = "\n\nProject notes live in rak/: project.md, roadmap.md (Done / In progress / Next / Known issues) \
