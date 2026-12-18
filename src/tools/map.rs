@@ -120,13 +120,13 @@ impl Tool for CodeMap {
         "code_map"
     }
     fn description(&self) -> &str {
-        "Map a codebase: every source file with the functions, types and classes it defines, and their line numbers. \
-         Use it first in an unfamiliar or large project, then read only the lines you need."
+        "Every source file with the functions, types and classes it defines and their lines. Use it first in an \
+         unfamiliar or large project, then read only what you need."
     }
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
-            "properties": { "path": { "type": "string", "description": "Folder to map (default: the project)." } },
+            "properties": { "path": { "type": "string", "description": "Folder (default: project)." } },
         })
     }
     fn run(&self, args: &Value) -> ToolResult {

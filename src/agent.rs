@@ -1618,6 +1618,19 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
+    #[test]
+    fn the_always_sent_core_tools_stay_small() {
+        let dir = temp_dir("core-size");
+        let ctx = Ctx::new(&dir, false);
+        let core = ["list_dir", "search_files", "code_map", "read_file", "write_file", "edit_file", "run_shell"];
+        let size: usize = core_tools(&ctx, false)
+            .iter()
+            .filter(|t| core.contains(&t.name()))
+            .map(|t| crate::tools::definition(t.as_ref()).to_string().len())
+            .sum();
+        assert!(size <= 3_800, "the seven core definitions are {size} characters; keep them at or under 3,800");
+    }
+
     /// A model that plays back a fixed list of replies and records what it was sent.
     struct Script {
         replies: Vec<Result<Reply, ModelError>>,
