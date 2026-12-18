@@ -247,6 +247,21 @@ What this says:
 - **On deepseek the branch used more calls and input than alpha.71** (median 10 calls and 74.0K, against 6 and 34.8K), with the same score. Three runs can't tell whether that is noise or this branch's prompt changes; it is the one result today where the branch did worse, and worth a second look.
 - **Three attempts on 15 checks are too few** to separate 40, 41 and 44 of 45 on kimi. Treat the three as level.
 
+## A lean rak: one shell tool and a short prompt (2026-12-18)
+
+After Microsoft's Freehand harness (an agent with little more than a shell), we tried a "lean" rak on alpha.80: only `run_shell`, a prompt of about 120 words, no skills, notes or MCP. Same commands as above (`bench/against_pi.py`), kimi-k2.6 and deepseek-v4.1-flash.
+
+| | rak | lean |
+|---|---|---|
+| Small tasks (6 × 3), kimi | 121/123 | 123/123 |
+| Small tasks (6 × 3), deepseek | 123/123 | 123/123 |
+| Small tasks, input per task | — | 40–53% lower |
+| Long task `holds` (3 runs, kimi) | 104/108 | 102/108 |
+| Long task, input | — | 37% higher, 27% more calls |
+| Long task, runs that changed existing tests | 0 of 3 | 2 of 3 |
+
+On small tasks lean was as correct and cheaper, and all of the saving was the fixed part of each call (rak's first call 3.3–4.3k tokens, lean's 0.6–0.9k). On the long task it was worse: it rewrote whole files with heredocs (no write check, no `/undo`), changed tests it was asked to make pass, and needed more calls. rak's rules earn their place on long work, so we didn't add a lean mode; we cut the fixed part instead (next section). The experiment's code was not merged.
+
 ## Fixed cost per call (2026-12-18)
 
 `bench/fixed_cost.py` runs rak once as a one-off request and once as a chat against a local fake server, and prints the size of the system prompt and of each tool definition in the first request that carries tools. With `--model` it also runs one request on a real Ollama model and prints the input tokens of its first call:
