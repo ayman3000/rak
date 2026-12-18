@@ -114,21 +114,17 @@ impl Tool for RunShell {
         "run_shell"
     }
     fn description(&self) -> &'static str {
-        "Run a shell command and return its combined stdout/stderr and exit code. Use for terminal tasks \
-         (git, builds, tests, installing packages). Requires approval. Optionally set `working_directory`. \
-         For long-lived servers (e.g. `npm start`, `vite`, `python -m http.server`) set `background: true` — \
-         the command keeps running and the tool returns immediately with its pid and any startup output. \
-         Foreground commands are killed after `timeout_seconds` (default 120); for builds and test suites \
-         pass a larger `timeout_seconds` (up to 900)."
+        "Run a shell command; returns its output and exit code. `timeout_seconds` defaults to 120: set it from how \
+         long the command needs (up to 900). For a server, set `background`: it keeps running and you get its pid."
     }
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "command": { "type": "string", "description": "The shell command to run, e.g. `ls -la`." },
-                "working_directory": { "type": "string", "description": "Directory to run in (a leading ~ is expanded)." },
-                "background": { "type": "boolean", "description": "Run detached for long-lived servers; returns immediately with the pid instead of waiting for exit." },
-                "timeout_seconds": { "type": "integer", "description": "Seconds to allow before the command is killed. Default 120; up to 900 for builds and test suites." }
+                "command": { "type": "string", "description": "The command." },
+                "working_directory": { "type": "string", "description": "Folder to run in." },
+                "background": { "type": "boolean", "description": "Keep running; returns the pid." },
+                "timeout_seconds": { "type": "integer", "description": "Seconds before it is stopped." }
             },
             "required": ["command"]
         })

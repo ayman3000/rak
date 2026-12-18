@@ -355,14 +355,13 @@ impl Tool for UseSkill {
         "use_skill"
     }
     fn description(&self) -> &str {
-        "Load a skill's full instructions by name. The skills index in your system prompt lists every available skill \
-         with a one-line description — when a task matches one, call this BEFORE starting the task and follow the \
-         loaded instructions."
+        "Load a skill's instructions by its name in the skills list. Do it before a task that matches one, then \
+         follow them."
     }
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
-            "properties": { "name": { "type": "string", "description": "Exact skill name from the skills index." } },
+            "properties": { "name": { "type": "string", "description": "The skill's exact name." } },
             "required": ["name"]
         })
     }

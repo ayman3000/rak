@@ -407,6 +407,11 @@ impl Agent {
                 self.config.system_prompt.replace_range(at..at + old.len(), "");
             }
         }
+        for group in &mut groups {
+            if self.groups.iter().any(|g| g.id == group.id) {
+                group.id = format!("mcp-{}", group.id);
+            }
+        }
         self.groups.append(&mut groups);
         self.config.system_prompt.push_str(&group_index(&self.groups));
         self.messages[0] = json!({ "role": "system", "content": self.config.system_prompt });
@@ -463,6 +468,23 @@ impl Agent {
     /// The groups loaded in this conversation.
     pub fn loaded_groups(&self) -> &[String] {
         &self.loaded
+    }
+
+    /// The groups hidden until loaded (rak's own and MCP servers').
+    pub fn groups(&self) -> &[ToolGroup] {
+        &self.groups
+    }
+
+    /// Loads a group without the model asking: the situation already says
+    /// it is needed (`/brainstorm on`). False for a group there isn't.
+    pub fn load_group(&mut self, id: &str) -> bool {
+        if !self.groups.iter().any(|g| g.id == id) {
+            return false;
+        }
+        if !self.loaded.iter().any(|l| l == id) {
+            self.loaded.push(id.to_string());
+        }
+        true
     }
 
     /// The tool definitions sent now: every tool not in an unloaded group,
@@ -613,10 +635,22 @@ impl Agent {
         &self.messages[1..]
     }
 
-    /// Picks up a saved conversation under this agent's system prompt.
+    /// Picks up a saved conversation under this agent's system prompt. The
+    /// groups whose tools it used are loaded again, so their definitions are
+    /// there for the calls in its history.
     pub fn restore(&mut self, history: Vec<Value>) {
         self.clear();
         self.messages.extend(history.into_iter().filter(|m| m["role"] != "system"));
+        let used: Vec<String> = self.messages[1..]
+            .iter()
+            .filter_map(|m| m["tool_calls"].as_array())
+            .flatten()
+            .filter_map(|call| call["function"]["name"].as_str().map(str::to_string))
+            .collect();
+        let ids: Vec<String> = self.groups.iter().filter(|g| g.tools.iter().any(|t| used.contains(t))).map(|g| g.id.clone()).collect();
+        for id in ids {
+            self.load_group(&id);
+        }
     }
 
     fn stopped(&mut self, turn: usize) -> RunResult {
@@ -1183,9 +1217,9 @@ impl Agent {
     /// so the helpers' steps follow all of their calls.
     fn run_together(&mut self, calls: &[crate::provider::ToolCall], from: usize, done: &mut [Option<(bool, String)>]) {
         let name = calls[from].name.as_str();
-        let Some(tool) = self.tools.iter().find(|t| t.name() == name && t.runs_together() && !t.needs_approval()) else {
+        if !self.tools.iter().any(|t| t.name() == name && t.runs_together() && !t.needs_approval()) {
             return;
-        };
+        }
         let mut batch: Vec<(usize, Value)> = Vec::new();
         for (index, call) in calls.iter().enumerate().skip(from).filter(|(_, c)| c.name == name) {
             let text = if call.arguments.trim().is_empty() { "{}" } else { call.arguments.as_str() };
@@ -1196,6 +1230,10 @@ impl Agent {
         if batch.len() < 2 {
             return;
         }
+        self.load_group_of(name);
+        let Some(tool) = self.tools.iter().find(|t| t.name() == name) else {
+            return;
+        };
         for (_, args) in &batch {
             self.tool_calls += 1;
             (self.on_event)(&Event::ToolStarted { name, args });
@@ -1207,6 +1245,14 @@ impl Agent {
         for ((index, _), result) in batch.iter().zip(results) {
             (self.on_event)(&Event::ToolFinished { name, ok: result.ok, denied: false, text: &result.text, millis });
             done[*index] = Some((result.ok, result.text));
+        }
+    }
+
+    /// A tool of a group not loaded yet (a resumed chat, a model that
+    /// skipped the step) runs, and its group is loaded from here on.
+    fn load_group_of(&mut self, name: &str) {
+        if let Some(group) = self.groups.iter().find(|g| g.tools.iter().any(|t| t == name) && !self.loaded.contains(&g.id)) {
+            self.loaded.push(group.id.clone());
         }
     }
 
@@ -1235,11 +1281,7 @@ impl Agent {
             (self.on_event)(&Event::ToolFinished { name, ok, denied: false, text: &text, millis: 0 });
             return (ok, text, None);
         }
-        // A tool of a group not loaded yet (a resumed chat, a model that
-        // skipped the step): it runs, and its group is loaded from here on.
-        if let Some(group) = self.groups.iter().find(|g| g.tools.iter().any(|t| t == name) && !self.loaded.contains(&g.id)) {
-            self.loaded.push(group.id.clone());
-        }
+        self.load_group_of(name);
         let Some(tool) = self.tools.iter().find(|t| t.name() == name) else {
             return (false, format!("There is no tool named `{name}`. The tools are: {}.", self.tool_names().join(", ")), None);
         };
@@ -1522,17 +1564,6 @@ fn repair_note(failed: &[(String, String)]) -> String {
 pub const READ_ONLY_NOTE: &str = "\n\nYou are in READ-ONLY mode: you can read files and search, but not edit files or run \
      commands. Report what you find and what you would change.";
 
-/// When to hand work to helpers. The tool description says how; without
-/// this, some models (kimi) never chose `delegate` even for a 13-file survey.
-pub const DELEGATE_NOTE: &str = "Sub-agents (the delegate tool, when you have it): use them when a task splits into independent \
-     parts. Parts that change different folders or files (frontend and backend, code and docs) go to helpers side by \
-     side in one reply, each with its own `writes` paths, which must not overlap. A large read-only survey whose \
-     details you don't need to keep (many files, a folder to examine and report on) goes to a helper without \
-     `writes`. Don't delegate a small or one-file change, or parts that depend on each other's results: do those \
-     yourself. Give each helper the whole task and the context it needs; it sees nothing else. When helpers \
-     finish, read each one's report and its summary line; build or test the combined result yourself before \
-     saying it works.";
-
 pub fn system_prompt(cwd: &Path, read_only: bool, project_notes: Option<&str>) -> String {
     let os = match std::env::consts::OS {
         "macos" => "macOS",
@@ -1570,7 +1601,6 @@ pub fn system_prompt(cwd: &Path, read_only: bool, project_notes: Option<&str>) -
          Know when you are done: once what was asked works and you have checked it, stop and answer. Don't take \
          on work nobody asked for (speed-ups, extra cases, polish, deeper tests of what already passes); name it \
          in your summary as a possible next step instead.\n\
-         {DELEGATE_NOTE}\n\
          Finish with a short summary of what you did.",
         cwd.display()
     );
@@ -1600,6 +1630,19 @@ mod tests {
     use crate::tools::{core_tools, testing::temp_dir, Ctx};
     use std::cell::RefCell;
     use std::rc::Rc;
+
+    #[test]
+    fn the_always_sent_core_tools_stay_small() {
+        let dir = temp_dir("core-size");
+        let ctx = Ctx::new(&dir, false);
+        let core = ["list_dir", "search_files", "code_map", "read_file", "write_file", "edit_file", "run_shell"];
+        let size: usize = core_tools(&ctx, false)
+            .iter()
+            .filter(|t| core.contains(&t.name()))
+            .map(|t| crate::tools::definition(t.as_ref()).to_string().len())
+            .sum();
+        assert!(size <= 3_800, "the seven core definitions are {size} characters; keep them at or under 3,800");
+    }
 
     /// A model that plays back a fixed list of replies and records what it was sent.
     struct Script {
@@ -2153,6 +2196,29 @@ mod tests {
         assert!(results[1].starts_with("[list_dir .]\n"), "{}", results[1]);
         assert_eq!(results[2], "[ask]\nanswer 2", "results stay in the order the model asked");
         assert_eq!(results[3], "answer 3", "a lone call's result is not labelled");
+    }
+
+    #[test]
+    fn several_calls_to_a_grouped_tool_in_one_reply_load_its_group() {
+        let mut s = setup("together-group", vec![Ok(calls(vec![("ask", json!({ "q": 1 })), ("ask", json!({ "q": 2 }))])), Ok(text("done"))], 10);
+        let batches = Rc::new(RefCell::new(Vec::new()));
+        s.agent.tools.push(Box::new(Batched(batches.clone())));
+        s.agent.defer(vec![ToolGroup { id: "helpers".into(), description: "x".into(), tools: vec!["ask".into()] }]);
+        assert_eq!(s.agent.run("go").outcome, Outcome::Done);
+        assert_eq!(*batches.borrow(), vec![2], "they ran together");
+        assert_eq!(s.agent.loaded_groups(), ["helpers"]);
+    }
+
+    #[test]
+    fn a_group_arriving_later_with_a_taken_id_is_renamed() {
+        let group = |id: &str, tool: &str| ToolGroup { id: id.into(), description: format!("{tool} things"), tools: vec![tool.into()] };
+        let mut s = setup("groups-clash", vec![], 10);
+        s.agent.defer(vec![group("web", "fetch_url")]);
+        s.agent.defer_more(vec![group("web", "web__search")]);
+        let ids: Vec<&str> = s.agent.groups().iter().map(|g| g.id.as_str()).collect();
+        assert_eq!(ids, ["web", "mcp-web"]);
+        assert!(s.agent.load_group("mcp-web"));
+        assert_eq!(s.agent.loaded_groups(), ["mcp-web"]);
     }
 
     #[test]
@@ -2808,6 +2874,32 @@ mod tests {
     }
 
     #[test]
+    fn load_group_loads_a_known_group_once_and_refuses_an_unknown_one() {
+        let mut s = setup("load-group", vec![], 10);
+        s.agent.defer(vec![ToolGroup { id: "look".into(), description: "x".into(), tools: vec!["list_dir".into()] }]);
+        assert!(s.agent.load_group("look"));
+        assert!(s.agent.load_group("look"));
+        assert_eq!(s.agent.loaded_groups(), ["look"], "loaded once");
+        assert!(!s.agent.load_group("nope"));
+        assert_eq!(s.agent.groups().len(), 1);
+    }
+
+    #[test]
+    fn a_resumed_chat_loads_the_groups_its_history_used() {
+        let mut s = setup("restore-groups", vec![], 10);
+        s.agent.defer(vec![
+            ToolGroup { id: "look".into(), description: "x".into(), tools: vec!["list_dir".into()] },
+            ToolGroup { id: "find".into(), description: "y".into(), tools: vec!["search_files".into()] },
+        ]);
+        s.agent.restore(vec![
+            json!({ "role": "user", "content": "list" }),
+            json!({ "role": "assistant", "content": "", "tool_calls": [{ "id": "c1", "type": "function", "function": { "name": "list_dir", "arguments": "{}" } }] }),
+            json!({ "role": "tool", "tool_call_id": "c1", "content": "a.txt" }),
+        ]);
+        assert_eq!(s.agent.loaded_groups(), ["look"], "only the group whose tool was used");
+    }
+
+    #[test]
     fn the_prompt_names_the_folder_and_carries_project_notes() {
         let p = system_prompt(Path::new("/work/app"), true, Some("Run `make check` before finishing.\n"));
         assert!(p.contains("The project folder is /work/app."));
@@ -2816,8 +2908,8 @@ mod tests {
         assert!(!system_prompt(Path::new("/w"), false, None).contains("READ-ONLY"));
         // A solved task ends the run; extra work is named, not done.
         assert!(p.contains("Know when you are done") && p.contains("work nobody asked for"));
-        // When to delegate, and when not.
-        assert!(p.contains("Sub-agents") && p.contains("`writes` paths") && p.contains("Don't delegate a small"));
+        // The delegate advice lives in delegate's description now.
+        assert!(!p.contains("Sub-agents"));
     }
 
     #[test]

@@ -20,20 +20,19 @@ impl Tool for ReadFile {
         "read_file"
     }
     fn description(&self) -> &'static str {
-        "Read a UTF-8 text file and return its contents. Files up to ~40,000 characters come back whole — \
-         read them in ONE call. Use `offset` and `limit` only to page through genuinely large files, in big \
-         slices: every call re-sends the whole conversation, so many small reads cost far more than one large one. \
-         In a big file, `start_line` and `end_line` (from code_map) read just that part: take a whole function or more."
+        "Read a text file. Files up to 40,000 characters come back whole: read them in one call. In a big file, \
+         read a part with start_line and end_line (from code_map), a whole function or more; every call resends the \
+         conversation, so few large reads beat many small ones."
     }
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "path": { "type": "string", "description": "File path (a leading ~ is expanded)." },
-                "offset": { "type": "integer", "description": "Start character offset (default 0)." },
-                "limit": { "type": "integer", "description": "Max characters to read (default 40000). Small values are widened — paging in tiny slices is the most expensive way to read a file." },
-                "start_line": { "type": "integer", "description": "First line to read (1-based); instead of offset." },
-                "end_line": { "type": "integer", "description": "Last line to read (default: start_line + 200)." }
+                "path": { "type": "string", "description": "File path." },
+                "offset": { "type": "integer", "description": "Character offset." },
+                "limit": { "type": "integer", "description": "Max characters." },
+                "start_line": { "type": "integer", "description": "First line." },
+                "end_line": { "type": "integer", "description": "Last line (default +200)." }
             },
             "required": ["path"]
         })
@@ -85,16 +84,15 @@ impl Tool for WriteFile {
         "write_file"
     }
     fn description(&self) -> &'static str {
-        "Write UTF-8 text to a file, creating it (and any missing parent folders) if needed. \
-         Overwrites by default; set `append: true` to append. Requires approval."
+        "Write a text file, creating missing folders; replaces it unless `append` is set."
     }
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "path": { "type": "string", "description": "File path (a leading ~ is expanded)." },
-                "content": { "type": "string", "description": "The text to write." },
-                "append": { "type": "boolean", "description": "Append instead of overwrite (default false)." }
+                "path": { "type": "string", "description": "File path." },
+                "content": { "type": "string", "description": "The text." },
+                "append": { "type": "boolean", "description": "Append instead (default false)." }
             },
             "required": ["path", "content"]
         })
@@ -168,30 +166,28 @@ impl Tool for EditFile {
         "edit_file"
     }
     fn description(&self) -> &'static str {
-        "Edit an existing file by replacing exact text: `old_text` → `new_text`. Preferred for changes to an \
-         existing file: no diff markers needed. `old_text` must occur exactly once — include a few surrounding \
-         lines to make it unique — or set `replace_all`. For several changes to one file, send them together in \
-         `edits` (applied in order, all or nothing) instead of one call each. Trailing whitespace is tolerated. If \
-         it isn't found, the error shows the file's current lines near the closest match. Requires approval."
+        "Replace exact text in a file. `old_text` must occur once (add nearby lines to make it unique) or set \
+         `replace_all`. Several changes to one file go in `edits`, applied in order, all or nothing. If the text \
+         isn't found, the error shows the closest lines."
     }
     fn parameters(&self) -> Value {
         let change = json!({
             "type": "object",
             "properties": {
-                "old_text": { "type": "string", "description": "The exact text to replace, copied from the file." },
-                "new_text": { "type": "string", "description": "The replacement text." },
-                "replace_all": { "type": "boolean", "description": "Replace every occurrence (default false: exactly one)." }
+                "old_text": { "type": "string" },
+                "new_text": { "type": "string" },
+                "replace_all": { "type": "boolean" }
             },
             "required": ["old_text", "new_text"]
         });
         json!({
             "type": "object",
             "properties": {
-                "path": { "type": "string", "description": "File to edit (a leading ~ is expanded)." },
-                "old_text": change["properties"]["old_text"],
-                "new_text": change["properties"]["new_text"],
-                "replace_all": change["properties"]["replace_all"],
-                "edits": { "type": "array", "items": change, "description": "Several changes to this file, applied in order; instead of old_text/new_text." }
+                "path": { "type": "string", "description": "File path." },
+                "old_text": { "type": "string", "description": "Exact text from the file." },
+                "new_text": { "type": "string" },
+                "replace_all": { "type": "boolean" },
+                "edits": { "type": "array", "items": change, "description": "Several changes instead." }
             },
             "required": ["path"]
         })
@@ -356,14 +352,14 @@ impl Tool for ListDir {
         "list_dir"
     }
     fn description(&self) -> &'static str {
-        "List a directory's entries. Directories are marked with a trailing slash."
+        "List a folder; folders end with /."
     }
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "path": { "type": "string", "description": "Directory path (default current directory)." },
-                "show_hidden": { "type": "boolean", "description": "Include dotfiles (default false)." }
+                "path": { "type": "string", "description": "Folder (default: project)." },
+                "show_hidden": { "type": "boolean", "description": "Include dotfiles." }
             },
             "required": []
         })
@@ -411,18 +407,17 @@ impl Tool for SearchFiles {
         "search_files"
     }
     fn description(&self) -> &'static str {
-        "Find files under a directory. Filter by `name` (substring of the filename) and/or `contains` \
-         (substring within file text). Returns absolute paths that read_file opens as they are. \
-         Dependency and build folders (.git, node_modules, target, .build) are skipped."
+        "Find files by `name` (part of the filename) and/or `contains` (text inside), case-insensitive. Returns \
+         paths read_file opens as they are. Skips .git, node_modules, target, .build."
     }
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "directory": { "type": "string", "description": "Root directory to search (a leading ~ is expanded)." },
-                "name": { "type": "string", "description": "Case-insensitive substring of the filename." },
-                "contains": { "type": "string", "description": "Case-insensitive substring to find inside text files." },
-                "max_results": { "type": "integer", "description": "Maximum matches to return (default 100)." }
+                "directory": { "type": "string", "description": "Folder to search." },
+                "name": { "type": "string", "description": "Part of the filename." },
+                "contains": { "type": "string", "description": "Text inside the file." },
+                "max_results": { "type": "integer", "description": "Default 100." }
             },
             "required": ["directory"]
         })

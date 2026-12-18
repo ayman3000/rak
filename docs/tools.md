@@ -33,11 +33,26 @@ What the agent can do, how every write is checked, and how rak works on a projec
 
 Two more are there only in [talk mode](talk.md) (`--talk`): `send_message` and `wait_message`, for agents in one folder messaging each other.
 
-Two more appear only when needed: `load_tools` for a [large MCP server](mcp.md), and `artifact_read` / `artifact_search` once [old output has been set aside](#large-projects).
+`load_tools` loads a [tool group](#tool-groups) (rak's own, or a [large MCP server](mcp.md)'s); `artifact_read` / `artifact_search` appear once [old output has been set aside](#large-projects).
+
+## Tool groups
+
+Most tasks use a few tools: reading, editing, writing, the shell, listing, the task list (and, in a chat, `remember`). The rest wait in groups, so their definitions aren't sent with every call. The model sees one line per group and loads a group when it needs it (`load_tools`); from then on its tools are sent for the rest of the conversation. A tool called before its group is loaded still runs, and loads its group.
+
+| Group | Tools |
+|---|---|
+| `helpers` | delegate |
+| `web` | fetch_url, web_search |
+| `media` | view_image, use_engine |
+| `brainstorm` | brainstorm (loaded at once by `/brainstorm on`) |
+| `patch` | apply_patch |
+| `keep` | save_skill, set_skill, save_tool, save_routine, workflow, past_chats |
+
+A resumed chat loads the groups it used. `--tools` sends exactly the tools it lists, from the start. `/tools` shows each group and whether it is loaded.
 
 ## Writing helpers
 
-**To get helpers, ask for them.** The system prompt tells the model when splitting work is worth it, but in our tries models usually did small and medium jobs alone (only deepseek sent a large read-only survey to helpers on its own; see the [field notes](field-notes.md)). Say it in the request:
+**To get helpers, ask for them.** The advice on when splitting work is worth it lives in the `delegate` tool's description (sent once the `helpers` group is loaded), but in our tries models usually did small and medium jobs alone (only deepseek sent a large read-only survey to helpers on its own; see the [field notes](field-notes.md)). Say it in the request:
 
 ```
 Use sub-agents: one for frontend/, one for backend/. Then run both tests.

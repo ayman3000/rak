@@ -90,6 +90,21 @@ def jsonl(text):
             yield e
 
 
+def provider_keys():
+    """The API keys from ~/.config/rak/.env, since each run gets an empty HOME."""
+    keys = {}
+    f = pathlib.Path.home() / ".config/rak/.env"
+    for line in f.read_text().splitlines() if f.exists() else []:
+        line = line.strip().removeprefix("export ").strip()
+        if line.startswith("#"):
+            continue
+        k, sep, v = line.partition("=")
+        v = v.split(" #")[0].strip().strip('"').strip("'")
+        if sep and k.strip().endswith("_API_KEY") and v:
+            keys[k.strip()] = v
+    return keys
+
+
 def rak_numbers(out, log):
     d = {}
     start = out.find("{")
@@ -202,10 +217,12 @@ def one_run(a, agent, task, attempt, out_dir, tmp, bins):
     text = (task / "task.md").read_text().strip()
     env = {"PATH": os.path.dirname(shutil.which("node") or "/usr/bin/node") + ":" + str(pathlib.Path(sys.executable).parent) + ":/usr/local/bin:/usr/bin:/bin",
            "HOME": str(home), "NO_COLOR": "1", "TERM": "dumb"}
+    if agent in RAK_AGENTS:
+        env.update(provider_keys())
     log = tmp / "agent-log.jsonl"  # inside the run's temp folder, copied to the results afterwards
     base = f"{task.name}-{attempt}-{agent}"
     if agent in RAK_AGENTS:
-        cmd = [bins["rak-base" if agent == "rak-base" else "rak"], "-y", "--json", "--log", str(log), "--provider", "ollama", "-m", a.model]
+        cmd = [bins["rak-base" if agent == "rak-base" else "rak"], "-y", "--json", "--log", str(log), "--provider", a.provider, "-m", a.model]
         if agent == "rak-notodo":
             cmd += ["--tools", NO_TODO]
         if agent == "rak-term":
@@ -252,6 +269,7 @@ def main():
     ap.add_argument("--rak", default=str(REPO / "target/release/rak"))
     ap.add_argument("--rak-base", default="")
     ap.add_argument("--pi", default="")
+    ap.add_argument("--provider", default="ollama", help="rak's provider; its key is read from ~/.config/rak/.env (rak agents only)")
     a = ap.parse_args()
     agents = a.agents.split(",")
     if "pi" in agents and not a.pi:

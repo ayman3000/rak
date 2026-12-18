@@ -157,11 +157,9 @@ impl Tool for Todo {
         "todo"
     }
     fn description(&self) -> &str {
-        "Your plan, for work with three or more steps: 3-7 steps, each naming something the request asks for that \
-         can be checked (\"output sorted newest first\", not \"write the code\"). Send it once, in the same reply as \
-         your first reads. Mark progress by writing [done: n] (or [done: 1, 3]) in your reply text, next to your \
-         tool calls or in your answer: no todo call needed. Call todo again only to change the plan. Skip it for \
-         small tasks."
+        "Your plan for work with three or more steps: 3-7 steps, each something the request asks for that can be \
+         checked (\"output sorted newest first\", not \"write the code\"). Send it with your first reads. Mark steps \
+         done by writing [done: n] in your reply; call todo again only to change the plan."
     }
     fn parameters(&self) -> Value {
         json!({

@@ -254,12 +254,12 @@ sleep 30"#,
 
     #[test]
     fn the_terminal_group_is_opt_in() {
-        // Off by default: neither line, and no load_tools (no other group exists here).
+        // Off by default: neither line, and run_terminal is not sent (rak's own groups still make load_tools appear).
         for (label, env) in [("terminal-default", &[][..]), ("terminal-env-off", &[("RAK_TERMINAL_CHECK", "0")][..])] {
             let (prompt, tools) = first_request(label, &[], env);
             assert!(!prompt.contains("- terminal:"), "{label}: {prompt}");
             assert!(!prompt.contains("checked only in a real terminal"), "{label}: {prompt}");
-            assert!(!names(&tools).contains(&"load_tools".to_string()), "{label}");
+            assert!(!names(&tools).contains(&"run_terminal".to_string()), "{label}");
         }
         // On, by flag or by setting: run_terminal isn't sent until loaded; the group line and the checking line are in the prompt.
         for (label, args, env) in
