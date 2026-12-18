@@ -509,7 +509,8 @@ macro_rules! base_description {
          it is a worker that may also edit files and run commands, but only change files inside those paths — use it for \
          separate work such as one helper for the frontend and one for the backend. Several delegate calls in one reply \
          run at the same time; writing helpers in one reply must own separate paths. It sees none of this conversation: \
-         put everything it needs in `task`, and review what it changed before you rely on it."
+         put everything it needs in `task`, and review what it changed before you rely on it. Don't delegate a small or one-file change, or parts that depend on each other's results: do \
+         those yourself. When helpers finish, build or test the combined result yourself before saying it works."
     };
 }
 const BASE_DESCRIPTION: &str = base_description!();
@@ -1095,7 +1096,7 @@ mod tests {
                 "required": ["task"]
             })
         );
-        assert!(tool.description().ends_with("review what it changed before you rely on it."));
+        assert!(tool.description().ends_with("build or test the combined result yourself before saying it works."));
         assert!(!tool.description().contains("Background"));
         // `background: true` is ignored where it isn't offered: the helper runs in the foreground.
         let r = tool.run(&json!({ "task": "x", "background": true }));

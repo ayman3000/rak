@@ -35,6 +35,21 @@ Two more are there only in [talk mode](talk.md) (`--talk`): `send_message` and `
 
 Two more appear only when needed: `load_tools` for a [large MCP server](mcp.md), and `artifact_read` / `artifact_search` once [old output has been set aside](#large-projects).
 
+## Tool groups
+
+Most tasks use a few tools: reading, editing, writing, the shell, listing, the task list. The rest wait in groups, so their definitions aren't sent with every call. The model sees one line per group and loads a group when it needs it (`load_tools`); from then on its tools are sent for the rest of the conversation. A tool called before its group is loaded still runs, and loads its group.
+
+| Group | Tools |
+|---|---|
+| `helpers` | delegate |
+| `web` | fetch_url, web_search |
+| `media` | view_image, use_engine |
+| `brainstorm` | brainstorm (loaded at once by `/brainstorm on`) |
+| `patch` | apply_patch |
+| `keep` | remember, save_skill, set_skill, save_tool, save_routine, workflow, past_chats |
+
+A resumed chat loads the groups it used. `--tools` sends exactly the tools it lists, from the start. `/tools` shows each group and whether it is loaded.
+
 ## Writing helpers
 
 **To get helpers, ask for them.** The system prompt tells the model when splitting work is worth it, but in our tries models usually did small and medium jobs alone (only deepseek sent a large read-only survey to helpers on its own; see the [field notes](field-notes.md)). Say it in the request:

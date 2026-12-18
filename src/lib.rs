@@ -35,6 +35,7 @@ pub mod stt;
 pub mod suggest;
 pub mod talk;
 pub mod text;
+pub mod tool_groups;
 pub mod tools;
 pub mod undo;
 pub mod vision;

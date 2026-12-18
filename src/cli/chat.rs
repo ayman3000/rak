@@ -551,6 +551,8 @@ fn brainstorm_command(s: &mut Session, args: &str) {
                         dim("That is the chat's own model: a different vendor usually adds more.");
                     }
                     *b.mode.borrow_mut() = Some((p, m));
+                    // It will be used at every decision: send its definition now.
+                    s.agent.load_group("brainstorm");
                 }
                 Err(why) => dim(&why.replace("call brainstorm again with that exact name", "type /brainstorm on with that exact name").replace(
                     "No brainstorm partner is set (/brainstorm on MODEL, or RAK_BRAINSTORM_MODEL in /settings). Ask the user which model to brainstorm with",
@@ -1298,6 +1300,11 @@ pub fn run_command(s: &mut Session, line: &str) -> bool {
                 let gate = if tool.needs_approval() && !s.auto.get() { paint(color, Style::Yellow, " (asks)") } else { String::new() };
                 let first = tool.description().split('.').next().unwrap_or("");
                 println!("  {}{gate}  {}", paint(color, Style::Cyan, tool.name()), dim(&one_line(first, 80)));
+            }
+            let loaded = s.agent.loaded_groups().to_vec();
+            for group in s.agent.groups() {
+                let state = if loaded.contains(&group.id) { "loaded" } else { "loads when needed" };
+                println!("  {}  {}", paint(color, Style::Cyan, &group.id), dim(&format!("{} ({state})", group.tools.join(", "))));
             }
             if s.o.read_only {
                 println!("{}", dim("  read-only mode: no edit or shell tools"));

@@ -1045,6 +1045,16 @@ pub fn run(mut o: Options) -> i32 {
         config.system_prompt.push_str(&tools_note(&tools.iter().map(|t| t.name()).collect::<Vec<_>>()));
     }
 
+    // rak's own rarely used tools wait in groups, like an MCP server's
+    // (src/tool_groups.rs). An explicit --tools list means those tools, so
+    // it sends them all from the start.
+    {
+        let present: Vec<&str> = tools.iter().map(|t| t.name()).collect();
+        let taken: Vec<&str> = deferred.iter().map(|g| g.id.as_str()).collect();
+        let own = own_groups_for(o.tools.as_deref(), &present, &taken);
+        deferred.extend(own);
+    }
+
     let learns = tools.iter().any(|t| t.name() == "save_skill");
     let mut agent = Agent::new(provider, tools, config);
     agent.defer(deferred);
@@ -2241,8 +2251,26 @@ pub fn outcome_name(outcome: &Outcome) -> &'static str {
     }
 }
 
+/// Pure, unit-tested. rak's own groups for this session: none with an
+/// explicit --tools list.
+fn own_groups_for(tools_option: Option<&[String]>, present: &[&str], taken: &[&str]) -> Vec<rak::agent::ToolGroup> {
+    if tools_option.is_some() {
+        return Vec::new();
+    }
+    rak::tool_groups::own_groups(present, taken)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn own_groups_are_made_unless_tools_were_listed() {
+        let present = ["read_file", "delegate", "apply_patch"];
+        let made = own_groups_for(None, &present, &[]);
+        assert_eq!(made.iter().map(|g| g.id.as_str()).collect::<Vec<_>>(), ["helpers", "patch"]);
+        let listed = vec!["delegate".to_string()];
+        assert!(own_groups_for(Some(&listed), &present, &[]).is_empty());
+    }
+
     #[test]
     fn a_helper_provider_of_its_own_drops_the_chat_s_address_and_window() {
         let mut o = super::super::args::parse_args(Vec::new());
