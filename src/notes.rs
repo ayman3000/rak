@@ -138,7 +138,7 @@ pub fn working_sections(roadmap: &str, cap: usize) -> String {
 /// to keep them current, or how to start them.
 pub fn prompt_block(snapshot: &Snapshot) -> String {
     if !snapshot.exists() {
-        return "\n\nThis project has no rak notes yet (rak/). If the person asks, create them; after you have explained or \
+        return "\n\nThis project has no rak notes yet (rak/project.md, rak/roadmap.md). If the person asks, create them; after you have explained or \
             checked the project, suggest /init to keep what you found."
             .to_string();
     }

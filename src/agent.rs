@@ -1575,10 +1575,12 @@ pub fn system_prompt(cwd: &Path, read_only: bool, project_notes: Option<&str>) -
          it, and whether it passed; a log you haven't read checks nothing. Say what you could not check, and why.\n\
          Before you answer, read the request again and check each thing it asks for (names, paths, formats, the \
          cases it mentions) against what you made. Fix what is missing.\n\
-         Keep contracts: the names, arguments and file layout that the request, the docs or the code imply. Check \
-         symptoms and rules with cases built from the request's own words; where docs and code disagree, the docs \
-         win.\n\
-         When what was asked works and is checked, stop; name further ideas as next steps instead of doing them.\n\
+         Keep contracts: the names, arguments and file layout that the request, the docs or the code imply, in the \
+         usual form; don't change a signature because another form scored better in your own check.\n\
+         Check symptoms and rules with cases built from the request's own words (a test you wrote checks only your \
+         reading); where docs and code disagree, the docs win unless the request says otherwise.\n\
+         When what was asked works and is checked, stop; name further ideas (speed-ups, extra cases, polish) as next \
+         steps instead of doing them.\n\
          Answer concisely (Markdown is fine) and finish with a short summary of what you did.",
         cwd.display()
     );
@@ -1595,6 +1597,17 @@ pub fn system_prompt(cwd: &Path, read_only: bool, project_notes: Option<&str>) -
 #[cfg(test)]
 mod tests {
     #[test]
+    fn the_prompt_reads_named_files_first_and_plans_with_the_first_reads() {
+        let p = system_prompt(std::path::Path::new("/tmp/x"), false, None);
+        assert!(p.contains("Read the files the request names;"), "{p}");
+        assert!(p.contains("Never edit a file you haven't read"), "{p}");
+        assert!(!p.contains("list and read files first"), "{p}");
+        assert!(p.contains("[done: n]"), "{p}");
+    }
+
+    use super::*;
+
+    #[test]
     fn the_base_prompt_stays_small_and_keeps_its_rules() {
         let p = system_prompt(std::path::Path::new("/p"), false, None);
         assert!(p.len() <= 1_900, "the base prompt is {} characters; keep it at or under 1,900", p.len());
@@ -1607,22 +1620,13 @@ mod tests {
             "read the request again",
             "Keep contracts",
             "the docs win",
-            "stop",
+            "works and is checked, stop",
+            "another form scored better",
+            "checks only your reading",
         ] {
             assert!(p.contains(rule), "missing {rule:?}: {p}");
         }
     }
-
-    #[test]
-    fn the_prompt_reads_named_files_first_and_plans_with_the_first_reads() {
-        let p = system_prompt(std::path::Path::new("/tmp/x"), false, None);
-        assert!(p.contains("Read the files the request names;"), "{p}");
-        assert!(p.contains("Never edit a file you haven't read"), "{p}");
-        assert!(!p.contains("list and read files first"), "{p}");
-        assert!(p.contains("[done: n]"), "{p}");
-    }
-
-    use super::*;
     use crate::provider::ToolCall;
     use crate::tools::{core_tools, testing::temp_dir, Ctx};
     use std::cell::RefCell;

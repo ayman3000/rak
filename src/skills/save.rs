@@ -151,7 +151,7 @@ pub fn share(skills: &Shared, skill: Skill) {
 /// did not make a model keep a lesson after the user corrected it.
 pub const LEARNING: &str = "\n\nWhen the user corrected how you work, or something worked only after failed tries, keep the lesson \
      before your final answer: load the skill \"Write a skill\" and save it with save_skill (in the keep group). The \
-     user approves each save.";
+     user approves each save. Skip one-off slips; don't wait to be asked.";
 
 /// Added to what the model is told when the user says no to a tool call: a
 /// "no" is the clearest sign the agent was about to do something the wrong
