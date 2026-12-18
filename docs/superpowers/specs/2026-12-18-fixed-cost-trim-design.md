@@ -53,8 +53,7 @@ The delegate note moves from the prompt into the `helpers` group: it goes out wi
 
 **Loaded at the start** when the situation already says the group is needed, so the model never has to discover it:
 - `brainstorm` when `/brainstorm on` is in effect;
-- `helpers` when background helpers are running or waiting (a resumed or ongoing chat);
-- any group whose tool appears in a resumed conversation (already true today);
+- any group whose tool appears in a resumed conversation (background helpers don't survive a quit, and in an ongoing chat the model loaded `helpers` when it started one);
 - `--tools` naming a grouped tool: that tool is sent from the start (an explicit list means "these tools").
 
 The group list in the prompt is fixed for the session, so the prompt stays cacheable. Loading adds definitions at the end; that one call misses the cache, as with MCP groups today.
@@ -63,13 +62,13 @@ The group list in the prompt is fixed for the session, so the prompt stays cache
 
 The always-sent tools get descriptions of one to three sentences and short parameter descriptions. Long guidance moves to where it is needed: into the tool's result when the model gets it wrong (as rak already does for edit_file's closest lines), or into a group's definitions, sent only once loaded. Every behaviour a description promises stays true; no parameter is removed.
 
-Target: the nine always-sent definitions together under 4,500 characters (today about 7,200 for these).
+Target: the seven core definitions (list_dir, search_files, code_map, read_file, write_file, edit_file, run_shell) together at most 3,800 characters (today about 6,000).
 
 ### 3. Tighter prompt wording
 
 The same rules, said in fewer words. These stay, with their meaning unchanged, because the benchmarks showed they matter: read before editing; plan work with three or more steps with todo and mark `[done: n]`; never change a test you were asked to make pass; report only what a command in this conversation did, and what couldn't be checked; check the request again before answering; keep contracts (names, signatures, layout); know when you are done. The skills list keeps one short line per skill. The learning paragraph and the `/init` suggestion shrink to one sentence each.
 
-Target: system prompt under 2,600 characters for a one-off run in a project with no notes (today 4,130).
+Target: the base prompt (the rules, before notes, skills and groups are added) at most 1,900 characters (today about 4,000 with the delegate note).
 
 ## Targets
 
