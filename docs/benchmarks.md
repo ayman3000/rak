@@ -259,6 +259,8 @@ python3 bench/fixed_cost.py [--rak target/release/rak] [--model kimi-k2.6:cloud]
 |---|---|---|
 | One-off: prompt + tools | 16,232 chars (15 tools) | 8,821 chars (10 tools) |
 | Chat: prompt + tools | 22,838 chars (22 tools) | 9,427 chars (10 tools) |
-| kimi first call, input tokens | 3,081 | 1,671 |
+| kimi first call, input tokens (one-off run) | 3,081 | 1,671 |
 
 What moved: rarely used tools wait in groups until the model loads them, the always-sent tool descriptions are shorter, and the system prompt says the same rules in fewer words.
+
+The one-off kimi figure is 71 tokens over the 1,600 target (the rule wording restored after review costs that). Chat is measured in characters only.

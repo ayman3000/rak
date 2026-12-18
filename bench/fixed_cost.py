@@ -64,6 +64,27 @@ def report(label, body):
         print(f"    {name:<16} {size}")
 
 
+def show_failure(proc):
+    """Say why a capture came back empty: rak's exit code and the end of its stderr."""
+    if isinstance(proc, subprocess.TimeoutExpired):
+        print("    rak timed out")
+        err = proc.stderr
+    else:
+        print(f"    rak exit code {proc.returncode}")
+        err = proc.stderr
+    if isinstance(err, bytes):
+        err = err.decode(errors="replace")
+    for line in (err or "").splitlines()[-20:]:
+        print("    stderr: " + line)
+
+
+def run(argv, **kw):
+    try:
+        return subprocess.run(argv, capture_output=True, **kw)
+    except subprocess.TimeoutExpired as e:
+        return e
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--rak", default=str(HERE.parent / "target" / "release" / "rak"))
@@ -73,38 +94,45 @@ def main():
     port = server.server_address[1]
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{port}/v1"
-    with tempfile.TemporaryDirectory() as tmp:
-        home, project = pathlib.Path(tmp, "home"), pathlib.Path(tmp, "project")
-        home.mkdir()
-        project.mkdir()
-        env = {"HOME": str(home), "PATH": os.environ["PATH"], "TERM": "xterm-256color"}
-        subprocess.run([a.rak, "-y", "-m", "test-model", "--base-url", base, "reply with: hi"], cwd=project, env=env,
-                       capture_output=True, timeout=60)
-        one_off = first_request_with_tools()
-        SEEN.clear()
-        # A first chat asks once about a profile; answering n keeps it from asking again.
-        session = ptycheck.Session([a.rak, "-m", "test-model", "--base-url", base], str(project), env=env)
-        session.settle(most=6)
-        if "Tell rak about yourself" in session.screen():
-            session.send("n\r")
-            session.settle(most=3)
-        session.send("hello\r")
-        session.settle(most=8)
-        session.close()
-        chat = first_request_with_tools()
-        for label, body in (("one-off", one_off), ("chat", chat)):
-            if body is None:
-                print(f"\n{label}: no request with tools was seen")
-            else:
-                report(label, body)
-        if a.model:
-            log = pathlib.Path(tmp, "log.jsonl")
-            subprocess.run([a.rak, "-y", "--json", "--log", str(log), "--provider", "ollama", "-m", a.model,
-                            "reply with: hi"], cwd=project, env=env, capture_output=True, timeout=300)
-            calls = [json.loads(line) for line in log.read_text().splitlines() if '"model_call"' in line]
-            print(f"\none-off on {a.model}: first call {calls[0]['input_tokens']} input tokens" if calls
-                  else f"\none-off on {a.model}: no model call was logged")
-    server.shutdown()
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            home, project = pathlib.Path(tmp, "home"), pathlib.Path(tmp, "project")
+            home.mkdir()
+            project.mkdir()
+            env = {"HOME": str(home), "PATH": os.environ["PATH"], "TERM": "xterm-256color"}
+            one_off_proc = run([a.rak, "-y", "-m", "test-model", "--base-url", base, "reply with: hi"],
+                               cwd=project, env=env, timeout=60)
+            one_off = first_request_with_tools()
+            SEEN.clear()
+            # A first chat asks once about a profile; answering n keeps it from asking again.
+            with ptycheck.Session([a.rak, "-m", "test-model", "--base-url", base], str(project), env=env) as session:
+                session.settle(most=6)
+                if "Tell rak about yourself" in session.screen():
+                    session.send("n\r")
+                    session.settle(most=3)
+                session.send("hello\r")
+                session.settle(most=8)
+            chat = first_request_with_tools()
+            for label, body, proc in (("one-off", one_off, one_off_proc), ("chat", chat, None)):
+                if body is None:
+                    print(f"\n{label}: no request with tools was seen")
+                    if proc is not None:
+                        show_failure(proc)
+                else:
+                    report(label, body)
+            if a.model:
+                log = pathlib.Path(tmp, "log.jsonl")
+                proc = run([a.rak, "-y", "--json", "--log", str(log), "--provider", "ollama", "-m", a.model,
+                            "reply with: hi"], cwd=project, env=env, timeout=300)
+                lines = log.read_text().splitlines() if log.exists() else []
+                calls = [json.loads(line) for line in lines if '"model_call"' in line]
+                if calls:
+                    print(f"\none-off on {a.model}: first call {calls[0]['input_tokens']} input tokens")
+                else:
+                    print(f"\none-off on {a.model}: no model call was logged")
+                    show_failure(proc)
+    finally:
+        server.shutdown()
 
 
 if __name__ == "__main__":
