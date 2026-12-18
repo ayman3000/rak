@@ -246,3 +246,19 @@ What this says:
 - **The friend's result came from the 8K window,** not from the task or the model: with a normal window rak needs about 5 or 6 calls, as Pi does.
 - **On deepseek the branch used more calls and input than alpha.71** (median 10 calls and 74.0K, against 6 and 34.8K), with the same score. Three runs can't tell whether that is noise or this branch's prompt changes; it is the one result today where the branch did worse, and worth a second look.
 - **Three attempts on 15 checks are too few** to separate 40, 41 and 44 of 45 on kimi. Treat the three as level.
+
+## Fixed cost per call (2026-12-18)
+
+`bench/fixed_cost.py` runs rak once as a one-off request and once as a chat against a local fake server, and prints the size of the system prompt and of each tool definition in the first request that carries tools. With `--model` it also runs one request on a real Ollama model and prints the input tokens of its first call:
+
+```bash
+python3 bench/fixed_cost.py [--rak target/release/rak] [--model kimi-k2.6:cloud]
+```
+
+| | before (main) | after |
+|---|---|---|
+| One-off: prompt + tools | 16,232 chars (15 tools) | 8,821 chars (10 tools) |
+| Chat: prompt + tools | 22,838 chars (22 tools) | 9,427 chars (10 tools) |
+| kimi first call, input tokens | 3,081 | 1,671 |
+
+What moved: rarely used tools wait in groups until the model loads them, the always-sent tool descriptions are shorter, and the system prompt says the same rules in fewer words.

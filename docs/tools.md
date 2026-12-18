@@ -52,7 +52,7 @@ A resumed chat loads the groups it used. `--tools` sends exactly the tools it li
 
 ## Writing helpers
 
-**To get helpers, ask for them.** The system prompt tells the model when splitting work is worth it, but in our tries models usually did small and medium jobs alone (only deepseek sent a large read-only survey to helpers on its own; see the [field notes](field-notes.md)). Say it in the request:
+**To get helpers, ask for them.** The advice on when splitting work is worth it lives in the `delegate` tool's description (sent once the `helpers` group is loaded), but in our tries models usually did small and medium jobs alone (only deepseek sent a large read-only survey to helpers on its own; see the [field notes](field-notes.md)). Say it in the request:
 
 ```
 Use sub-agents: one for frontend/, one for backend/. Then run both tests.
