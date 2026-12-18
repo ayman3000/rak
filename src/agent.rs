@@ -2200,7 +2200,8 @@ mod tests {
 
     #[test]
     fn several_calls_to_a_grouped_tool_in_one_reply_load_its_group() {
-        let mut s = setup("together-group", vec![Ok(calls(vec![("ask", json!({ "q": 1 })), ("ask", json!({ "q": 2 }))])), Ok(text("done"))], 10);
+        let mut s =
+            setup("together-group", vec![Ok(calls(vec![("ask", json!({ "q": 1 })), ("ask", json!({ "q": 2 }))])), Ok(text("done"))], 10);
         let batches = Rc::new(RefCell::new(Vec::new()));
         s.agent.tools.push(Box::new(Batched(batches.clone())));
         s.agent.defer(vec![ToolGroup { id: "helpers".into(), description: "x".into(), tools: vec!["ask".into()] }]);
