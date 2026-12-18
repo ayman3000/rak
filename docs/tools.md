@@ -37,7 +37,7 @@ Two more appear only when needed: `load_tools` for a [large MCP server](mcp.md),
 
 ## Tool groups
 
-Most tasks use a few tools: reading, editing, writing, the shell, listing, the task list. The rest wait in groups, so their definitions aren't sent with every call. The model sees one line per group and loads a group when it needs it (`load_tools`); from then on its tools are sent for the rest of the conversation. A tool called before its group is loaded still runs, and loads its group.
+Most tasks use a few tools: reading, editing, writing, the shell, listing, the task list (and, in a chat, `remember`). The rest wait in groups, so their definitions aren't sent with every call. The model sees one line per group and loads a group when it needs it (`load_tools`); from then on its tools are sent for the rest of the conversation. A tool called before its group is loaded still runs, and loads its group.
 
 | Group | Tools |
 |---|---|
@@ -46,7 +46,7 @@ Most tasks use a few tools: reading, editing, writing, the shell, listing, the t
 | `media` | view_image, use_engine |
 | `brainstorm` | brainstorm (loaded at once by `/brainstorm on`) |
 | `patch` | apply_patch |
-| `keep` | remember, save_skill, set_skill, save_tool, save_routine, workflow, past_chats |
+| `keep` | save_skill, set_skill, save_tool, save_routine, workflow, past_chats |
 
 A resumed chat loads the groups it used. `--tools` sends exactly the tools it lists, from the start. `/tools` shows each group and whether it is loaded.
 

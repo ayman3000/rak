@@ -20,10 +20,12 @@ pub const OWN_GROUPS: &[(&str, &str, &[&str])] = &[
     ("patch", "Several changes to one file as one all-or-nothing step", &["apply_patch"]),
     (
         "keep",
-        "Keep things for later: notes, skills, tools of your own, routines, workflows; switch a skill off; look in earlier chats",
-        &["remember", "save_skill", "set_skill", "save_tool", "save_routine", "workflow", "past_chats"],
+        "Keep things for later: skills, tools of your own, routines, workflows; switch a skill off; look in earlier chats",
+        &["save_skill", "set_skill", "save_tool", "save_routine", "workflow", "past_chats"],
     ),
 ];
+// `remember` is always sent: in a chat, "remember that I use tabs" otherwise
+// became a skill draft or a reply with no note (kimi, 2 of 3 tries; main 0 of 3).
 
 /// Pure, unit-tested. The groups for the tools `present` in this session,
 /// each with only its tools that are there; a group with none is left out,
@@ -71,7 +73,7 @@ mod tests {
         let groups = own_groups(&present, &[]);
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].id, "keep");
-        assert_eq!(groups[0].tools, present);
+        assert_eq!(groups[0].tools, &present[1..], "remember is always sent");
     }
 
     #[test]
