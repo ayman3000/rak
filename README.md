@@ -30,7 +30,7 @@
 
 https://github.com/user-attachments/assets/f4240c81-fa2b-43c0-81f5-cdcfeb9a56ef
 
-📘 **New to rak?** Read [The rak Manual](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) (PDF, covers alpha.80): every feature step by step, from the first install to teams of agents.
+📘 **New to rak?** Read [The rak Manual](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) (PDF, covers alpha.81): every feature step by step, from the first install to teams of agents.
 
 rak is the cross-platform sibling of [sak](https://github.com/ayman3000/sak). sak is built on SwiftAgentKit and stays the Mac tool; rak carries the same prompt, the same tool designs and the same loop to Linux and macOS.
 
@@ -136,10 +136,12 @@ The full walkthrough, every chat command and every option are in [docs/usage.md]
 
 ## What's new
 
-**v0.1.0-alpha.80** (2026-12-16): brainstorming at every decision. `/brainstorm on kimi k2.6` has the chat's model talk real decisions through with that model first, for this conversation, then tell you what it said; the line under the prompt shows `brainstorm with kimi-k2.6`. `/brainstorm off` stops it. See [Brainstorming at every decision](docs/tools.md#brainstorming-at-every-decision).
+**v0.1.0-alpha.81** (2026-12-18): smaller calls. Rarely used tools (helpers, the web, images, brainstorm, patches, saving skills and tools) now wait in groups and are sent only once the model needs them, and the tools sent every time have shorter descriptions. Each call is about 42% smaller in a one-off run and 54% in a chat; on our benchmarks correctness is unchanged and input per task is about a third lower. `/tools` shows which groups are loaded. See [Tool groups](docs/tools.md#tool-groups).
 
 <details>
 <summary><b>Earlier releases</b></summary>
+
+**v0.1.0-alpha.80** (2026-12-16): brainstorming at every decision. `/brainstorm on kimi k2.6` has the chat's model talk real decisions through with that model first, for this conversation, then tell you what it said; the line under the prompt shows `brainstorm with kimi-k2.6`. `/brainstorm off` stops it. See [Brainstorming at every decision](docs/tools.md#brainstorming-at-every-decision).
 
 **v0.1.0-alpha.79** (2026-12-16): brainstorm with another model. Say "brainstorm with opus 5.5 about X" in a chat: rak talks it through with any model you've set up for a few rounds, then tells you its ideas, where they agree and disagree, and what it recommends. The other model has no tools and sees only what it's sent. `RAK_BRAINSTORM_MODEL` sets a default partner. See [Brainstorm with another model](docs/tools.md#brainstorm-with-another-model).
 
@@ -363,7 +365,7 @@ rak is measured on tasks graded by tests the agent never sees: six small Python 
 
 | Guide | What's in it |
 |---|---|
-| [The rak Manual (PDF)](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) | The whole of rak step by step for alpha.80: install, the chat, providers, project notes, your own tools, brainstorming with another model, skills, MCP servers, helpers, talk mode, your phone and workflows |
+| [The rak Manual (PDF)](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) | The whole of rak step by step for alpha.81: install, the chat, providers, project notes, your own tools, brainstorming with another model, skills, MCP servers, helpers, talk mode, your phone and workflows |
 | [Using rak](docs/usage.md) | Setup, the chat and its commands, every command-line option, exit codes |
 | [Providers and models](docs/providers.md) | The providers (seven tested, more upcoming), signing in with ChatGPT, choosing a model, keys, fallback, prompt caching |
 | [Tools and large projects](docs/tools.md) | Every tool, brainstorming with another model, tools of your own, the write check, working on big codebases |
