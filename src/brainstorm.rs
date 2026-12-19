@@ -61,6 +61,21 @@ pub fn family(id: &str) -> String {
     f.split(':').next().unwrap_or(&f).to_string()
 }
 
+/// Pure — unit-tested. Ollama's local name for a cloud model, as the cloud
+/// lists it: "deepseek-v4.1-flash:cloud" → "deepseek-v4.1-flash",
+/// "deepseek-v4.1-flash:1214-cloud" → "deepseek-v4.1-flash:1214" (a pinned
+/// version stays pinned). Other names are returned as they are.
+pub fn without_cloud_tag(name: &str) -> String {
+    match name.rsplit_once(':') {
+        Some((base, "cloud")) => base.to_string(),
+        Some((base, tag)) => match tag.strip_suffix("-cloud") {
+            Some(version) if !version.is_empty() => format!("{base}:{version}"),
+            _ => name.to_string(),
+        },
+        None => name.to_string(),
+    }
+}
+
 /// "opus 5.5" ~ "claude-opus-5-5"; "glm5.2" ~ "glm-5.2:cloud".
 fn matches(needle: &str, id: &str) -> bool {
     let q = squash(needle);
@@ -74,6 +89,17 @@ fn matches(needle: &str, id: &str) -> bool {
 /// several providers is one choice: the exact name, then `preferred`, then
 /// the first listed.
 pub fn resolve(name: &str, providers: &[(String, String, Vec<String>)], preferred: Option<&str>) -> Match {
+    let found = resolve_name(name, providers, preferred);
+    // Ollama's local name for a cloud model ("…:cloud", "…:1214-cloud"):
+    // the cloud lists it without the tag.
+    let plain = without_cloud_tag(name.trim());
+    match found {
+        Match::None(_) if plain != name.trim() => resolve_name(&plain, providers, preferred),
+        found => found,
+    }
+}
+
+fn resolve_name(name: &str, providers: &[(String, String, Vec<String>)], preferred: Option<&str>) -> Match {
     let n = name.trim().to_lowercase();
     let words_of = |p: &(String, String, Vec<String>)| [p.0.to_lowercase(), p.1.to_lowercase()];
     let scoped: Vec<&(String, String, Vec<String>)> =
@@ -157,6 +183,26 @@ mod tests {
             ),
             ("openrouter".into(), "OpenRouter".into(), vec!["moonshotai/kimi-k2.6".into(), "z-ai/glm-5.2".into()]),
         ]
+    }
+
+    #[test]
+    fn an_ollama_cloud_name_finds_the_cloud_model_and_keeps_its_version() {
+        assert_eq!(without_cloud_tag("deepseek-v4.1-flash:cloud"), "deepseek-v4.1-flash");
+        assert_eq!(without_cloud_tag("deepseek-v4.1-flash:1214-cloud"), "deepseek-v4.1-flash:1214");
+        assert_eq!(without_cloud_tag("gpt-oss:20b"), "gpt-oss:20b");
+        assert_eq!(without_cloud_tag("kimi"), "kimi");
+        let cloud = vec![(
+            "ollama-cloud".to_string(),
+            "Ollama Cloud".to_string(),
+            vec!["deepseek-v4.1-flash".to_string(), "deepseek-v4.1-flash:1214".to_string(), "glm-5.3-flash".to_string()],
+        )];
+        let one = |name: &str| match resolve(name, &cloud, None) {
+            Match::One(_, m) => m,
+            _ => panic!("{name} must find one model"),
+        };
+        assert_eq!(one("deepseek-v4.1-flash:cloud"), "deepseek-v4.1-flash");
+        assert_eq!(one("deepseek-v4.1-flash:1214-cloud"), "deepseek-v4.1-flash:1214");
+        assert_eq!(one("glm-5.3-flash:cloud"), "glm-5.3-flash");
     }
 
     #[test]
