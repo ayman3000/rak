@@ -735,6 +735,14 @@ pub fn strip_marker(text: &str) -> String {
 /// exact id, or an Ollama id without its tag ("deepseek-v4.1-flash" for
 /// "deepseek-v4.1-flash:cloud").
 pub fn resolve(name: &str, by_provider: &[(String, Vec<String>)]) -> Option<(String, String)> {
+    // Ollama's local name for a cloud model: the cloud lists it without the tag.
+    resolve_name(name, by_provider).or_else(|| {
+        let plain = crate::brainstorm::without_cloud_tag(name.trim());
+        (plain != name.trim()).then(|| resolve_name(&plain, by_provider)).flatten()
+    })
+}
+
+fn resolve_name(name: &str, by_provider: &[(String, Vec<String>)]) -> Option<(String, String)> {
     let n = lower(name.trim());
     by_provider.iter().find_map(|(provider, models)| {
         models
@@ -1129,6 +1137,11 @@ Notes for people: not read.
         assert_eq!(resolve("GPT-6.3-astra", &lists), Some(("chatgpt".into(), "gpt-6.3-astra".into())));
         assert_eq!(resolve("glm-5:latest", &lists), None);
         assert_eq!(resolve("nope", &lists), None);
+        // Ollama's local names, when the cloud lists the model without the tag.
+        let cloud = vec![("ollama-cloud".to_string(), vec!["glm-5.3-flash".to_string(), "deepseek-v4.1-flash:1214".to_string()])];
+        assert_eq!(resolve("glm-5.3-flash:cloud", &cloud), Some(("ollama-cloud".into(), "glm-5.3-flash".into())));
+        assert_eq!(resolve("deepseek-v4.1-flash:1214-cloud", &cloud), Some(("ollama-cloud".into(), "deepseek-v4.1-flash:1214".into())));
+        assert_eq!(resolve("deepseek-v4.1-flash:1017-cloud", &cloud), None, "a pinned version never becomes another");
     }
 
     #[test]
