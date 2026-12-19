@@ -766,7 +766,7 @@ impl Agent {
             let mut overflow_handled = false;
             // For the budget: what this call sends, to tell the next one's size.
             let (input_before, size_before) = (self.usage.input, conversation_size(&self.messages));
-            let reply = loop {
+            let mut reply = loop {
                 let error = match self.call_model(turn, &definitions) {
                     Ok(r) => break r,
                     Err(_) if self.stop.requested() => return self.stopped(turn),
@@ -823,10 +823,10 @@ impl Agent {
                             "You sent an empty reply. Continue the task, or give your final summary if it is done." }));
                         continue;
                     }
+                    // Not asked again: it stands as the answer, and the checks
+                    // below (a failed tool, the gate, open steps, the review) still run.
                     (self.on_event)(&Event::Note("the model ended twice with nothing"));
-                    // Kept in the history, so a chat's next request follows an answer, not the prompt above.
-                    self.messages.push(json!({ "role": "assistant", "content": NO_ANSWER }));
-                    return RunResult { outcome: Outcome::Done, answer: NO_ANSWER.to_string(), turns: turn };
+                    reply.content = NO_ANSWER.to_string();
                 }
                 // A tool's arguments written as text (seen on gpt-oss): nothing
                 // ran. Asked once to make the call.
@@ -2637,6 +2637,16 @@ mod tests {
             s.agent.history().iter().filter(|m| m["role"] == "tool").filter_map(|m| m["content"].as_str().map(str::to_string)).collect();
         assert_eq!(results.len(), 8);
         assert!(results.iter().all(|r| r.contains("Nothing arrived") && !r.contains("this exact call")), "{results:?}");
+    }
+
+    #[test]
+    fn a_second_empty_reply_still_meets_the_finish_checks() {
+        let mut s = setup("empty-then-check", vec![Ok(text("")), Ok(text("")), Ok(text("Finished the list."))], 10);
+        let mut asked = false;
+        s.agent.finish_check = Some(Box::new(move |_| (!std::mem::replace(&mut asked, true)).then(|| "Open steps remain.".to_string())));
+        let result = s.agent.run("go");
+        assert_eq!(result.answer, "Finished the list.");
+        assert_eq!(s.seen.borrow()[2].last().unwrap()["content"], "Open steps remain.");
     }
 
     #[test]

@@ -2024,7 +2024,7 @@ pub fn with_next_step(problem: &str, chat: bool) -> String {
 /// In a chat, the next request is guessed in the background with a small
 /// call to the chat's model, at low effort; the prompt shows it when it comes.
 fn start_suggestion(s: &Session, task: &str, answer: &str) {
-    if !s.ui.borrow().chat || s.o.no_suggest || answer.trim().is_empty() {
+    if !s.ui.borrow().chat || s.o.no_suggest || answer.trim().is_empty() || answer == rak::agent::NO_ANSWER {
         return;
     }
     let slot = s.suggestion.clone();
