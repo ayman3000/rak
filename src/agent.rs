@@ -286,6 +286,8 @@ pub struct Agent {
     pub fallback: Option<fallback::Hook>,
     /// Every model fallen back to, in order, since the agent was made.
     pub switches: Vec<String>,
+    /// Why each switch in `switches` happened, in the same order.
+    pub switch_reasons: Vec<String>,
     /// Input tokens one request may spend (delegate's helpers have one): near
     /// it the model is told to wrap up; when the next call would pass it, it
     /// must answer with what it has. None: no budget.
@@ -352,6 +354,7 @@ impl Agent {
             sees_images: None,
             vision: None,
             switches: Vec::new(),
+            switch_reasons: Vec::new(),
             groups: Vec::new(),
             loaded: Vec::new(),
             artifacts: Default::default(),
@@ -1110,6 +1113,7 @@ impl Agent {
                 self.window_source = None;
                 self.last_prompt_tokens = 0;
                 self.switches.push(switch.label.clone());
+                self.switch_reasons.push(crate::text::one_line(why, 300));
                 (self.on_event)(&Event::FellBack { to: &switch.label, why, failure });
                 Some(true)
             }
@@ -2791,6 +2795,18 @@ mod tests {
         assert_eq!(asked.borrow()[0].1, Failure::Transient);
         assert_eq!(*heard.borrow(), [("second · m2".to_string(), Failure::Transient)]);
         assert_eq!((s.agent.switches.len(), s.agent.config.context_window), (1, 50_000), "the new model's window");
+        let _ = std::fs::remove_dir_all(&s.dir);
+    }
+
+    #[test]
+    fn each_fallback_keeps_its_reason() {
+        let mut s = setup("fallback-why", vec![Err(ModelError::Fatal("the Anthropic API answered 401: invalid x-api-key".into()))], 10);
+        s.agent.fallback = Some(Box::new(|_, _| {
+            Next::Switch(fallback::Switch { model: Box::new(script(vec![Ok(text("ok"))]).0), context_window: 50_000, label: "next".into() })
+        }));
+        assert_eq!(s.agent.run("hi").outcome, Outcome::Done);
+        assert_eq!(s.agent.switches, ["next"]);
+        assert_eq!(s.agent.switch_reasons, ["the Anthropic API answered 401: invalid x-api-key"]);
         let _ = std::fs::remove_dir_all(&s.dir);
     }
 
