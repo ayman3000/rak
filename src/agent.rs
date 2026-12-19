@@ -821,6 +821,8 @@ impl Agent {
                         continue;
                     }
                     (self.on_event)(&Event::Note("the model ended twice with nothing"));
+                    // Kept in the history, so a chat's next request follows an answer, not the prompt above.
+                    self.messages.push(json!({ "role": "assistant", "content": NO_ANSWER }));
                     return RunResult { outcome: Outcome::Done, answer: NO_ANSWER.to_string(), turns: turn };
                 }
                 // A tool's arguments written as text (seen on gpt-oss): nothing
@@ -2660,6 +2662,7 @@ mod tests {
         let result = s.agent.run("go");
         assert_eq!(result.outcome, Outcome::Done);
         assert_eq!(result.answer, NO_ANSWER);
+        assert_eq!(s.agent.history().last().unwrap()["role"], "assistant", "a chat's next request follows an answer");
     }
 
     #[test]
