@@ -24,6 +24,7 @@ signal, not a verdict (bench/terminal/README.md).
       --agents rak-base,rak,rak-notodo --rak-base /path/to/main/rak
 """
 import argparse, hashlib, json, os, pathlib, re, shutil, statistics, subprocess, sys, tempfile, threading, time
+import model_info
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 TASKS = REPO / "bench" / "tasks"
@@ -249,6 +250,10 @@ def main():
         ap.error("--rak-base is required when rak-base is in --agents")
     out_dir = REPO / "bench" / "results" / f"compare-{a.label}-{time.strftime('%Y%m%d-%H%M%S')}"
     out_dir.mkdir(parents=True)
+    # The model's version, so a name that silently starts meaning a newer model shows in the results.
+    model = model_info.describe(a.model, getattr(a, "provider", "ollama"))
+    (out_dir / "model.json").write_text(json.dumps(model, indent=2))
+    print(model_info.line(model), flush=True)
     tasks_dir = pathlib.Path(a.tasks_dir).resolve()
     tasks = [t for t in sorted(tasks_dir.iterdir()) if (t / "start").is_dir() and a.only in t.name]
     # The agent binaries run from copies outside the repo: the command line and `ps` point nowhere into it.

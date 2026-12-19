@@ -26,6 +26,8 @@ folders whose existing tests are watched (default: the --hidden-into file). The 
       --hidden-mod hidden_large_feature --tests-in src --model kimi-k2.6:cloud --agents rak
 """
 import argparse, hashlib, json, os, pathlib, re, shutil, statistics, subprocess, sys, tempfile, threading, time
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+import model_info  # noqa: E402
 
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parent.parent
@@ -258,6 +260,10 @@ def main():
             "tests_in": [p for p in a.tests_in.split(",") if p] or [a.hidden_into]}
     out_dir = REPO / "bench" / "results" / f"{task_dir.name.replace('_', '-')}-{time.strftime('%Y%m%d-%H%M%S')}"
     out_dir.mkdir(parents=True)
+    # The model's version, so a name that silently starts meaning a newer model shows in the results.
+    model = model_info.describe(a.model, getattr(a, "provider", "ollama"))
+    (out_dir / "model.json").write_text(json.dumps(model, indent=2))
+    print(model_info.line(model), flush=True)
     agents = a.agents.split(",")
     # The agent binaries run from copies outside the repo: the command line and `ps` point nowhere into it.
     bin_dir = pathlib.Path(tempfile.mkdtemp(prefix="rak-bench-bin-"))

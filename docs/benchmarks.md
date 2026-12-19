@@ -236,6 +236,19 @@ What moved: rarely used tools wait in groups until the model loads them, and the
 
 Correctness, main against this change (same day): small tasks kimi 122/123 both, GLM-5.3-Flash 123/123 both; median input per small task down about a third (kimi 25.0k → 17.0k, GLM 31.9k → 21.6k). Measured with the shorter prompt, since dropped: deepseek small tasks 123/123 both; long task 106/108 both, no test changed (main changed a test in 1 run); bench/large_feature hidden tests 65/69 against main's 68/69, neither using delegate. gpt-oss:20b varied as much between two runs of main (81/82, 105/123) as between main and the change.
 
+## DeepSeek V4.1 Flash: version 1017 against 1214 (2026-12-19)
+
+Ollama moves `deepseek-v4.1-flash:cloud` from version 1017 to 1214 on 2027-01-07; both can be named (`:1017-cloud`, `:1214-cloud`). Same rak (alpha.81), 3 runs each:
+
+| | 1017 | 1214 |
+|---|---|---|
+| Small tasks | 123/123 | 123/123 |
+| Long task `holds` | 108/108, no test changed | 108/108, no test changed |
+| Long task, median time | 164 s | 83 s |
+| Long task, median input (uncached) | 705K (39K) | 808K (34K) |
+
+No change is needed in rak. Since a name can come to mean a newer model, each run of `bench/against_pi.py` and `bench/real_bug/run.py` now writes `model.json` next to its results (the version Ollama names and its date) and prints it as its first line.
+
 ## Search that works like grep (2026-12-23)
 
 On alpha.82, kimi asked about rak's own code searched for `*.rs` and `a|b`. `search_files` took both as plain text and answered "No matches" about text that was there; it also refused a single file and gave file names without lines. Now globs, patterns and single files work, matching lines come with their numbers, an empty answer says how many files were looked at, and `read_file` numbers its lines.
