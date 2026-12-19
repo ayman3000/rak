@@ -15,7 +15,7 @@
 //! `Host` makes each helper's parts, prints its steps and answers its
 //! fallback questions; the helper threads only send messages to it.
 
-use crate::agent::{Agent, Approval, Config, Event, Outcome};
+use crate::agent::{Agent, Approval, Config, Event, Outcome, NO_ANSWER};
 use crate::fallback::{Failure, Next, Switch};
 use crate::helper_jobs::{Ended, HelperJobs, JobOutcome};
 use crate::interrupt::Stop;
@@ -426,7 +426,7 @@ fn run_helper(index: usize, task: &str, helper: Helper, tx: &Sender<Message>) ->
     let result = match result.outcome {
         // Some models stop with nothing after a large read; say so instead of
         // passing on an answer that is only the footer.
-        Outcome::Done if result.answer.trim().is_empty() => ToolResult::err(format!(
+        Outcome::Done if result.answer.trim().is_empty() || result.answer == NO_ANSWER => ToolResult::err(format!(
             "The helper ended with an empty reply, so there is no answer. Ask again with a narrower question, or read \
              the files yourself.\n{footer}"
         )),

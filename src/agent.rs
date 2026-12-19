@@ -97,6 +97,34 @@ const STOP_NOTE: &str = "Not run: the user stopped the request.";
 pub const REFUSAL_NOTE: &str = "Not run: the user said no to this. Do not retry it and do not do the same \
     thing another way. Wait for the user's next message.";
 
+/// Sent once when a reply is a tool's arguments written as text.
+const TEXT_CALL_NOTE: &str = "Your reply was a tool call written as text, so nothing ran. Call the tool itself \
+     (a function call), or, if the work is done, give your final summary in words.";
+
+/// The answer when the model ends twice with nothing.
+pub const NO_ANSWER: &str = "(The model ended without a final answer. Check the steps above, or ask again.)";
+
+/// Pure — unit-tested. Whether `content` is a tool's arguments written as
+/// text: one JSON object (bare or in a ```json fence) with at least one key
+/// that is a parameter of an offered tool. Plain JSON the person asked for
+/// rarely uses names like `path`, `command` or `old_text`.
+pub fn text_tool_call(content: &str, definitions: &[Value]) -> bool {
+    let trimmed = content.trim();
+    let body = trimmed
+        .strip_prefix("```json")
+        .or_else(|| trimmed.strip_prefix("```"))
+        .and_then(|rest| rest.trim_end().strip_suffix("```"))
+        .unwrap_or(trimmed)
+        .trim();
+    let Ok(Value::Object(object)) = serde_json::from_str::<Value>(body) else { return false };
+    if object.is_empty() || object.len() > 8 {
+        return false;
+    }
+    definitions
+        .iter()
+        .any(|d| d["function"]["parameters"]["properties"].as_object().is_some_and(|params| object.keys().any(|k| params.contains_key(k))))
+}
+
 const MAX_RETRIES: usize = 5;
 const MAX_RETRY_BACKOFF: Duration = Duration::from_secs(8);
 
@@ -258,6 +286,8 @@ pub struct Agent {
     pub fallback: Option<fallback::Hook>,
     /// Every model fallen back to, in order, since the agent was made.
     pub switches: Vec<String>,
+    /// Why each switch in `switches` happened, in the same order.
+    pub switch_reasons: Vec<String>,
     /// Input tokens one request may spend (delegate's helpers have one): near
     /// it the model is told to wrap up; when the next call would pass it, it
     /// must answer with what it has. None: no budget.
@@ -324,6 +354,7 @@ impl Agent {
             sees_images: None,
             vision: None,
             switches: Vec::new(),
+            switch_reasons: Vec::new(),
             groups: Vec::new(),
             loaded: Vec::new(),
             artifacts: Default::default(),
@@ -702,6 +733,7 @@ impl Agent {
         let mut repeated: (String, usize) = (String::new(), 0);
         let mut fetches: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
         let mut empty_replies = 0;
+        let mut text_calls = 0;
         // Tool errors from the latest step, and how often the model was asked
         // about them (SwiftAgentKit's repair retry).
         let mut failed: Vec<(String, String)> = Vec::new();
@@ -734,7 +766,7 @@ impl Agent {
             let mut overflow_handled = false;
             // For the budget: what this call sends, to tell the next one's size.
             let (input_before, size_before) = (self.usage.input, conversation_size(&self.messages));
-            let reply = loop {
+            let mut reply = loop {
                 let error = match self.call_model(turn, &definitions) {
                     Ok(r) => break r,
                     Err(_) if self.stop.requested() => return self.stopped(turn),
@@ -782,12 +814,27 @@ impl Agent {
             };
 
             if reply.tool_calls.is_empty() {
-                if reply.content.trim().is_empty() && empty_replies == 0 {
-                    // Some models stop with nothing after a tool result. Ask once.
-                    empty_replies += 1;
-                    self.messages.push(json!({ "role": "assistant", "content": "" }));
-                    self.messages.push(json!({ "role": "user", "content":
-                        "You sent an empty reply. Continue the task, or give your final summary if it is done." }));
+                if reply.content.trim().is_empty() {
+                    if empty_replies == 0 {
+                        // Some models stop with nothing after a tool result. Ask once.
+                        empty_replies += 1;
+                        self.messages.push(json!({ "role": "assistant", "content": "" }));
+                        self.messages.push(json!({ "role": "user", "content":
+                            "You sent an empty reply. Continue the task, or give your final summary if it is done." }));
+                        continue;
+                    }
+                    // Not asked again: it stands as the answer, and the checks
+                    // below (a failed tool, the gate, open steps, the review) still run.
+                    (self.on_event)(&Event::Note("the model ended twice with nothing"));
+                    reply.content = NO_ANSWER.to_string();
+                }
+                // A tool's arguments written as text (seen on gpt-oss): nothing
+                // ran. Asked once to make the call.
+                if text_calls == 0 && turn < self.config.max_turns && text_tool_call(&reply.content, &definitions) {
+                    text_calls += 1;
+                    (self.on_event)(&Event::Note("the reply was a tool call written as text: asked to make the call"));
+                    self.messages.push(json!({ "role": "assistant", "content": reply.content }));
+                    self.messages.push(json!({ "role": "user", "content": TEXT_CALL_NOTE }));
                     continue;
                 }
                 // Markers in the answer count before the finish check reads the list.
@@ -1066,6 +1113,7 @@ impl Agent {
                 self.window_source = None;
                 self.last_prompt_tokens = 0;
                 self.switches.push(switch.label.clone());
+                self.switch_reasons.push(crate::text::one_line(why, 300));
                 (self.on_event)(&Event::FellBack { to: &switch.label, why, failure });
                 Some(true)
             }
@@ -2592,6 +2640,46 @@ mod tests {
     }
 
     #[test]
+    fn a_second_empty_reply_still_meets_the_finish_checks() {
+        let mut s = setup("empty-then-check", vec![Ok(text("")), Ok(text("")), Ok(text("Finished the list."))], 10);
+        let mut asked = false;
+        s.agent.finish_check = Some(Box::new(move |_| (!std::mem::replace(&mut asked, true)).then(|| "Open steps remain.".to_string())));
+        let result = s.agent.run("go");
+        assert_eq!(result.answer, "Finished the list.");
+        assert_eq!(s.seen.borrow()[2].last().unwrap()["content"], "Open steps remain.");
+    }
+
+    #[test]
+    fn a_tool_call_written_as_text_is_recognised() {
+        let defs = vec![json!({ "type": "function", "function": { "name": "read_file", "parameters": {
+            "type": "object", "properties": { "path": {}, "start_line": {}, "end_line": {} } } } })];
+        assert!(text_tool_call(r#"{"path":"textstats.py","start_line":1,"end_line":200}"#, &defs));
+        assert!(text_tool_call("```json\n{\"path\": \"a.py\"}\n```", &defs));
+        assert!(!text_tool_call(r#"{"name":"rak","version":2}"#, &defs), "JSON the person may have asked for");
+        assert!(!text_tool_call("Done: fixed a.py.", &defs));
+        assert!(!text_tool_call(r#"{"path":"a.py"}"#, &[]), "no tools offered");
+    }
+
+    #[test]
+    fn a_tool_call_written_as_text_gets_one_prompt() {
+        let mut s = setup("text-call", vec![Ok(text(r#"{"path":"a.txt"}"#)), Ok(text(r#"{"path":"a.txt"}"#))], 10);
+        let result = s.agent.run("read a.txt");
+        assert_eq!(result.outcome, Outcome::Done);
+        let seen = s.seen.borrow();
+        assert_eq!(seen.len(), 2, "asked once, not twice");
+        assert!(seen[1].last().unwrap()["content"].as_str().unwrap().contains("written as text"));
+    }
+
+    #[test]
+    fn a_second_empty_reply_says_there_was_no_answer() {
+        let mut s = setup("empty-twice", vec![Ok(text("")), Ok(text(""))], 10);
+        let result = s.agent.run("go");
+        assert_eq!(result.outcome, Outcome::Done);
+        assert_eq!(result.answer, NO_ANSWER);
+        assert_eq!(s.agent.history().last().unwrap()["role"], "assistant", "a chat's next request follows an answer");
+    }
+
+    #[test]
     fn an_empty_reply_gets_one_prompt_to_continue() {
         let mut s = setup("empty", vec![Ok(text("")), Ok(text("All done."))], 10);
         let result = s.agent.run("go");
@@ -2717,6 +2805,18 @@ mod tests {
         assert_eq!(asked.borrow()[0].1, Failure::Transient);
         assert_eq!(*heard.borrow(), [("second · m2".to_string(), Failure::Transient)]);
         assert_eq!((s.agent.switches.len(), s.agent.config.context_window), (1, 50_000), "the new model's window");
+        let _ = std::fs::remove_dir_all(&s.dir);
+    }
+
+    #[test]
+    fn each_fallback_keeps_its_reason() {
+        let mut s = setup("fallback-why", vec![Err(ModelError::Fatal("the Anthropic API answered 401: invalid x-api-key".into()))], 10);
+        s.agent.fallback = Some(Box::new(|_, _| {
+            Next::Switch(fallback::Switch { model: Box::new(script(vec![Ok(text("ok"))]).0), context_window: 50_000, label: "next".into() })
+        }));
+        assert_eq!(s.agent.run("hi").outcome, Outcome::Done);
+        assert_eq!(s.agent.switches, ["next"]);
+        assert_eq!(s.agent.switch_reasons, ["the Anthropic API answered 401: invalid x-api-key"]);
         let _ = std::fs::remove_dir_all(&s.dir);
     }
 

@@ -420,7 +420,8 @@ impl Member {
             return None;
         }
         let text = answer.trim();
-        if text.is_empty() {
+        // No answer (NO_ANSWER is for a person, not the room): leave without a word.
+        if text.is_empty() || text == crate::agent::NO_ANSWER {
             self.leave();
             return None;
         }

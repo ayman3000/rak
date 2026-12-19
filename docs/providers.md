@@ -131,7 +131,7 @@ rak carries on with another provider instead of stopping, with nothing to set up
 
 **A silent server counts as a failure.** A streamed answer that sends nothing for too long is stopped and retried: 5 minutes for Anthropic, 10 for other cloud servers, 15 for a server on this machine, a minute or two more for a very long prompt (from SwiftAgentKit's `StreamStallPolicy`).
 
-Every switch is shown (`↪ now using …`), logged with `--log`, listed in `--json` (`fell_back_to`) and counted in `/usage`. A refusal, a stop, or a request rak itself built wrongly does not fall back: another model would not do better.
+Every switch is shown (`↪ now using …`), logged with `--log`, listed in `--json` (`fell_back_to`, and why in `fell_back_why`), said on stderr even with `--json` or `--quiet` and counted in `/usage`. A refusal, a stop, or a request rak itself built wrongly does not fall back: another model would not do better.
 
 ## Claude and prompt caching
 

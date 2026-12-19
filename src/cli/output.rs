@@ -308,6 +308,10 @@ pub fn reporter(log: Log, ui: Rc<RefCell<Ui>>, explain: impl Fn(&str) -> String)
             }
             Event::FellBack { to, why, failure } => {
                 log.write(json!({ "event": "fallback", "to": to, "error": why, "reason": format!("{failure:?}") }));
+                // Progress is hidden (--json, --quiet): a switch still says why, on stderr.
+                if !ui.show {
+                    eprintln!("rak: now using {to}: {}", rak::text::one_line(why, 200));
+                }
                 ui.end_line();
                 let asked = std::mem::take(&mut ui.asked);
                 for (i, (line, may_cut)) in fallback_note(to, why, *failure, asked, &explain).iter().enumerate() {

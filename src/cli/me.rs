@@ -10,7 +10,7 @@ use std::io::{IsTerminal, Write};
 /// terminal, never with a request already given, with the phone following,
 /// in talk mode, or when a profile exists or rak asked before.
 pub fn offer(s: &mut Session) {
-    if !std::io::stdin().is_terminal() || s.o.remote || s.o.talk || s.next_line.is_some() {
+    if !std::io::stdin().is_terminal() || s.o.remote || s.o.talk || s.next_line.is_some() || s.run_line.is_some() {
         return;
     }
     let Some(dir) = config_dir() else { return };
@@ -20,11 +20,37 @@ pub fn offer(s: &mut Session) {
     let color = s.ui.borrow().out_color;
     rak::profile::mark_asked(&dir);
     println!();
-    if !yes(color, "Tell rak about yourself, so answers fit you? 5 short questions. [y/N] ", false) {
-        println!("{}", paint(color, Style::Dim, "Fine: rak won't ask again. Type /me any time."));
-        return;
+    print!("{}", paint(color, Style::Bold, "Tell rak about yourself, so answers fit you? 5 short questions. [y/N] "));
+    let _ = std::io::stdout().flush();
+    let mut typed = String::new();
+    let _ = std::io::stdin().read_line(&mut typed);
+    match first_answer(&typed) {
+        FirstAnswer::Yes => fill_in(s),
+        FirstAnswer::No => println!("{}", paint(color, Style::Dim, "Fine: rak won't ask again. Type /me any time.")),
+        FirstAnswer::Request(text) => {
+            println!("{}", paint(color, Style::Dim, "Skipped: rak won't ask again (/me any time). Your request goes ahead."));
+            s.run_line = Some(text);
+        }
     }
-    fill_in(s);
+}
+
+/// What was typed at the one-time profile question.
+pub enum FirstAnswer {
+    Yes,
+    No,
+    /// Not an answer: the person typed their first request.
+    Request(String),
+}
+
+/// Pure — unit-tested. A yes, a no (Enter included), or anything else,
+/// which is the person's first request and must not be lost.
+pub fn first_answer(typed: &str) -> FirstAnswer {
+    let text = typed.trim();
+    match text.to_lowercase().as_str() {
+        "y" | "yes" | "sure" | "ok" | "okay" => FirstAnswer::Yes,
+        "" | "n" | "no" | "nope" | "later" | "not now" | "skip" => FirstAnswer::No,
+        _ => FirstAnswer::Request(text.to_string()),
+    }
 }
 
 /// `/me`: shows the profile; `/me edit` asks the questions again; `/me forget` deletes it.
@@ -121,4 +147,23 @@ fn yes(color: bool, question: &str, default: bool) -> bool {
 
 fn short(file: &std::path::Path) -> String {
     super::welcome::short_path(&file.to_string_lossy(), &super::settings::home(), 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_typed_at_the_profile_question_is_kept() {
+        assert!(matches!(first_answer("y"), FirstAnswer::Yes));
+        assert!(matches!(first_answer(" Yes "), FirstAnswer::Yes));
+        assert!(matches!(first_answer(""), FirstAnswer::No));
+        assert!(matches!(first_answer("n"), FirstAnswer::No));
+        assert!(matches!(first_answer("No"), FirstAnswer::No));
+        assert!(matches!(first_answer("later"), FirstAnswer::No));
+        match first_answer("Say hello in one word.\n") {
+            FirstAnswer::Request(text) => assert_eq!(text, "Say hello in one word."),
+            _ => panic!("a request must be kept"),
+        }
+    }
 }

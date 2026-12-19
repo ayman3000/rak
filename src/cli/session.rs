@@ -66,6 +66,8 @@ pub struct Session {
     pub server_of: Rc<RefCell<std::collections::HashMap<String, String>>>,
     /// What the next prompt starts with: a skill picked from /skills, waiting for its request.
     pub next_line: Option<String>,
+    /// A request already typed (at the profile question): run at the next prompt without waiting.
+    pub run_line: Option<String>,
     /// After a chat is continued: what is still allowed, or that it lapsed. None: nothing was.
     pub continued_note: Option<String>,
     /// What /undo put back, told to the model with the next request.
@@ -1160,6 +1162,7 @@ pub fn run(mut o: Options) -> i32 {
         continued_note: None,
         undo_note: None,
         // A reviewer's first request is ready in its chat: Enter sends it.
+        run_line: None,
         next_line: talk.as_ref().and_then(|m| rak::talk::job(&m.me.role)).and_then(|j| j.first).map(str::to_string),
         granted,
         mcp_pending,
@@ -2021,7 +2024,7 @@ pub fn with_next_step(problem: &str, chat: bool) -> String {
 /// In a chat, the next request is guessed in the background with a small
 /// call to the chat's model, at low effort; the prompt shows it when it comes.
 fn start_suggestion(s: &Session, task: &str, answer: &str) {
-    if !s.ui.borrow().chat || s.o.no_suggest || answer.trim().is_empty() {
+    if !s.ui.borrow().chat || s.o.no_suggest || answer.trim().is_empty() || answer == rak::agent::NO_ANSWER {
         return;
     }
     let slot = s.suggestion.clone();
@@ -2079,6 +2082,7 @@ pub fn run_one(s: &mut Session, task: &str) -> Outcome {
         Err(why) => RunResult { outcome: Outcome::Failed(why), answer: String::new(), turns: 0 },
     };
     let fell_back_to: Vec<String> = s.agent.switches[switches_before..].to_vec();
+    let fell_back_why: Vec<String> = s.agent.switch_reasons[switches_before..].to_vec();
     s.last_answer = answer.clone();
     settle_fallback(s);
     keep_learned_window(s);
@@ -2135,6 +2139,7 @@ pub fn run_one(s: &mut Session, task: &str) -> Outcome {
         "helper_tool_calls": helper_calls,
         "input_tokens": input, "cached_tokens": cached, "output_tokens": output, "seconds": seconds,
         "fell_back_to": fell_back_to,
+        "fell_back_why": fell_back_why,
         "existing_tests_edited": s.ctx.undo.lock().unwrap().existing_tests_edited(&s.ctx.cwd),
     });
     let mut entry = summary.clone();
