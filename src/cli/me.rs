@@ -10,7 +10,7 @@ use std::io::{IsTerminal, Write};
 /// terminal, never with a request already given, with the phone following,
 /// in talk mode, or when a profile exists or rak asked before.
 pub fn offer(s: &mut Session) {
-    if !std::io::stdin().is_terminal() || s.o.remote || s.o.talk || s.next_line.is_some() {
+    if !std::io::stdin().is_terminal() || s.o.remote || s.o.talk || s.next_line.is_some() || s.run_line.is_some() {
         return;
     }
     let Some(dir) = config_dir() else { return };
@@ -29,7 +29,7 @@ pub fn offer(s: &mut Session) {
         FirstAnswer::No => println!("{}", paint(color, Style::Dim, "Fine: rak won't ask again. Type /me any time.")),
         FirstAnswer::Request(text) => {
             println!("{}", paint(color, Style::Dim, "Skipped: rak won't ask again (/me any time). Your request goes ahead."));
-            s.next_line = Some(text);
+            s.run_line = Some(text);
         }
     }
 }

@@ -66,6 +66,8 @@ pub struct Session {
     pub server_of: Rc<RefCell<std::collections::HashMap<String, String>>>,
     /// What the next prompt starts with: a skill picked from /skills, waiting for its request.
     pub next_line: Option<String>,
+    /// A request already typed (at the profile question): run at the next prompt without waiting.
+    pub run_line: Option<String>,
     /// After a chat is continued: what is still allowed, or that it lapsed. None: nothing was.
     pub continued_note: Option<String>,
     /// What /undo put back, told to the model with the next request.
@@ -1160,6 +1162,7 @@ pub fn run(mut o: Options) -> i32 {
         continued_note: None,
         undo_note: None,
         // A reviewer's first request is ready in its chat: Enter sends it.
+        run_line: None,
         next_line: talk.as_ref().and_then(|m| rak::talk::job(&m.me.role)).and_then(|j| j.first).map(str::to_string),
         granted,
         mcp_pending,

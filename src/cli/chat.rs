@@ -227,7 +227,9 @@ pub fn run(s: &mut Session, editor: &mut Editor) {
             news
         })));
         editor.set_ghost(Some(s.suggestion.clone()));
-        let Some(mut line) = editor.read_line("❯ ", Style::C45, true) else {
+        // A request typed before the prompt was up (at the profile question) runs as typed.
+        let typed_already = s.run_line.take().inspect(|text| println!("{} {text}", paint(color, Style::C45, "❯")));
+        let Some(mut line) = typed_already.or_else(|| editor.read_line("❯ ", Style::C45, true)) else {
             if may_quit(s) {
                 break;
             }
