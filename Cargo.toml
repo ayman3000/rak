@@ -1,6 +1,6 @@
 [package]
 name = "rak"
-version = "0.1.0-alpha.82"
+version = "0.1.0-alpha.83"
 edition = "2021"
 license = "MIT"
 description = "Rust Agent Kit: a small coding agent for the terminal, for Linux and macOS."
@@ -25,6 +25,8 @@ webpki-roots = "0.26"
 # Already built for rustls: SHA-256, random bytes and signature checks for
 # Sign in with ChatGPT (src/chatgpt/auth.rs).
 ring = "0.17"
+# Patterns in search_files. The small one: no dependencies, no Unicode tables.
+regex-lite = "0.1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

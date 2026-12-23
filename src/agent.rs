@@ -2294,7 +2294,7 @@ mod tests {
         let roles: Vec<&str> = third.iter().map(|m| m["role"].as_str().unwrap()).collect();
         assert_eq!(roles, ["system", "user", "assistant", "tool", "assistant", "tool"]);
         assert_eq!(third[3]["tool_call_id"], "c0");
-        assert_eq!(third[5]["content"], "hello");
+        assert_eq!(third[5]["content"], "1\thello");
     }
 
     #[test]

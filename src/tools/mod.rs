@@ -8,6 +8,7 @@ pub mod image;
 pub mod map;
 pub mod patch;
 pub mod screen;
+pub mod search;
 pub mod shell;
 pub mod terminal;
 pub mod todo;
@@ -137,7 +138,7 @@ pub fn core_tools(ctx: &Arc<Ctx>, read_only: bool) -> Vec<Box<dyn Tool>> {
 pub fn reading_tools(ctx: &Arc<Ctx>) -> Vec<Box<dyn Tool + Send>> {
     vec![
         Box::new(fs::ListDir(ctx.clone())),
-        Box::new(fs::SearchFiles(ctx.clone())),
+        Box::new(search::SearchFiles(ctx.clone())),
         Box::new(map::CodeMap(ctx.clone())),
         Box::new(fs::ReadFile(ctx.clone())),
         Box::new(fetch::FetchUrl::new()),

@@ -279,3 +279,20 @@ python3 bench/fixed_cost.py [--rak target/release/rak] [--model kimi-k2.6:cloud]
 What moved: rarely used tools wait in groups until the model loads them, and the always-sent tool descriptions are shorter. The system prompt keeps its wording: a shorter one saved about 530 more characters but lost a docstring rule on kimi (1-fix-inventory, 0 of 3 full against 3 of 3), so it was dropped. In a chat, `remember` is always sent: in its group, "remember that I indent with tabs" was kept as a note in 1 of 3 tries (main 3 of 3; always sent, 5 of 5).
 
 Correctness, main against this change (same day): small tasks kimi 122/123 both, GLM-5.3-Flash 123/123 both; median input per small task down about a third (kimi 25.0k → 17.0k, GLM 31.9k → 21.6k). Measured with the shorter prompt, since dropped: deepseek small tasks 123/123 both; long task 106/108 both, no test changed (main changed a test in 1 run); bench/large_feature hidden tests 65/69 against main's 68/69, neither using delegate. gpt-oss:20b varied as much between two runs of main (81/82, 105/123) as between main and the change.
+
+## Search that works like grep (2026-12-23)
+
+On alpha.82, kimi asked about rak's own code searched for `*.rs` and `a|b`. `search_files` took both as plain text and answered "No matches" about text that was there; it also refused a single file and gave file names without lines. Now globs, patterns and single files work, matching lines come with their numbers, an empty answer says how many files were looked at, and `read_file` numbers its lines.
+
+Two questions about rak's code (what happens on two empty replies; how many helpers run at once), read-only, three runs each. Medians per run:
+
+| | Model calls | Input tokens | Time |
+|---|---|---|---|
+| kimi-k2.6, empty replies: before → after | 27 → 6 | 947K → 103K | 76 → 19 s |
+| kimi-k2.6, helpers: before → after | 18 → 6 | 593K → 83K | 45 → 20 s |
+| glm-5.2, empty replies: before → after | 38 → 4 | 1,506K → 83K | 52 → 10 s |
+| glm-5.2, helpers: before → after | 27 → 7 | 594K → 67K | 44 → 10 s |
+
+Of 209 searches before, 26 said "no matches" and 28 were refused; of 42 after, one said "no matches" (rightly) and none were refused. Two questions on one codebase, both ones that need searching: the best case for this change.
+
+Coding tasks with kimi-k2.6, each run in macOS's sandbox. Small tasks (6 × 2): 81/82 checks both, 81 and 82 calls, 252K and 250K input. Long task `holds`, six finished runs each: 210/216 checks before, 209/216 after; median calls 54 → 44, median input 1.56M → 1.15M; an existing test changed in 1 of 6 runs both. No edit failed because of the line numbers. The first three long runs alone looked like a step back (107/108 against 102/108); the next three did not (103/108 against 107/108). Three runs are too few to tell such results apart.

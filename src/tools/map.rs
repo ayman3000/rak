@@ -7,7 +7,7 @@
 //! language (`fn`, `def`, `class`, `func`…), at the top level and one level
 //! in. No parser: it can miss a definition written oddly, never invent one.
 
-use super::fs::SKIPPED_DIRS;
+use super::search::SKIPPED_DIRS;
 use super::{str_arg, Ctx, Tool, ToolResult};
 use serde_json::{json, Value};
 use std::path::Path;

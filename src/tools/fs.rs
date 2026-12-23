@@ -20,9 +20,9 @@ impl Tool for ReadFile {
         "read_file"
     }
     fn description(&self) -> &'static str {
-        "Read a text file. Files up to 40,000 characters come back whole: read them in one call. In a big file, \
-         read a part with start_line and end_line (from code_map), a whole function or more; every call resends the \
-         conversation, so few large reads beat many small ones."
+        "Read a text file. Each line starts with its number and a tab (not in the file). Up to 40,000 characters come \
+         back whole, in one call. In a big file, read a part with start_line and end_line (from code_map or \
+         search_files), whole functions: few large reads beat many small ones."
     }
     fn parameters(&self) -> Value {
         json!({
@@ -58,8 +58,23 @@ impl Tool for ReadFile {
         let slice = ReadSlice::new(chars.len(), to_usize("offset"), to_usize("limit"));
         let body: String = chars[slice.start..slice.end].iter().collect();
         self.0.note_seen(&path);
-        ToolResult::ok(slice.annotate(&body))
+        let first = 1 + chars[..slice.start].iter().filter(|c| **c == '\n').count();
+        ToolResult::ok(slice.annotate(&numbered(body.lines(), first)))
     }
+}
+
+/// Each line after its number and a tab, so an answer can name a line and the
+/// next read can start at one.
+fn numbered<'a>(lines: impl Iterator<Item = &'a str>, first: usize) -> String {
+    let numbered: Vec<String> = lines.enumerate().map(|(i, line)| format!("{}\t{line}", first + i)).collect();
+    numbered.join("\n")
+}
+
+/// Text copied from `read_file` with its line numbers still on.
+fn has_line_numbers(text: &str) -> bool {
+    text.lines()
+        .filter(|line| !line.trim().is_empty())
+        .all(|line| line.trim_start().split_once('\t').is_some_and(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
 }
 
 /// Pure — unit-tested. Lines `first` to `last` (1-based, inclusive; at most
@@ -70,9 +85,9 @@ pub fn lines_of(text: &str, first: usize, last: Option<usize>) -> String {
         return format!("[the file has {total} lines; line {first} is past its end]");
     }
     let last = last.unwrap_or(first + 200).clamp(first, total).min(first + 1_999);
-    let body: Vec<&str> = text.lines().skip(first - 1).take(last - first + 1).collect();
+    let body = numbered(text.lines().skip(first - 1).take(last - first + 1), first);
     let more = if last < total { format!(" — call again with start_line {} for more", last + 1) } else { String::new() };
-    format!("[lines {first}–{last} of {total}{more}]\n{}", body.join("\n"))
+    format!("[lines {first}–{last} of {total}{more}]\n{body}")
 }
 
 // MARK: write_file
@@ -287,6 +302,10 @@ fn replace_once_or_all(source: &str, old: &str, new: &str, all: bool, raw: &str)
     match replace_ignoring_trailing_whitespace(old, new, source, all) {
         Some((_, n)) if n > 1 && !all => Err(too_many(n)),
         Some(done) => Ok(done),
+        None if has_line_numbers(old) => Err(format!(
+            "`old_text` was not found in {raw}. Nothing was changed. It starts with line numbers: they are not in the \
+             file. Send `old_text` and `new_text` without them."
+        )),
         None => Err(format!("`old_text` was not found in {raw}. Nothing was changed. {}", nearby(old, source))),
     }
 }
@@ -392,109 +411,6 @@ impl Tool for ListDir {
     }
 }
 
-// MARK: search_files
-
-pub struct SearchFiles(pub Arc<Ctx>);
-
-const FILE_SCAN_CAP: usize = 20_000;
-/// Larger files are not searched for content: they are data, not source.
-const CONTENT_SIZE_CAP: u64 = 2_000_000;
-/// Folders that hold dependencies and build output, not the project's own code.
-pub(crate) const SKIPPED_DIRS: [&str; 5] = [".git", "node_modules", "target", ".build", "__pycache__"];
-
-impl Tool for SearchFiles {
-    fn name(&self) -> &'static str {
-        "search_files"
-    }
-    fn description(&self) -> &'static str {
-        "Find files by `name` (part of the filename) and/or `contains` (text inside), case-insensitive. Returns \
-         paths read_file opens as they are. Skips .git, node_modules, target, .build."
-    }
-    fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "directory": { "type": "string", "description": "Folder to search." },
-                "name": { "type": "string", "description": "Part of the filename." },
-                "contains": { "type": "string", "description": "Text inside the file." },
-                "max_results": { "type": "integer", "description": "Default 100." }
-            },
-            "required": ["directory"]
-        })
-    }
-    fn run(&self, args: &Value) -> ToolResult {
-        let Some(raw) = str_arg(args, "directory").filter(|s| !s.is_empty()) else {
-            return ToolResult::err("search_files requires a `directory`.");
-        };
-        let root = self.0.resolve(raw);
-        if let Some(reason) = self.0.block_reason(&root) {
-            return ToolResult::err(format!("Refusing to search {raw}: {reason}."));
-        }
-        let name = str_arg(args, "name").map(str::to_lowercase).filter(|s| !s.is_empty());
-        let contains = str_arg(args, "contains").map(str::to_lowercase).filter(|s| !s.is_empty());
-        if name.is_none() && contains.is_none() {
-            return ToolResult::err("Provide `name` and/or `contains` to search for.");
-        }
-        if !root.is_dir() {
-            return ToolResult::err(format!("Cannot search: {raw}"));
-        }
-        let max_results = int_arg(args, "max_results").unwrap_or(100).max(1) as usize;
-
-        let mut matches: Vec<String> = Vec::new();
-        let mut scanned = 0usize;
-        let mut pending = vec![root];
-        'walk: while let Some(dir) = pending.pop() {
-            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-            let mut entries: Vec<_> = entries.flatten().collect();
-            entries.sort_by_key(|e| e.file_name());
-            let mut subdirs = Vec::new();
-            for entry in entries {
-                let Ok(kind) = entry.file_type() else { continue };
-                let file_name = entry.file_name().to_string_lossy().into_owned();
-                if kind.is_dir() {
-                    if !SKIPPED_DIRS.contains(&file_name.as_str()) {
-                        subdirs.push(entry.path());
-                    }
-                    continue;
-                }
-                if !kind.is_file() {
-                    continue; // links are not followed
-                }
-                scanned += 1;
-                if scanned > FILE_SCAN_CAP {
-                    break 'walk;
-                }
-                if name.as_ref().is_some_and(|n| !file_name.to_lowercase().contains(n)) {
-                    continue;
-                }
-                if let Some(needle) = &contains {
-                    let small = entry.metadata().map(|m| m.len() <= CONTENT_SIZE_CAP).unwrap_or(false);
-                    let found = small
-                        && std::fs::read(entry.path())
-                            .ok()
-                            .and_then(|b| String::from_utf8(b).ok())
-                            .is_some_and(|text| text.to_lowercase().contains(needle));
-                    if !found {
-                        continue;
-                    }
-                }
-                matches.push(entry.path().to_string_lossy().into_owned());
-                if matches.len() >= max_results {
-                    break 'walk;
-                }
-            }
-            // Depth-first in name order.
-            pending.extend(subdirs.into_iter().rev());
-        }
-
-        if matches.is_empty() {
-            return ToolResult::ok(format!("No matches under {raw}."));
-        }
-        let capped = if scanned > FILE_SCAN_CAP { format!("\n… [scan capped at {FILE_SCAN_CAP} files]") } else { String::new() };
-        ToolResult::ok(matches.join("\n") + &capped)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -559,9 +475,9 @@ mod tests {
     #[test]
     fn a_range_of_lines_is_read_with_where_it_is() {
         let text = "a\nb\nc\nd\ne";
-        assert_eq!(lines_of(text, 2, Some(3)), "[lines 2–3 of 5 — call again with start_line 4 for more]\nb\nc");
-        assert_eq!(lines_of(text, 4, None), "[lines 4–5 of 5]\nd\ne");
-        assert_eq!(lines_of(text, 3, Some(1)), "[lines 3–3 of 5 — call again with start_line 4 for more]\nc");
+        assert_eq!(lines_of(text, 2, Some(3)), "[lines 2–3 of 5 — call again with start_line 4 for more]\n2\tb\n3\tc");
+        assert_eq!(lines_of(text, 4, None), "[lines 4–5 of 5]\n4\td\n5\te");
+        assert_eq!(lines_of(text, 3, Some(1)), "[lines 3–3 of 5 — call again with start_line 4 for more]\n3\tc");
         assert!(lines_of(text, 9, None).contains("past its end"));
     }
     use crate::tools::testing::temp_dir;
@@ -577,7 +493,24 @@ mod tests {
         assert!(w.ok, "{}", w.text);
         assert_eq!(w.text, "Wrote 7 bytes to a/b/note.txt.");
         let r = ReadFile(c).run(&json!({ "path": "a/b/note.txt" }));
-        assert_eq!(r.text, "héllo\n");
+        assert_eq!(r.text, "1\théllo");
+    }
+
+    #[test]
+    fn line_numbers_are_the_file_s_own_and_an_edit_with_them_says_so() {
+        let c = ctx("numbers");
+        let text: String = (1..=9_000).map(|n| format!("line {n}\n")).collect();
+        std::fs::write(c.cwd.join("big.txt"), &text).unwrap();
+        let read = ReadFile(c.clone());
+        let at = text.find("line 700\n").unwrap();
+        let r = read.run(&json!({ "path": "big.txt", "offset": at, "limit": 5_000 }));
+        assert!(r.text.starts_with("700\tline 700\n701\tline 701\n"), "{}", &r.text[..60]);
+        let r = read.run(&json!({ "path": "big.txt", "start_line": 8_999 }));
+        assert!(r.text.ends_with("8999\tline 8999\n9000\tline 9000"), "{}", r.text);
+        let edit = EditFile(c.clone());
+        let r = edit.run(&json!({ "path": "big.txt", "old_text": "8\tline 8\n9\tline 9", "new_text": "8\tx" }));
+        assert!(!r.ok && r.text.contains("without them"), "{}", r.text);
+        assert_eq!(std::fs::read_to_string(c.cwd.join("big.txt")).unwrap(), text);
     }
 
     #[test]
@@ -662,21 +595,6 @@ mod tests {
         std::fs::write(c.cwd.join(".env"), "").unwrap();
         assert_eq!(ListDir(c.clone()).run(&json!({})).text, "b.txt\nsrc/");
         assert_eq!(ListDir(c).run(&json!({ "show_hidden": true })).text, ".env\nb.txt\nsrc/");
-    }
-
-    #[test]
-    fn search_finds_by_name_and_content_and_skips_dependency_folders() {
-        let c = ctx("search");
-        std::fs::create_dir_all(c.cwd.join("src/deep")).unwrap();
-        std::fs::create_dir_all(c.cwd.join("node_modules/lib")).unwrap();
-        std::fs::write(c.cwd.join("src/deep/net.rs"), "use URLSession here").unwrap();
-        std::fs::write(c.cwd.join("src/other.rs"), "nothing").unwrap();
-        std::fs::write(c.cwd.join("node_modules/lib/net.rs"), "urlsession").unwrap();
-        let s = SearchFiles(c.clone());
-        let r = s.run(&json!({ "directory": ".", "name": ".RS", "contains": "urlsession" }));
-        assert_eq!(r.text, c.cwd.join("src/deep/net.rs").to_string_lossy());
-        assert_eq!(s.run(&json!({ "directory": ".", "name": "zzz" })).text, "No matches under ..");
-        assert!(!s.run(&json!({ "directory": "." })).ok);
     }
 
     #[test]

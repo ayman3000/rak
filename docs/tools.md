@@ -9,9 +9,9 @@ What the agent can do, how every write is checked, and how rak works on a projec
 | Tool | What it does | Asks first |
 |---|---|---|
 | `list_dir` | Lists a folder. | |
-| `search_files` | Finds files by name and by text inside them. Skips `.git`, `node_modules`, `target`, `.build`. | |
+| `search_files` | Finds files by name (part of it, or a glob: `*.rs`, `src/**/*.ts`) and lines by text or pattern (`a\|b`, `fn .*run`), in a folder or one file. Shows each matching line with its number; says how many files it searched when nothing matches. A `.env` file is named but its lines aren't shown. Skips `.git`, `node_modules`, `target`, `.build`. | |
 | `code_map` | Maps the project: every source file with the functions, types and classes it defines, and their lines, for 11 languages. Source folders first, tests and docs last; past about 14,000 characters it names the folders it didn't map. | |
-| `read_file` | Reads a file, up to 40,000 characters in one call, or just `start_line`–`end_line`. | |
+| `read_file` | Reads a file, up to 40,000 characters in one call, or just `start_line`–`end_line`. Each line comes with its number, so the agent can name it exactly. | |
 | `view_image` | Shows the model an image file (a screenshot, say). Offered only when the model can see. | |
 | `write_file` | Writes or appends a file. Refuses to overwrite a file that changed on disk since rak read it. | yes |
 | `edit_file` | Replaces exact text, tolerating trailing-whitespace differences; when the text isn't found it shows the closest lines. Several changes to one file go in one call as an `edits` list (see [below](#several-changes-in-one-call)). | yes |
@@ -240,7 +240,7 @@ From SwiftAgentKit's `WriteVerifier`. Before `write_file`, `edit_file` or `apply
 
 What helps the agent on a project too big to read whole:
 
-- **A map first.** `code_map` shows where everything is, and `read_file` with line numbers reads only what's needed.
+- **A map first.** `code_map` shows where everything is, and `read_file` with line numbers reads only what's needed. `search_files` gives the lines to start from.
 - **A plan it keeps.** `todo` holds the numbered steps, and is never dropped when the context fills.
 - **Helpers for searching.** `delegate` reads many files in its own context and returns only the answer; independent questions run side by side. Separate work (frontend and backend, say) can go to [writing helpers](#writing-helpers), each in its own lane.
 - **Chats are saved** after every request (30 per project folder). `rak -c` continues the last one; `/resume` picks any; and the model can look into them itself with `past_chats`.

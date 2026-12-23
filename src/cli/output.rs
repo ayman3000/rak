@@ -295,7 +295,7 @@ pub fn reporter(log: Log, ui: Rc<RefCell<Ui>>, explain: impl Fn(&str) -> String)
                         ui.progress(Some(Style::Dim), &fit(&format!("    {line}")));
                     }
                 } else {
-                    let line = format!("  {} {}", if *ok { "✓" } else { "✗" }, one_line(text, 110));
+                    let line = format!("  {} {}", if *ok { "✓" } else { "✗" }, one_line(&without_numbers(name, text), 110));
                     ui.progress(Some(if *ok { Style::Dim } else { Style::Red }), &fit(&line));
                     if let Some(shown) = edited_test_line(name, *ok, text) {
                         ui.progress(Some(Style::Yellow), &fit(&shown));
@@ -339,8 +339,28 @@ fn edited_test_line(name: &str, ok: bool, text: &str) -> Option<String> {
     edited_test(text).map(|path| format!("  edited an existing test: {path}"))
 }
 
+/// The start of what `read_file` gave, without the line numbers that are there
+/// for the model; any other tool's result as it is.
+fn without_numbers(tool: &str, text: &str) -> String {
+    if tool != "read_file" {
+        return text.to_string();
+    }
+    let bare = |line: &'_ str| match line.split_once('\t') {
+        Some((n, rest)) if n.bytes().all(|b| b.is_ascii_digit()) => rest.to_string(),
+        _ => line.to_string(),
+    };
+    // One row is shown: a few lines fill it.
+    text.lines().take(40).map(bare).collect::<Vec<_>>().join("\n")
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn line_numbers_are_left_out_of_the_row_under_a_read() {
+        assert_eq!(super::without_numbers("read_file", "[lines 2–3 of 5]\n2\ta\n3\tb\tc"), "[lines 2–3 of 5]\na\nb\tc");
+        assert_eq!(super::without_numbers("run_shell", "2\ta"), "2\ta");
+    }
+
     use super::*;
 
     #[test]

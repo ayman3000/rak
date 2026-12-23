@@ -136,10 +136,12 @@ The full walkthrough, every chat command and every option are in [docs/usage.md]
 
 ## What's new
 
-**v0.1.0-alpha.82** (2026-12-19): fixes from testing. On a fresh install, a request typed at the first-run question ("Tell rak about yourself?") now runs instead of being lost. When a model writes a tool call as plain text instead of making it, rak asks it once to make the call, and a model that ends twice with nothing gets a clear "no final answer" instead of an empty one. With `--json` or `--quiet`, a switch to another model now says why: on stderr, and in `fell_back_why` in the JSON.
+**v0.1.0-alpha.83** (2026-12-23): better search. `search_files` now understands `*.rs`, `src/**/*.ts` and `a|b`, can look inside one file, and shows each matching line with its number; when it finds nothing, it says how many files it checked. `read_file` numbers its lines. On two questions about rak's own code, models needed 4 to 7 calls instead of 18 to 38. Matching lines in `.env` files are not shown. See [Search that works like grep](docs/benchmarks.md#search-that-works-like-grep-2026-12-23).
 
 <details>
 <summary><b>Earlier releases</b></summary>
+
+**v0.1.0-alpha.82** (2026-12-19): fixes from testing. On a fresh install, a request typed at the first-run question ("Tell rak about yourself?") now runs instead of being lost. When a model writes a tool call as plain text instead of making it, rak asks it once to make the call, and a model that ends twice with nothing gets a clear "no final answer" instead of an empty one. With `--json` or `--quiet`, a switch to another model now says why: on stderr, and in `fell_back_why` in the JSON.
 
 **v0.1.0-alpha.81** (2026-12-18): smaller calls. Rarely used tools (helpers, the web, images, brainstorm, patches, saving skills and tools) now wait in groups and are sent only once the model needs them, and the tools sent every time have shorter descriptions. Each call is about 42% smaller in a one-off run and 54% in a chat; on our benchmarks correctness is unchanged and input per task is about a third lower. `/tools` shows which groups are loaded. See [Tool groups](docs/tools.md#tool-groups).
 
@@ -286,6 +288,7 @@ Everything rak does, grouped by what it is for. The details are in the [docs](#d
 ### Works on real projects
 
 - **`code_map`** lists every source file with the functions, types and classes it defines and their lines, for 11 languages, so the agent reads only the lines it needs. On a big project it covers every folder and names those it had no room for.
+- **`search_files`** finds lines the way you'd use grep (`*.rs`, `a|b`, one file or a folder) and gives their numbers, so the agent goes straight to the right place.
 - **`todo`** keeps a numbered plan visible as it changes; the agent marks steps done with `[done: n]` in its reply. Finish with steps still open and rak sends the agent back once.
 - **`delegate`** hands a question to a read-only helper agent with a fresh context; only its answer comes back. Several run side by side. Give one `writes` (`["frontend"]`) and it becomes a [writing helper](docs/tools.md#writing-helpers) that edits and runs commands only in its own paths; each prints a one-line summary of files changed and commands run.
 - **Context that lasts.** Old tool output is set aside and readable by id; when that isn't enough the older conversation becomes a summary, with the task list kept word for word and the files to read again named.
