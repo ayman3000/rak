@@ -132,6 +132,91 @@ pub fn done_markers(text: &str) -> Vec<usize> {
     out
 }
 
+/// Text without its `[done: 2]` markers: they are for the task list, not for
+/// the person. Pure — unit-tested.
+pub fn without_markers(text: &str) -> String {
+    let mut filter = MarkerFilter::default();
+    let mut out = filter.push(text);
+    out.push_str(&filter.finish());
+    out
+}
+
+/// Takes the markers out of text that arrives in pieces. What may still turn
+/// out to be a marker is held back until that is known.
+#[derive(Default)]
+pub struct MarkerFilter {
+    held: String,
+    /// The last character let through.
+    last: Option<char>,
+    /// A marker was just taken out: the space around it goes too.
+    after: bool,
+}
+
+impl MarkerFilter {
+    pub fn push(&mut self, piece: &str) -> String {
+        let mut out = String::new();
+        for c in piece.chars() {
+            if self.held.is_empty() {
+                // A marker in backticks is text about markers.
+                if c == '[' && self.last != Some('`') {
+                    self.held.push(c);
+                } else {
+                    self.pass(c, &mut out);
+                }
+                continue;
+            }
+            self.held.push(c);
+            if c == ']' && !done_markers(&self.held).is_empty() {
+                self.held.clear();
+                self.after = true;
+            } else if !may_be_marker(&self.held) {
+                let held = std::mem::take(&mut self.held);
+                // The last character may itself open a marker: `[[done: 1]`.
+                let again = c == '[';
+                let upto = if again { held.len() - 1 } else { held.len() };
+                held[..upto].chars().for_each(|h| self.pass(h, &mut out));
+                if again {
+                    self.held.push(c);
+                }
+            }
+        }
+        out
+    }
+
+    /// The text ended: what was held back was not a marker.
+    pub fn finish(&mut self) -> String {
+        let mut out = String::new();
+        std::mem::take(&mut self.held).chars().for_each(|c| self.pass(c, &mut out));
+        out
+    }
+
+    fn pass(&mut self, c: char, out: &mut String) {
+        if self.after {
+            // Between words one space stays; a line that held only a marker goes.
+            let drop = match self.last {
+                None | Some('\n') => c == ' ' || c == '\n',
+                Some(' ') => c == ' ',
+                _ => false,
+            };
+            if drop {
+                return;
+            }
+            self.after = false;
+        }
+        self.last = Some(c);
+        out.push(c);
+    }
+}
+
+/// Whether text that starts with `[` can still become `[done: 1, 2]`.
+fn may_be_marker(held: &str) -> bool {
+    let inside = held[1..].trim_start().to_ascii_lowercase();
+    match inside.split_once(':') {
+        Some((word, numbers)) => word.trim_end() == "done" && numbers.chars().all(|c| c.is_ascii_digit() || c == ',' || c == ' '),
+        None => "done".starts_with(inside.trim_end()) && held.len() < 20,
+    }
+}
+
 /// Pure — unit-tested. The list as the model and the person see it.
 pub fn render(steps: &[Step]) -> String {
     let done = steps.iter().filter(|s| s.status == "done").count();
@@ -270,6 +355,29 @@ mod tests {
         assert_eq!(done_markers("[DONE:1, 3] and [Done : 4]"), [1, 3, 4]);
         assert_eq!(done_markers("[done:2,2]"), [2], "each number once");
         assert!(done_markers("done: 2, [don: 3], [done: x], [done:]").is_empty());
+    }
+
+    #[test]
+    fn markers_are_taken_out_of_what_the_person_reads() {
+        for (text, shown) in [
+            ("Joins work. [done: 3] The run passed.", "Joins work. The run passed."),
+            ("[done: 1] Reading.", "Reading."),
+            ("[done: 1]\n\nAll fixed.", "All fixed."),
+            ("Fixed.\n[DONE: 1, 2]\n- one", "Fixed.\n- one"),
+            ("One.[done: 1]\nTwo.", "One.\nTwo."),
+            ("a [link](x), [done: n], [x], xs[done], [[done: 1]", "a [link](x), [done: n], [x], xs[done], ["),
+            ("Write `[done: 1]` to tick it.", "Write `[done: 1]` to tick it."),
+            ("cut off [done: 1", "cut off [done: 1"),
+            ("مرحبا [done: 2] بك", "مرحبا بك"),
+            ("  let x = 1;\n    y", "  let x = 1;\n    y"),
+        ] {
+            assert_eq!(without_markers(text), shown);
+            // The same in one-character pieces, as streamed text can arrive.
+            let mut filter = MarkerFilter::default();
+            let mut out: String = text.chars().map(|c| filter.push(&c.to_string())).collect();
+            out.push_str(&filter.finish());
+            assert_eq!(out, shown, "in pieces");
+        }
     }
 
     #[test]

@@ -6,6 +6,7 @@ use crate::fallback::{self, Failure, Next};
 use crate::interrupt::Stop;
 use crate::provider::{Model, ModelError, Reply, Usage};
 use crate::text::grouped;
+use crate::tools::todo::{without_markers, MarkerFilter};
 use crate::tools::{definition, Image, Tool};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -891,12 +892,13 @@ impl Agent {
                     self.messages.push(json!({ "role": "user", "content": REVIEW_NOTE }));
                     continue;
                 }
-                return RunResult { outcome: Outcome::Done, answer: reply.content, turns: turn };
+                return RunResult { outcome: Outcome::Done, answer: self.shown_text(&reply.content), turns: turn };
             }
 
             self.messages.push(assistant_message(&reply));
             if !reply.content.trim().is_empty() {
-                (self.on_event)(&Event::Text(&reply.content));
+                let shown = self.shown_text(&reply.content);
+                (self.on_event)(&Event::Text(&shown));
             }
             let text_note = self.read_reply_text(&reply.content);
 
@@ -1136,7 +1138,21 @@ impl Agent {
             (self.on_event)(&Event::Calling);
             let result = if self.stream {
                 let on_event = &mut self.on_event;
-                self.model.chat_stream(&self.messages, definitions, &mut |piece| on_event(&Event::Delta(piece)))
+                // `[done: n]` is for the task list, not for the person.
+                let mut filter = self.reply_text.is_some().then(MarkerFilter::default);
+                let mut show = |piece: &str| {
+                    if !piece.is_empty() {
+                        on_event(&Event::Delta(piece));
+                    }
+                };
+                let result = self.model.chat_stream(&self.messages, definitions, &mut |piece| match &mut filter {
+                    Some(filter) => show(&filter.push(piece)),
+                    None => show(piece),
+                });
+                if let Some(filter) = &mut filter {
+                    show(&filter.finish());
+                }
+                result
             } else {
                 self.model.chat(&self.messages, definitions)
             };
@@ -1188,6 +1204,16 @@ impl Agent {
     /// and say so once per model. A step that added an image or trimmed is
     /// not judged (rak's estimate of what left or came is rough there): it
     /// starts a new baseline. Small steps add up until they can be judged.
+    /// A reply's text as the person reads it: without `[done: n]` when a task
+    /// list reads those. The conversation keeps them.
+    fn shown_text(&self, text: &str) -> String {
+        if self.reply_text.is_some() {
+            without_markers(text).trim_end().to_string()
+        } else {
+            text.to_string()
+        }
+    }
+
     /// Hands a reply's text to `reply_text`; shows what it ticked; returns its
     /// note for the model.
     fn read_reply_text(&mut self, text: &str) -> Option<String> {
@@ -1634,7 +1660,11 @@ pub fn system_prompt(cwd: &Path, read_only: bool, project_notes: Option<&str>) -
          as your first reads: each step a requirement of the request you can check. Keep thinking short; the plan \
          is where it goes. Mark steps done by writing [done: n] in your reply text as you go; when all are done and \
          checked, answer.\n\
-         After changing code, build or test it with run_shell when that makes sense.\n\
+         After changing code, build or test it with run_shell when that makes sense. While you work, run the tests \
+         nearest the change. Before you answer, if other code uses what you changed, run the project's full test \
+         suite once when it takes no more than a few minutes: the tests you think are related miss what you broke \
+         elsewhere. If you didn't run the full suite, say so in your answer. If a test fails for a reason your change \
+         didn't cause, name it in your answer and don't fix it.\n\
          Save steps: make independent tool calls together in one reply, and put related shell commands in one \
          run_shell call (a && b) instead of one call each.\n\
          Answer concisely; Markdown is fine (headings, bullets, code).\n\
@@ -1676,6 +1706,8 @@ mod tests {
         assert!(p.contains("never edit a file you haven't read"), "{p}");
         assert!(!p.contains("list and read files first"), "{p}");
         assert!(p.contains("[done: n]"), "{p}");
+        assert!(p.contains("If you didn't run the full suite, say so"), "{p}");
+        assert!(p.contains("name it in your answer and don't fix it"), "{p}");
     }
 
     use super::*;
@@ -2877,7 +2909,9 @@ mod tests {
                 shown.borrow_mut().push(n.to_string());
             }
         });
-        assert_eq!(s.agent.run("go").outcome, Outcome::Done);
+        let result = s.agent.run("go");
+        assert_eq!((result.outcome, result.answer.as_str()), (Outcome::Done, "Done."), "the marker is not shown");
+        assert_eq!(s.agent.messages.last().unwrap()["content"], "Done. [done: 2]", "the model still sees it");
         assert_eq!(*seen.borrow(), ["Reading it. [done: 1]", "Done. [done: 2]"], "both replies, the answer too");
         let sent = s.seen.borrow();
         let last_tool = sent[1].iter().rev().find(|m| m["role"] == "tool").unwrap();
@@ -3058,6 +3092,23 @@ mod tests {
         assert_eq!(s.agent.last_prompt_tokens, 10);
         s.agent.clear();
         assert_eq!(s.agent.messages.len(), 1);
+        let _ = std::fs::remove_dir_all(&s.dir);
+    }
+
+    #[test]
+    fn streamed_text_leaves_the_done_markers_out() {
+        let mut s = setup("stream-markers", vec![Ok(text("Fixed. [done: 1] Tests pass."))], 5);
+        s.agent.stream = true;
+        s.agent.reply_text = Some(Box::new(|_: &str| (vec![], None)));
+        let heard = Rc::new(RefCell::new(String::new()));
+        let sink = heard.clone();
+        s.agent.on_event(move |event| {
+            if let Event::Delta(piece) = event {
+                sink.borrow_mut().push_str(piece);
+            }
+        });
+        assert_eq!(s.agent.run("go").answer, "Fixed. Tests pass.");
+        assert_eq!(*heard.borrow(), "Fixed. Tests pass.");
         let _ = std::fs::remove_dir_all(&s.dir);
     }
 

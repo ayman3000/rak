@@ -136,10 +136,12 @@ The full walkthrough, every chat command and every option are in [docs/usage.md]
 
 ## What's new
 
-**v0.1.0-alpha.84** (2026-12-23): a fence around commands nobody is asked about (macOS). With `-y`, `/yes` or an "always" answer, commands can write only in the project, folders you add, temporary folders and download caches, so a wrong `rm -rf` can't reach the rest of your files. When it stops something, rak says so: `/add-dir PATH` allows a folder, `--no-fence` turns it off for a run, and `/settings` for good. Commands you approve yourself run as before. See [Safety](docs/safety.md).
+**v0.1.0-alpha.85** (2026-12-23): fewer hidden breakages. After changing code that other code uses, rak is told to run the project's full test suite before it says it's done, when that takes no more than a few minutes, and to say so when it didn't. A test that fails for a reason rak didn't cause is named, not fixed. The task list's `[done: 1]` marks no longer show in answers.
 
 <details>
 <summary><b>Earlier releases</b></summary>
+
+**v0.1.0-alpha.84** (2026-12-23): a fence around commands nobody is asked about (macOS). With `-y`, `/yes` or an "always" answer, commands can write only in the project, folders you add, temporary folders and download caches, so a wrong `rm -rf` can't reach the rest of your files. When it stops something, rak says so: `/add-dir PATH` allows a folder, `--no-fence` turns it off for a run, and `/settings` for good. Commands you approve yourself run as before. See [Safety](docs/safety.md).
 
 **v0.1.0-alpha.83** (2026-12-23): better search. `search_files` now understands `*.rs`, `src/**/*.ts` and `a|b`, can look inside one file, and shows each matching line with its number; when it finds nothing, it says how many files it checked. `read_file` numbers its lines. On two questions about rak's own code, models needed 4 to 7 calls instead of 18 to 38. Matching lines in `.env` files are not shown. See [Search that works like grep](docs/benchmarks.md#search-that-works-like-grep-2026-12-23).
 
@@ -321,6 +323,7 @@ Everything rak does, grouped by what it is for. The details are in the [docs](#d
 - **`apply_patch`** applies several changes to a file in one approved step, all or nothing; so does `edit_file` with an `edits` list.
 - **Existing tests are flagged.** When an edit changes a test that existed before the request, the model is reminded to fix its code, not the test, and you see `edited an existing test: PATH` ([Safety](docs/safety.md#existing-tests)).
 - **Every write is checked first** for broken syntax (JSON, Python, JavaScript, shell, Swift, Dart) and leaked patch text; a failing write leaves the file as it was.
+- **The full test suite before "done".** After changing code that other code uses, the agent is told to run all the project's tests when that is quick enough, to say so when it didn't, and to name failures it didn't cause instead of fixing them.
 - **The project's gate.** Put a test command under `## Gate` in `rak/rules.md` and a request that edited files isn't done until it has run.
 - **Long output keeps its end,** where a failing build prints its error.
 - **Interactive programs checked for real (opt-in).** With `--terminal-check`, `run_terminal` runs a full-screen or key-reading program in a real terminal, types keys and shows the screen; without it, rak says when such a program wasn't checked in one ([tools](docs/tools.md)).
