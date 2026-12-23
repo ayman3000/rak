@@ -136,10 +136,12 @@ The full walkthrough, every chat command and every option are in [docs/usage.md]
 
 ## What's new
 
-**v0.1.0-alpha.83** (2026-12-23): better search. `search_files` now understands `*.rs`, `src/**/*.ts` and `a|b`, can look inside one file, and shows each matching line with its number; when it finds nothing, it says how many files it checked. `read_file` numbers its lines. On two questions about rak's own code, models needed 4 to 7 calls instead of 18 to 38. Matching lines in `.env` files are not shown. See [Search that works like grep](docs/benchmarks.md#search-that-works-like-grep-2026-12-23).
+**v0.1.0-alpha.84** (2026-12-23): a fence around commands nobody is asked about (macOS). With `-y`, `/yes` or an "always" answer, commands can write only in the project, folders you add, temporary folders and download caches, so a wrong `rm -rf` can't reach the rest of your files. When it stops something, rak says so: `/add-dir PATH` allows a folder, `--no-fence` turns it off for a run, and `/settings` for good. Commands you approve yourself run as before. See [Safety](docs/safety.md).
 
 <details>
 <summary><b>Earlier releases</b></summary>
+
+**v0.1.0-alpha.83** (2026-12-23): better search. `search_files` now understands `*.rs`, `src/**/*.ts` and `a|b`, can look inside one file, and shows each matching line with its number; when it finds nothing, it says how many files it checked. `read_file` numbers its lines. On two questions about rak's own code, models needed 4 to 7 calls instead of 18 to 38. Matching lines in `.env` files are not shown. See [Search that works like grep](docs/benchmarks.md#search-that-works-like-grep-2026-12-23).
 
 **v0.1.0-alpha.82** (2026-12-19): fixes from testing. On a fresh install, a request typed at the first-run question ("Tell rak about yourself?") now runs instead of being lost. When a model writes a tool call as plain text instead of making it, rak asks it once to make the call, and a model that ends twice with nothing gets a clear "no final answer" instead of an empty one. With `--json` or `--quiet`, a switch to another model now says why: on stderr, and in `fell_back_why` in the JSON.
 
@@ -336,6 +338,7 @@ Everything rak does, grouped by what it is for. The details are in the [docs](#d
 - **Folder trust.** A cloned repository's own MCP servers, `.env`, skills and routines wait until you trust the folder.
 - **Keys stay with their provider.** Each provider gets only its own key, and key-file values never reach the commands the agent runs.
 - **`--read-only`, `--tools`, `/add-dir`, `--any-path`** decide exactly what the agent may touch.
+- **A fence around commands nobody is asked about** (macOS): with `-y` or `/yes`, commands write only in the project, folders you add, temporary folders and download caches, so a wrong `rm -rf` can't reach the rest of your files. `--no-fence` turns it off. See [Safety](docs/safety.md).
 - **`--check-only`** lets a reviewer run tests but not edit: on macOS the sandbox refuses writes to the project. Good for a [Talk](docs/talk.md#a-checker-that-cant-edit) checker.
 
 ### Extends and embeds

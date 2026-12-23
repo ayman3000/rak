@@ -1425,6 +1425,10 @@ pub fn run_command(s: &mut Session, line: &str) -> bool {
             }
             if s.auto.get() {
                 println!("{}", paint(color, Style::Yellow, "Auto-approve ON: edits and shell commands run without asking."));
+                let own = super::settings::own_key("RAK_FENCE");
+                if cfg!(target_os = "macos") && super::approval::fence_on(s.o.no_fence || s.o.any_path, own.as_deref()) {
+                    println!("{}", dim("Commands can write only in the project and the folders you add (/add-dir)."));
+                }
             } else {
                 println!("Auto-approve off: rak asks before edits and shell commands.");
             }

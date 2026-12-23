@@ -230,6 +230,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("RAK_SUGGEST", "0 stops a chat from guessing your next request in the prompt"),
     ("RAK_BASE_URL", "the default provider's address, if not its usual one"),
     ("RAK_ALLOW_HOURS", "hours a continued chat keeps what you allowed (default 24; 0: never)"),
+    ("RAK_FENCE", "0 lets commands that run without asking write outside the project (only from this file or the shell)"),
     ("RAK_UPDATE_CHECK", "0 stops a chat from looking for a newer release (every few hours, behind the prompt)"),
     ("RAK_TERMINAL_CHECK", "1 lets rak check interactive programs in a real terminal (run_terminal; off by default, costs more calls)"),
     ("RAK_BACKGROUND_HELPERS", "background helpers in a chat (on/off)"),
@@ -260,6 +261,7 @@ pub fn shows_value(name: &str) -> bool {
             | "RAK_SUGGEST"
             | "RAK_BASE_URL"
             | "RAK_ALLOW_HOURS"
+            | "RAK_FENCE"
             | "RAK_UPDATE_CHECK"
             | "RAK_TERMINAL_CHECK"
             | "RAK_BACKGROUND_HELPERS"
@@ -413,6 +415,13 @@ pub fn key(name: &str) -> Option<String> {
         Some(keys) => keys.get(name),
         None => std::env::var(name).ok().filter(|v| !v.is_empty()),
     }
+}
+
+/// A setting that a project's own .env may not decide: from this run, the
+/// environment or the person's own file only. An agent can write the
+/// project's .env, so it could otherwise loosen its own next run.
+pub fn own_key(name: &str) -> Option<String> {
+    key(name).filter(|_| key_rank(name) != Some(1))
 }
 
 /// Names given a value in the .env files, in the order they appear.

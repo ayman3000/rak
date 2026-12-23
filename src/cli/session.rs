@@ -1109,6 +1109,7 @@ pub fn run(mut o: Options) -> i32 {
         interactive,
         color: err_color,
         remote: remote.clone(),
+        no_fence: o.no_fence || o.any_path,
     };
     // Writing helpers get a clone: the same auto mode (-y, /yes) and the
     // same "always" answers (a, s, A), so in auto mode they are not asked either.

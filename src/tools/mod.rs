@@ -2,6 +2,7 @@
 //! which paths are allowed, and which files this run has already seen.
 
 pub mod chats;
+pub mod fence;
 pub mod fetch;
 pub mod fs;
 pub mod image;
@@ -102,6 +103,11 @@ pub trait Tool {
         self.needs_approval()
     }
     fn run(&self, args: &Value) -> ToolResult;
+    /// A call that ran without a person being asked (-y, /yes, "always"):
+    /// a tool that starts commands puts the fence around it (fence.rs).
+    fn run_unasked(&self, args: &Value) -> ToolResult {
+        self.run(args)
+    }
     /// True when several calls of this tool from one reply should go to
     /// `run_together` (delegate's helpers run in parallel).
     fn runs_together(&self) -> bool {

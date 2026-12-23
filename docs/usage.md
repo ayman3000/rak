@@ -146,11 +146,12 @@ Started without a task, rak opens a chat:
 | `--max-tokens N` | Longest reply to ask for. |
 | `--context N` | The model's context window. Default: what Anthropic or Ollama reports, otherwise 128000. |
 | `--no-stream` | Wait for each whole reply instead of showing it as it arrives. |
-| `-y`, `--yes` | Run every tool without asking. Use it only inside a container. One request with `-y` (an unattended run, as a benchmark or CI does it) keeps nothing for later sessions: no `remember`, skills, routines or journal, so it writes no files of its own into the project. |
+| `-y`, `--yes` | Run every tool without asking. On macOS its commands can write only in the project ([the fence](safety.md)); on Linux nothing limits them, so use it only inside a container. One request with `-y` (an unattended run, as a benchmark or CI does it) keeps nothing for later sessions: no `remember`, skills, routines or journal, so it writes no files of its own into the project. |
 | `--read-only` | No edits and no commands: read and report. |
 | `--check-only` | Like `--read-only`, but commands run in a macOS sandbox that can't write the project: tests run, edits fail. Falls back to `--read-only` with a warning where the sandbox can't be applied. See [Safety](safety.md). |
 | `--add-dir PATH` | Let file tools reach this folder too, besides the project (repeatable). In a chat: `/add-dir PATH`. |
-| `--any-path` | Let file tools reach outside the project folder. |
+| `--any-path` | Let file tools reach outside the project folder; no fence around commands either. |
+| `--no-fence` | Commands that run without asking may write anywhere (macOS; see [Safety](safety.md)). `RAK_FENCE=0` in `~/.config/rak/.env` does it for every run. |
 | `--no-mcp`, `--no-skills`, `--no-memory`, `--no-notes` | Leave out MCP servers, skills, memory notes, or the after-request notes update. |
 | `--no-suggest` | Don't guess the next request in a chat's prompt. |
 | `--talk`, `--name NAME`, `--role TEXT`, `--talk-limit N` | [Talk mode](talk.md): this session joins the folder's room, where several rak sessions message each other. Any of the four turns it on. `--role builder` and `--role reviewer` give the agent that job. |

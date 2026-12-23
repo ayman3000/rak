@@ -27,7 +27,8 @@ OPTIONS (the ones you will use first; the rest are under MORE)
                           or a provider somewhere else            [env RAK_BASE_URL]
       --context N         the model's context window in tokens
                           default: what a local server says it runs, else 128000
-  -y, --yes               run every tool without asking
+  -y, --yes               run every tool without asking (on macOS commands can then
+                          write only in the project; see --no-fence)
       --read-only         no edits and no commands: read and report
   -c, --continue          continue this folder's last chat (chats are saved
                           after every request; /resume lists them)
@@ -83,9 +84,13 @@ KEYS (run `rak keys` to create the key file from a template)
 BEHAVIOUR
       --check-only        read-only, plus run_shell for tests and builds; on macOS the
                           sandbox refuses any write to the project (elsewhere: read-only)
-      --add-dir PATH      let file tools reach this folder too (repeatable); in a chat,
-                          /add-dir PATH does the same
-      --any-path          let file tools reach outside the project folder
+      --add-dir PATH      let file tools and fenced commands reach this folder too
+                          (repeatable); in a chat, /add-dir PATH does the same
+      --any-path          let file tools reach outside the project folder; no fence either
+      --no-fence          commands that run without asking (-y, /yes, always) may write
+                          anywhere. Otherwise, on macOS, they write only in the project,
+                          added folders, temporary folders and download caches
+                                                        [env RAK_FENCE=0]
       --no-mcp            don't connect the MCP servers for this run
       --no-skills         no skills for this run, built-in ones included
       --trust             use this folder's own .rak/ and .env settings this run, as if
@@ -176,6 +181,8 @@ pub struct Options {
     /// writes to the project. Always set together with `read_only`.
     pub check_only: bool,
     pub any_path: bool,
+    /// Commands that run without asking may write anywhere.
+    pub no_fence: bool,
     /// Folders the file tools may reach besides the project (--add-dir).
     pub add_dirs: Vec<String>,
     pub no_mcp: bool,
@@ -287,6 +294,7 @@ pub fn parse_args(args: Vec<String>) -> Options {
         read_only: false,
         check_only: false,
         any_path: false,
+        no_fence: false,
         add_dirs: Vec::new(),
         no_mcp: false,
         no_skills: false,
@@ -361,6 +369,7 @@ pub fn parse_args(args: Vec<String>) -> Options {
             "--read-only" => o.read_only = true,
             "--check-only" => (o.read_only, o.check_only) = (true, true),
             "--any-path" => o.any_path = true,
+            "--no-fence" => o.no_fence = true,
             "--add-dir" => o.add_dirs.push(value("--add-dir")),
             "--no-mcp" => o.no_mcp = true,
             "--no-skills" => o.no_skills = true,

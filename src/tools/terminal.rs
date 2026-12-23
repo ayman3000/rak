@@ -187,16 +187,16 @@ pub fn run_in_pty(
     command: &str,
     cwd: &Path,
     steps: &[Step],
-    rows: u16,
-    cols: u16,
+    (rows, cols): (u16, u16),
     timeout: Duration,
     stopped: &dyn Fn() -> bool,
+    fence: Option<&str>,
 ) -> Result<Run, String> {
     use std::fs::File;
     use std::io::{ErrorKind, Read, Write};
     use std::os::fd::{AsRawFd, OwnedFd};
     use std::os::unix::process::{CommandExt, ExitStatusExt};
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
 
@@ -209,7 +209,7 @@ pub fn run_in_pty(
         libc::fcntl(fd, libc::F_SETFL, libc::fcntl(fd, libc::F_GETFL) | libc::O_NONBLOCK);
     }
     let io = |fd: &OwnedFd| fd.try_clone().map(Stdio::from).map_err(|e| format!("Could not open a terminal: {e}"));
-    let mut cmd = Command::new(super::shell::shell_program());
+    let mut cmd = super::fence::command(super::shell::shell_program(), fence);
     cmd.arg("-c")
         .arg(command)
         .current_dir(cwd)
@@ -456,6 +456,17 @@ impl Tool for RunTerminal {
     }
 
     fn run(&self, args: &Value) -> ToolResult {
+        self.run_with(args, None)
+    }
+
+    fn run_unasked(&self, args: &Value) -> ToolResult {
+        let profile = super::fence::for_command(&self.ctx);
+        super::fence::note(self.run_with(args, profile.as_deref()), profile.is_some())
+    }
+}
+
+impl RunTerminal {
+    fn run_with(&self, args: &Value, fence: Option<&str>) -> ToolResult {
         let Some(command) = str_arg(args, "command").map(str::trim).filter(|s| !s.is_empty()) else {
             return ToolResult::err("run_terminal requires a non-empty `command`.");
         };
@@ -469,10 +480,18 @@ impl Tool for RunTerminal {
         self.ctx.undo.lock().unwrap().command_ran();
         let stop = self.ctx.stop.clone();
         #[cfg(unix)]
-        let run = run_in_pty(command, &self.ctx.cwd, &parse_keys(&keys), dim("rows", 24), dim("cols", 80), timeout, &|| stop.requested());
+        let run = run_in_pty(
+            command,
+            &self.ctx.cwd,
+            &parse_keys(&keys),
+            (dim("rows", 24), dim("cols", 80)),
+            timeout,
+            &|| stop.requested(),
+            fence,
+        );
         #[cfg(not(unix))]
         let run: Result<Run, String> = {
-            let _ = (keys, timeout, stop);
+            let _ = (keys, timeout, stop, fence);
             Err("run_terminal works on Linux and macOS only.".to_string())
         };
         let run = match run {
@@ -577,7 +596,7 @@ mod tests {
     #[cfg(unix)]
     fn run(command: &str, list: &[&str], timeout: u64) -> Run {
         let dir = std::env::temp_dir();
-        run_in_pty(command, &dir, &keys(list), 24, 80, Duration::from_secs(timeout), &|| false).unwrap()
+        run_in_pty(command, &dir, &keys(list), (24, 80), Duration::from_secs(timeout), &|| false, None).unwrap()
     }
 
     // A menu in plain sh: draws two items, moves the marker on "j", quits on "q".
@@ -621,6 +640,20 @@ mod tests {
         let r = run("echo waiting; sleep 30", &["x"], 10);
         assert!(matches!(r.ended, Ended::KilledAfterKeys));
         assert!(r.final_screen.contains("waiting"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_terminal_program_nobody_was_asked_about_is_fenced() {
+        if !crate::tools::fence::works() {
+            return; // already inside a sandbox
+        }
+        let tool = RunTerminal::new(crate::tools::Ctx::new(&crate::tools::testing::temp_dir("term-fence"), false));
+        let target = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(format!(".rak-fence-term-{}", std::process::id()));
+        let r = tool.run_unasked(&json!({ "command": format!("touch in.txt && touch '{}'", target.display()) }));
+        let written = std::fs::remove_file(&target).is_ok();
+        assert!(!written && r.text.contains(crate::tools::fence::STOPPED), "{}", r.text);
+        assert!(tool.ctx.cwd.join("in.txt").exists());
     }
 
     #[cfg(unix)]

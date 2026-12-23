@@ -31,6 +31,8 @@ cargo test
 cargo build --release
 ```
 
+When rak works on rak itself with `-y` on macOS, three sandbox tests in `src/tools/shell.rs` fail inside the fence, since macOS refuses a sandbox inside a sandbox: run it with `--no-fence`, or ignore those three.
+
 ## How the code is laid out
 
 The code is in two layers: a library that knows nothing about terminals, and the `rak` command on top of it. Dependencies only point down; nothing in the library uses `cli`.

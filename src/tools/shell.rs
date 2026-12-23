@@ -7,6 +7,7 @@
 //! as long as it lives, and waiting for that would hold the agent until the
 //! timeout and then kill the server it had just started.
 
+use super::fence::{self, SANDBOX};
 use super::{bool_arg, int_arg, str_arg, Ctx, Tool, ToolResult};
 use serde_json::{json, Value};
 use std::io::Read;
@@ -133,6 +134,19 @@ impl Tool for RunShell {
         true
     }
     fn run(&self, args: &Value) -> ToolResult {
+        self.run_with(args, None)
+    }
+    fn run_unasked(&self, args: &Value) -> ToolResult {
+        let fenced = fence::works();
+        let writable = fenced.then(|| fence::writable(&self.ctx));
+        fence::note(self.run_with(args, writable.as_deref()), fenced)
+    }
+}
+
+impl RunShell {
+    /// `writable`: the only folders the command may write (the fence), or
+    /// None when a person said yes to it.
+    fn run_with(&self, args: &Value, writable: Option<&[PathBuf]>) -> ToolResult {
         let Some(command) = str_arg(args, "command").map(str::trim).filter(|s| !s.is_empty()) else {
             return ToolResult::err("run_shell requires a non-empty `command`.");
         };
@@ -149,7 +163,9 @@ impl Tool for RunShell {
         }
         if self.guarded {
             let open = self.ctx.write_limit.clone().unwrap_or_default();
-            let mut cmd = guarded_command(command, &cwd, &self.locked(), &open);
+            let locked = self.locked();
+            let profile = fence::profile(writable, &fence::never(&self.ctx), &locked, &open);
+            let mut cmd = guarded_command(command, &cwd, &locked, &profile);
             return if bool_arg(args, "background").unwrap_or_else(|| looks_like_long_lived_server(command)) {
                 ToolResult::err("Check-only mode runs commands to completion; background servers are not available.")
             } else {
@@ -158,10 +174,12 @@ impl Tool for RunShell {
             };
         }
         let background = bool_arg(args, "background").unwrap_or_else(|| looks_like_long_lived_server(command));
+        let profile = writable.map(|w| fence::profile(Some(w), &fence::never(&self.ctx), &[], &[]));
+        let cmd = shell_command(command, &cwd, profile.as_deref());
         if background {
-            self.run_background(command, &cwd)
+            self.run_background(command, cmd)
         } else {
-            self.run_foreground(command, &cwd, effective_timeout(int_arg(args, "timeout_seconds"), self.default_timeout))
+            self.run_foreground(cmd, effective_timeout(int_arg(args, "timeout_seconds"), self.default_timeout))
         }
     }
 }
@@ -212,17 +230,18 @@ pub(crate) fn shell_program() -> &'static str {
     ["/bin/bash", "/usr/bin/bash"].into_iter().find(|p| Path::new(p).exists()).unwrap_or("/bin/sh")
 }
 
-fn shell_command(command: &str, cwd: &Path) -> Command {
+fn shell_command(command: &str, cwd: &Path, profile: Option<&str>) -> Command {
     #[cfg(unix)]
     let mut cmd = {
         use std::os::unix::process::CommandExt;
-        let mut cmd = Command::new(shell_program());
+        let mut cmd = fence::command(shell_program(), profile);
         cmd.arg("-c").arg(command);
         cmd.process_group(0); // its own group, so the whole tree can be killed
         cmd
     };
     #[cfg(not(unix))]
     let mut cmd = {
+        let _ = profile; // no fence here yet
         let mut cmd = Command::new("cmd");
         cmd.arg("/C").arg(command);
         cmd
@@ -231,33 +250,12 @@ fn shell_command(command: &str, cwd: &Path) -> Command {
     cmd
 }
 
-const SANDBOX: &str = "/usr/bin/sandbox-exec";
-
-/// The sandbox profile for a guarded command: everything allowed except
-/// writing inside `locked`.
-pub fn guard_profile(locked: &[PathBuf]) -> String {
-    lane_profile(locked, &[])
-}
-
-/// Like `guard_profile`, but writes inside `open` are allowed again (a
-/// writing helper's lane). Later rules win in a sandbox profile.
-pub fn lane_profile(locked: &[PathBuf], open: &[PathBuf]) -> String {
-    let quote = |p: &Path| p.display().to_string().replace('\\', "\\\\").replace('"', "\\\"");
-    let paths: Vec<String> = locked.iter().map(|p| format!("(subpath \"{}\")", quote(p))).collect();
-    let mut profile = format!("(version 1)\n(allow default)\n(deny file-write* {})\n", paths.join(" "));
-    if !open.is_empty() {
-        let open: Vec<String> = open.iter().map(|p| format!("(subpath \"{}\")", quote(p))).collect();
-        profile.push_str(&format!("(allow file-write* {})\n", open.join(" ")));
-    }
-    profile
-}
-
 /// Whether sandbox-exec exists and can apply the guard here.
 pub fn sandbox_works(locked: &[PathBuf]) -> bool {
     Path::new(SANDBOX).exists()
         && Command::new(SANDBOX)
             .arg("-p")
-            .arg(guard_profile(locked))
+            .arg(fence::profile(None, &[], locked, &[]))
             .arg("/usr/bin/true")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -269,10 +267,10 @@ pub fn sandbox_works(locked: &[PathBuf]) -> bool {
 /// `command` under sandbox-exec, in its own process group like any other.
 /// Cargo's build folder usually sits inside the project, so it is moved to a
 /// temporary one unless the person set it already.
-fn guarded_command(command: &str, cwd: &Path, locked: &[PathBuf], open: &[PathBuf]) -> Command {
-    let mut cmd = Command::new(SANDBOX);
+fn guarded_command(command: &str, cwd: &Path, locked: &[PathBuf], profile: &str) -> Command {
     let shell = ["/bin/bash", "/usr/bin/bash"].into_iter().find(|p| Path::new(p).exists()).unwrap_or("/bin/sh");
-    cmd.arg("-p").arg(lane_profile(locked, open)).arg(shell).arg("-c").arg(command);
+    let mut cmd = fence::command(shell, Some(profile));
+    cmd.arg("-c").arg(command);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -311,8 +309,8 @@ fn exit_code(status: ExitStatus) -> i32 {
 }
 
 impl RunShell {
-    fn run_foreground(&self, command: &str, cwd: &Path, timeout: Duration) -> ToolResult {
-        let result = self.run_command(&mut shell_command(command, cwd), timeout);
+    fn run_foreground(&self, mut cmd: Command, timeout: Duration) -> ToolResult {
+        let result = self.run_command(&mut cmd, timeout);
         self.terminal_note(result)
     }
 
@@ -422,7 +420,7 @@ impl RunShell {
     /// Start a long-lived command with its output going to a log file (a full
     /// pipe can then never block the server), watch it briefly, and return
     /// with its pid and the log's path, leaving it running.
-    fn run_background(&self, command: &str, cwd: &Path) -> ToolResult {
+    fn run_background(&self, command: &str, mut cmd: Command) -> ToolResult {
         static NEXT_LOG: AtomicU32 = AtomicU32::new(0);
         let log_path: PathBuf =
             self.log_dir.join(format!("run_shell-{}-{}.log", std::process::id(), NEXT_LOG.fetch_add(1, Ordering::SeqCst)));
@@ -430,7 +428,6 @@ impl RunShell {
             Ok(pair) => pair,
             Err(e) => return ToolResult::err(format!("Failed to open background log file: {e}")),
         };
-        let mut cmd = shell_command(command, cwd);
         cmd.stdout(log.0).stderr(log.1);
         let mut child = match cmd.spawn() {
             Ok(c) => c,
@@ -743,6 +740,54 @@ mod tests {
         assert!(!s.run(&json!({ "command": "npm start" })).ok, "no background servers");
     }
 
+    /// A path in the home folder, outside every place the fence leaves open.
+    #[cfg(target_os = "macos")]
+    fn outside(label: &str) -> PathBuf {
+        PathBuf::from(std::env::var("HOME").unwrap()).join(format!(".rak-fence-{label}-{}", std::process::id()))
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_command_nobody_was_asked_about_writes_only_in_the_project() {
+        if !fence::works() {
+            return; // already inside a sandbox
+        }
+        let s = shell("fence");
+        let target = outside("shell");
+        let command = format!(
+            "echo in > in.txt; echo x > \"$TMPDIR/rak-fence-$$\" && rm \"$TMPDIR/rak-fence-$$\" && echo temp-ok; echo x > '{}'",
+            target.display()
+        );
+        let r = s.run_unasked(&json!({ "command": command }));
+        let written = std::fs::remove_file(&target).is_ok();
+        assert!(!written, "the fence let a write out");
+        assert!(r.text.contains("temp-ok") && r.text.contains(fence::STOPPED), "{}", r.text);
+        assert_eq!(std::fs::read_to_string(s.ctx.cwd.join("in.txt")).unwrap(), "in\n");
+
+        // The same for a command left running in the background.
+        let r = s.run_unasked(&json!({ "command": format!("echo x > '{}'", target.display()), "background": true }));
+        assert!(std::fs::remove_file(&target).is_err() && r.text.contains(fence::STOPPED), "{}", r.text);
+
+        // A command a person said yes to is not fenced.
+        assert!(s.run(&json!({ "command": format!("echo x > '{}'", target.display()) })).ok);
+        assert!(std::fs::remove_file(&target).is_ok(), "an approved command was fenced");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_fenced_helper_keeps_to_its_lane_and_to_the_project() {
+        if !fence::works() {
+            return;
+        }
+        let dir = temp_dir("fence-lane");
+        std::fs::create_dir_all(dir.join("lane")).unwrap();
+        let s = RunShell::for_lane(Ctx::new(&dir, false).limited_to(&["lane".to_string()])).unwrap();
+        let target = outside("lane");
+        let r = s.run_unasked(&json!({ "command": format!("echo a > lane/a; echo b > b; echo c > '{}'", target.display()) }));
+        assert!(std::fs::remove_file(&target).is_err(), "{}", r.text);
+        assert!(dir.join("lane/a").exists() && !dir.join("b").exists(), "{}", r.text);
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn the_sandbox_probe_succeeds_outside_another_sandbox() {
@@ -751,7 +796,7 @@ mod tests {
 
     #[test]
     fn the_guard_profile_locks_each_folder_and_quotes_paths() {
-        let p = guard_profile(&[PathBuf::from("/a b/proj"), PathBuf::from("/x\"y")]);
+        let p = fence::profile(None, &[], &[PathBuf::from("/a b/proj"), PathBuf::from("/x\"y")], &[]);
         assert!(p.contains("(allow default)"));
         assert!(p.contains("(deny file-write* (subpath \"/a b/proj\") (subpath \"/x\\\"y\"))"), "{p}");
     }

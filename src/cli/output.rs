@@ -300,6 +300,9 @@ pub fn reporter(log: Log, ui: Rc<RefCell<Ui>>, explain: impl Fn(&str) -> String)
                     if let Some(shown) = edited_test_line(name, *ok, text) {
                         ui.progress(Some(Style::Yellow), &fit(&shown));
                     }
+                    if let Some(shown) = fence_line(name, text) {
+                        ui.progress(Some(Style::Yellow), &fit(shown));
+                    }
                 }
             }
             Event::Note(note) => {
@@ -337,6 +340,23 @@ fn edited_test_line(name: &str, ok: bool, text: &str) -> Option<String> {
         return None;
     }
     edited_test(text).map(|path| format!("  edited an existing test: {path}"))
+}
+
+/// The line shown when the fence may have stopped a command's write, or when
+/// there is no fence to stop one: only for the tools that run commands, whose
+/// result ends with rak's own note.
+fn fence_line(name: &str, text: &str) -> Option<&'static str> {
+    if !matches!(name, "run_shell" | "run_terminal") {
+        return None;
+    }
+    let last = text.lines().last()?;
+    if last.starts_with(rak::tools::fence::STOPPED) {
+        Some("  the fence may have stopped a write (/add-dir PATH or --no-fence allows it)")
+    } else if last.starts_with(rak::tools::fence::MISSING) {
+        Some("  no fence here: commands nobody is asked about can write anywhere")
+    } else {
+        None
+    }
 }
 
 /// The start of what `read_file` gave, without the line numbers that are there
@@ -390,6 +410,15 @@ mod tests {
     fn a_line_with_the_phrase_but_not_the_note_prefix_is_not_a_note() {
         let text = format!("fn x() {{ \"tests/a.py {}\" }}", rak::tools::EXISTING_TEST_NOTE);
         assert_eq!(edited_test(&text), None);
+    }
+
+    #[test]
+    fn a_stopped_write_is_shown_only_for_a_command_and_only_from_raks_own_note() {
+        let text = format!("exit 1\nrm: Operation not permitted\n{} …)", rak::tools::fence::STOPPED);
+        assert!(fence_line("run_shell", &text).unwrap().contains("--no-fence"));
+        assert_eq!(fence_line("read_file", &text), None);
+        assert_eq!(fence_line("run_shell", &format!("{text}\nmore")), None);
+        assert!(fence_line("run_terminal", &format!("exit 0\n{} …)", rak::tools::fence::MISSING)).unwrap().contains("no fence here"));
     }
 
     #[test]

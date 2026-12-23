@@ -343,6 +343,9 @@ pub struct Prompter {
     /// The phone, while this chat is attached (`/remote`): questions go
     /// there too, and the first answer counts.
     pub remote: Rc<RefCell<Option<std::sync::Arc<super::remote::Link>>>>,
+    /// --no-fence or --any-path: commands nobody is asked about run with no
+    /// fence. RAK_FENCE is read at each call, so /settings counts at once.
+    pub no_fence: bool,
 }
 
 /// Pure — unit-tested. What the phone shows for a question: a title, and
@@ -410,6 +413,12 @@ fn listen(p: &Prompter, link: Option<&super::remote::Link>, question: u64, until
     }
 }
 
+/// Pure — unit-tested. Whether commands that run without asking are fenced:
+/// yes, unless this run or `RAK_FENCE` says no.
+pub fn fence_on(no_fence: bool, setting: Option<&str>) -> bool {
+    !no_fence && !setting.is_some_and(|v| matches!(v.trim().to_lowercase().as_str(), "0" | "off" | "no" | "false"))
+}
+
 /// The approval step for the agent: remembers the "always" answers for the
 /// rest of the session.
 pub fn prompter(p: Prompter) -> impl FnMut(&str, &Value) -> Approval {
@@ -420,7 +429,7 @@ pub fn prompter(p: Prompter) -> impl FnMut(&str, &Value) -> Approval {
             granted.everything || granted.tools.contains(name) || server.as_ref().is_some_and(|s| granted.servers.contains(s))
         };
         if p.auto.get() || allowed {
-            return Approval::Yes;
+            return if fence_on(p.no_fence, super::settings::own_key("RAK_FENCE").as_deref()) { Approval::Unasked } else { Approval::Yes };
         }
         p.ui.borrow_mut().end_line();
         let link = p.remote.borrow().clone().filter(|link| link.live());
@@ -761,6 +770,7 @@ mod tests {
             interactive: false,
             color: false,
             remote: Default::default(),
+            no_fence: false,
         };
         let mut helper = prompter(main.clone());
         let args = json!({ "path": "a.txt" });
@@ -768,12 +778,20 @@ mod tests {
 
         // /yes in the chat turns auto mode on: the helper is not asked.
         main.auto.set(true);
-        assert_eq!(helper("write", &args), Approval::Yes);
+        assert_eq!(helper("write", &args), Approval::Unasked);
+        assert_eq!(prompter(Prompter { no_fence: true, ..main.clone() })("write", &args), Approval::Yes);
         main.auto.set(false);
         assert_eq!(helper("write", &args), Approval::No);
 
         // An A answered for the main agent counts for the helper.
         main.granted.borrow_mut().everything = true;
-        assert_eq!(helper("write", &args), Approval::Yes);
+        assert_eq!(helper("write", &args), Approval::Unasked);
+    }
+
+    #[test]
+    fn the_fence_is_on_unless_told_otherwise() {
+        assert!(fence_on(false, None) && fence_on(false, Some("1")) && fence_on(false, Some("on")));
+        assert!(!fence_on(true, None) && !fence_on(true, Some("1")));
+        assert!(!fence_on(false, Some("0")) && !fence_on(false, Some(" Off ")));
     }
 }

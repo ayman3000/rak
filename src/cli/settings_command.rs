@@ -127,6 +127,14 @@ pub const SETTINGS: &[Setting] = &[
         kind: Kind::Number { presets: &["0", "1", "8", "24", "72"], unit: "hours" },
     },
     Setting {
+        name: "RAK_FENCE",
+        label: "Fence",
+        about: "commands that run without asking write only in the project (macOS)",
+        default: "on",
+        now: true,
+        kind: Kind::OnOff,
+    },
+    Setting {
         name: "RAK_VISION_PROVIDER",
         label: "Image reader: provider",
         about: "whose model reads images for one that can't",

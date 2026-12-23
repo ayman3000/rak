@@ -22,7 +22,11 @@ pub struct Config {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Approval {
+    /// A person said yes to this call.
     Yes,
+    /// Allowed without asking (-y, /yes, an "always" answer): commands run
+    /// inside the fence (tools/fence.rs).
+    Unasked,
     No,
 }
 
@@ -1341,13 +1345,14 @@ impl Agent {
         self.tool_calls += 1;
         (self.on_event)(&Event::ToolStarted { name, args: &args });
 
-        if tool.needs_approval_for(&args) && (self.approve)(name, &args) == Approval::No {
+        let approval = if tool.needs_approval_for(&args) { (self.approve)(name, &args) } else { Approval::Yes };
+        if approval == Approval::No {
             *refused = Some(name.to_string());
             (self.on_event)(&Event::ToolFinished { name, ok: false, denied: true, text: &self.refusal_note, millis: 0 });
             return (false, self.refusal_note.clone(), None);
         }
         let started = Instant::now();
-        let result = tool.run(&args);
+        let result = if approval == Approval::Unasked { tool.run_unasked(&args) } else { tool.run(&args) };
         let changes = matches!(name, "write_file" | "edit_file" | "apply_patch");
         if (changes && result.ok) || name == "run_shell" {
             self.acted = true;
