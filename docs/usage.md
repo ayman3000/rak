@@ -159,7 +159,7 @@ Started without a task, rak opens a chat:
 | `--tools LIST` | Only these tools, comma-separated (`--tools read_file,search_files,code_map`); MCP tools by their `server__tool` name. `--tools none` sends no tools at all: for a model that can't call tools, or a plain question for less (a one-word question measured 2,232 input tokens with every tool and 256 with none, kimi-k2.6:cloud). A name that matches no tool is said at the start. The list holds for helper agents too: a tool left out is not reachable through `delegate`. |
 | `-c`, `--continue` | Continue this folder's last chat (`rak -c "and now the tests"`). |
 | `-C`, `--cwd DIR` | The project folder. |
-| `--max-turns N` | Model calls allowed per request. Default: 30 in a chat (where you can say "go on"), no limit for one request; `0` for no limit. |
+| `--max-turns N` | Model calls allowed per request. Default: 30 in a chat, moving on while plan steps are being finished, up to 210 (where you can say "go on"); no limit for one request; `0` for no limit. |
 | `--helper-budget N` | Input tokens one `delegate` helper may spend. Default 200000; `0` for no cap. |
 | `--helper-provider P`, `--helper-model M` | The model `delegate`'s helpers use (see [A model for helpers](tools.md#a-model-for-helpers)). Default: `RAK_HELPER_PROVIDER` and `RAK_HELPER_MODEL`; none: the chat's model. |
 | `--time-limit SECS` | The time this run has, counted from start. The task tells the model, and it is warned at 70% and 90% to finish the essential work and save its outputs. For benchmarks and CI jobs with a timeout. |

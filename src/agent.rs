@@ -31,6 +31,21 @@ pub enum Approval {
     No,
 }
 
+/// How often a request whose plan moves may reach its turn limit in all:
+/// 210 model calls in a chat. Then the person is asked.
+const MAX_SPANS: usize = 7;
+
+/// Where the task list stands (`Agent::plan_progress`).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Progress {
+    /// Steps finished so far, over every plan of the conversation: it only grows.
+    pub finished: usize,
+    /// Steps of the current plan that are not done.
+    pub open: usize,
+}
+
+pub type PlanProgress = Box<dyn Fn() -> Progress>;
+
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
     Done,
@@ -284,6 +299,10 @@ pub struct Agent {
     pub finish_check: Option<FinishCheck>,
     /// Sees each reply's text (the task list reads `[done: n]` markers here).
     pub reply_text: Option<ReplyTextHook>,
+    /// How far the task list is. With it, a request that reaches its turn
+    /// limit goes on while steps are being finished and some are open (a
+    /// chat). None: the limit is the limit.
+    pub plan_progress: Option<PlanProgress>,
     /// The live task list, kept by a summary in place of the stale tool result.
     pub task_list_now: Option<TaskListNow>,
     /// Asked for another model when the one in use fails (rak builds it from
@@ -351,6 +370,7 @@ impl Agent {
             refusal_note: REFUSAL_NOTE.to_string(),
             finish_check: None,
             reply_text: None,
+            plan_progress: None,
             task_list_now: None,
             fallback: None,
             input_budget: None,
@@ -731,8 +751,11 @@ impl Agent {
         self.messages.push(json!({ "role": "user", "content": content }));
         let mut time_warned = 0.0;
         let mut definitions = self.definitions();
-        let limited = self.config.max_turns != usize::MAX;
-        let nudge_at = (limited && self.config.max_turns >= 10).then(|| self.config.max_turns / 5 * 4);
+        let span = self.config.max_turns;
+        let mut limit = span;
+        let limited = span != usize::MAX;
+        // Steps finished when the current span of turns began.
+        let mut finished_before = self.plan_progress.as_ref().map_or(0, |progress| progress().finished);
         let input_at_start = self.usage.input;
         let mut budget_warned = false;
         let mut repeated: (String, usize) = (String::new(), 0);
@@ -757,7 +780,15 @@ impl Agent {
             |window: usize, definitions_size: usize| window.saturating_mul(CHARS_PER_TOKEN).saturating_sub(definitions_size).max(1);
         let mut budget: usize;
 
-        for turn in 1..=self.config.max_turns {
+        let mut turn = 0;
+        loop {
+            if turn >= limit {
+                let Some(finished) = self.goes_on(finished_before).filter(|_| limit < span.saturating_mul(MAX_SPANS)) else { break };
+                finished_before = finished;
+                limit += span;
+                (self.on_event)(&Event::Note(&format!("{turn} model calls so far and the plan is moving: carrying on")));
+            }
+            turn += 1;
             budget = budget_for(self.config.context_window, definitions_size);
             self.fit(budget);
             // The first output kept aside brings the tools that read it back.
@@ -835,7 +866,7 @@ impl Agent {
                 }
                 // A tool's arguments written as text (seen on gpt-oss): nothing
                 // ran. Asked once to make the call.
-                if text_calls == 0 && turn < self.config.max_turns && text_tool_call(&reply.content, &definitions) {
+                if text_calls == 0 && turn < limit && text_tool_call(&reply.content, &definitions) {
                     text_calls += 1;
                     (self.on_event)(&Event::Note("the reply was a tool call written as text: asked to make the call"));
                     self.messages.push(json!({ "role": "assistant", "content": reply.content }));
@@ -854,7 +885,7 @@ impl Agent {
                 // The step before this answer had a tool error: models often
                 // answer "done" right after an edit that did not apply. Asked
                 // once per failed step to fix it or say so.
-                if !failed.is_empty() && repairs < MAX_REPAIRS && turn < self.config.max_turns {
+                if !failed.is_empty() && repairs < MAX_REPAIRS && turn < limit {
                     repairs += 1;
                     (self.on_event)(&Event::Note("a tool failed just before this answer: asked to fix it or say so"));
                     self.messages.push(json!({ "role": "user", "content": repair_note(&failed) }));
@@ -864,7 +895,7 @@ impl Agent {
                 // The project's gate has not run since the last edit (Naseem's
                 // rule): sent back to run it, twice at most.
                 if let Some(note) = self.gate.as_ref().filter(|g| !g.missing().is_empty()).map(|g| g.note()) {
-                    if gate_asks < 2 && turn < self.config.max_turns {
+                    if gate_asks < 2 && turn < limit {
                         gate_asks += 1;
                         (self.on_event)(&Event::Note("the project's gate has not run since the last edit: asked to run it"));
                         self.messages.push(json!({ "role": "user", "content": note }));
@@ -886,7 +917,7 @@ impl Agent {
                 // the request and its docs: a model's own tests check only its
                 // own reading. Skipped with little time or turns left.
                 let time_left = self.time_limit.is_none_or(|(start, limit)| start.elapsed() < limit.mul_f64(0.85));
-                if self.review && self.acted && !reviewed && time_left && turn < self.config.max_turns {
+                if self.review && self.acted && !reviewed && time_left && turn < limit {
                     reviewed = true;
                     (self.on_event)(&Event::Note("reviewing the work against the request before finishing"));
                     self.messages.push(json!({ "role": "user", "content": REVIEW_NOTE }));
@@ -1016,19 +1047,39 @@ impl Agent {
                 (self.on_event)(&Event::Note("time is running out: told the model"));
                 self.messages.push(json!({ "role": "user", "content": note }));
             }
-            if nudge_at == Some(turn) {
-                self.messages.push(json!({ "role": "user", "content": format!(
-                    "[progress note] You have used {turn} of {} turns. Finish the essential work now and \
-                     leave time to give your summary.", self.config.max_turns) }));
+            // Near the limit. Not said while the plan moves: the request will go on.
+            if limited && span >= 10 && turn == limit - span + span / 5 * 4 && self.goes_on(finished_before).is_none() {
+                let open = self.plan_progress.as_ref().map_or(0, |progress| progress().open);
+                let note = if open > 0 {
+                    format!(
+                        "[progress note] {turn} model calls used, and no step of your plan was marked done in the last {}. \
+                         Mark the steps that are finished with [done: n]; the work goes on past {limit} calls only \
+                         while steps are being finished.",
+                        span / 5 * 4
+                    )
+                } else {
+                    format!(
+                        "[progress note] You have used {turn} of {limit} turns. Finish the essential work now and \
+                         leave time to give your summary."
+                    )
+                };
+                self.messages.push(json!({ "role": "user", "content": note }));
             }
         }
 
         // Out of turns: one last call without tools, for a summary of where things stand.
         self.last_word(
-            self.config.max_turns,
+            turn,
             Outcome::MaxTurns,
             "You have reached the turn limit. Do not call any tools. Say briefly what you did and what is left to do.",
         )
+    }
+
+    /// Whether the plan moves: steps were finished since `before` and some
+    /// are open. Then, how many are finished by now.
+    fn goes_on(&self, before: usize) -> Option<usize> {
+        let now = self.plan_progress.as_ref()?();
+        (now.open > 0 && now.finished > before).then_some(now.finished)
     }
 
     /// One last call without tools, for an answer from what the model has.
@@ -1660,6 +1711,11 @@ pub fn system_prompt(cwd: &Path, read_only: bool, project_notes: Option<&str>) -
          as your first reads: each step a requirement of the request you can check. Keep thinking short; the plan \
          is where it goes. Mark steps done by writing [done: n] in your reply text as you go; when all are done and \
          checked, answer.\n\
+         When the request is a goal or a plan with several phases, all of it is the request. If the phases are \
+         in a file, read it before you plan. Give every phase its own step, never one step for \"the rest\", and \
+         carry on from one to the next without stopping to report or ask. A phase is done when all it asks for \
+         works; a gap you know of is work to do now, not something to report. Stop early only when the person asked \
+         for one part or to be consulted between steps, or when you can't go on without their answer.\n\
          After changing code, build or test it with run_shell when that makes sense. While you work, run the tests \
          nearest the change. Before you answer, if other code uses what you changed, run the project's full test \
          suite once when it takes no more than a few minutes: the tests you think are related miss what you broke \
@@ -1708,6 +1764,10 @@ mod tests {
         assert!(p.contains("[done: n]"), "{p}");
         assert!(p.contains("If you didn't run the full suite, say so"), "{p}");
         assert!(p.contains("name it in your answer and don't fix it"), "{p}");
+        assert!(
+            p.contains("Give every phase its own step") && p.contains("carry on from one to the next") && p.contains("asked for one part"),
+            "{p}"
+        );
     }
 
     use super::*;
@@ -2789,6 +2849,48 @@ mod tests {
         s.agent.set_context_window(usize::MAX);
         assert_eq!(s.agent.run("go").answer, "done");
         let _ = std::fs::remove_dir_all(&s.dir);
+    }
+
+    /// An agent that lists the folder again and again with its plan at
+    /// `progress(calls so far)`, and what its request came to.
+    fn plan_run(label: &str, calls: usize, span: usize, progress: impl Fn(usize) -> Progress + 'static) -> (RunResult, Vec<Value>) {
+        let mut replies: Vec<_> = (0..calls).map(|n| Ok(call("list_dir", json!({ "path": ".", "n": n })))).collect();
+        replies.push(Ok(text("All done.")));
+        let mut s = setup(label, replies, span);
+        let seen = s.seen.clone();
+        s.agent.plan_progress = Some(Box::new(move || progress(seen.borrow().len())));
+        let result = s.agent.run("go");
+        let _ = std::fs::remove_dir_all(&s.dir);
+        (result, s.agent.history().to_vec())
+    }
+
+    fn notes_in(history: &[Value], what: &str) -> usize {
+        history.iter().filter(|m| m["role"] == "user" && m["content"].as_str().is_some_and(|c| c.contains(what))).count()
+    }
+
+    #[test]
+    fn a_request_goes_past_its_limit_while_plan_steps_are_finished() {
+        let (result, history) = plan_run("carry-on", 25, 10, |calls| Progress { finished: calls / 5, open: 2 });
+        assert_eq!((result.outcome, result.turns), (Outcome::Done, 26));
+        assert_eq!(notes_in(&history, "[progress note]"), 0, "a plan that moves is not hurried");
+    }
+
+    #[test]
+    fn a_plan_that_stands_still_stops_at_the_limit_after_a_note() {
+        let (result, history) = plan_run("stuck-plan", 10, 10, |_| Progress { finished: 3, open: 2 });
+        assert_eq!((result.outcome, result.turns), (Outcome::MaxTurns, 10), "steps finished before this request don't count");
+        assert_eq!(notes_in(&history, "no step of your plan was marked done"), 1);
+        // It moved once, then stood still: one more span, not more.
+        let (result, _) = plan_run("stalled-plan", 20, 10, |calls| Progress { finished: calls.min(3), open: 2 });
+        assert_eq!((result.outcome, result.turns), (Outcome::MaxTurns, 20));
+    }
+
+    #[test]
+    fn a_finished_plan_or_the_most_spans_end_the_request() {
+        let (result, _) = plan_run("no-open", 10, 10, |calls| Progress { finished: calls, open: 0 });
+        assert_eq!((result.outcome, result.turns), (Outcome::MaxTurns, 10), "nothing open: no reason to go on");
+        let (result, _) = plan_run("endless", 10 * MAX_SPANS, 10, |calls| Progress { finished: calls, open: 1 });
+        assert_eq!((result.outcome, result.turns), (Outcome::MaxTurns, 10 * MAX_SPANS));
     }
 
     #[test]

@@ -4,6 +4,7 @@
 //! them or say why not (`open_note`, used by the agent's finish check).
 
 use super::{Tool, ToolResult};
+use crate::agent::Progress;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
@@ -21,6 +22,13 @@ struct State {
     touched: bool,
     /// The model was told this request which step numbers exist.
     told_numbers: bool,
+    /// The model was asked this request about its open steps.
+    asked: bool,
+    /// The plan was made or moved during the current request: not one left
+    /// open by an earlier request about something else.
+    current: bool,
+    /// Steps finished over every plan of the conversation.
+    finished: usize,
 }
 
 /// The list, shared by the tool and whoever checks it.
@@ -38,10 +46,27 @@ impl TodoList {
         (!steps.is_empty()).then(|| render(&steps))
     }
 
+    /// How far the plan is, for the agent's turn limit.
+    pub fn progress(&self) -> Progress {
+        let open = self.open_steps().len();
+        Progress { finished: self.0.lock().unwrap().finished, open }
+    }
+
+    /// The current request's steps still open, numbered as the person sees them.
+    pub fn open_steps(&self) -> Vec<String> {
+        let state = self.0.lock().unwrap();
+        if !state.current {
+            return Vec::new();
+        }
+        state.steps.iter().enumerate().filter(|(_, s)| s.status != "done").map(|(i, s)| format!("{}. {}", i + 1, s.text)).collect()
+    }
+
     /// A new request starts: the finish check only looks at a list it updates.
     pub fn begin_request(&self) {
         let mut state = self.0.lock().unwrap();
         state.touched = false;
+        state.current = false;
+        state.asked = false;
         state.told_numbers = false;
     }
 
@@ -69,7 +94,9 @@ impl TodoList {
             }
         }
         if !ticked.is_empty() {
+            state.finished += ticked.len();
             state.touched = true;
+            state.current = true;
         }
         let note = (unknown && !state.told_numbers).then(|| {
             state.told_numbers = true;
@@ -82,15 +109,17 @@ impl TodoList {
     /// with steps open, once per request; None when there is nothing to say.
     pub fn open_note(&self) -> Option<String> {
         let mut state = self.0.lock().unwrap();
-        if !state.touched {
+        if !state.touched || state.asked {
             return None;
         }
-        state.touched = false; // once
         let open: Vec<String> =
             state.steps.iter().enumerate().filter(|(_, s)| s.status != "done").map(|(i, s)| format!("{}. {}", i + 1, s.text)).collect();
+        // Once, even when the next answer marks a step or sends the list again.
+        state.asked = !open.is_empty();
         (!open.is_empty()).then(|| {
             format!(
-                "[task list] These steps are not marked done:\n{}\nFinish what is really left. For steps that are \
+                "[task list] These steps are not marked done:\n{}\nIf the person asked for only a part, or to check with \
+                 them between steps, stop where they said: that comes first. Otherwise finish what is really left. For steps that are \
                  done, write [done: n] in your answer (no todo call needed). Say plainly which you are leaving and \
                  why. Then give your final summary.",
                 open.join("\n")
@@ -119,8 +148,8 @@ pub fn done_markers(text: &str) -> Vec<usize> {
         let inside = &rest[..end];
         if let Some((word, numbers)) = inside.split_once(':') {
             if word.trim() == "done" {
-                let parsed: Option<Vec<usize>> = numbers.split(',').map(|n| n.trim().parse().ok()).collect();
-                for n in parsed.unwrap_or_default() {
+                let parsed: Option<Vec<_>> = numbers.split(',').map(number_or_range).collect();
+                for n in parsed.unwrap_or_default().into_iter().flatten() {
                     if !out.contains(&n) {
                         out.push(n);
                     }
@@ -131,6 +160,15 @@ pub fn done_markers(text: &str) -> Vec<usize> {
     }
     out
 }
+
+/// `2`, or `1-3` with any dash. A range of more than 50 steps is not one.
+fn number_or_range(text: &str) -> Option<std::ops::RangeInclusive<usize>> {
+    let (first, last) = text.split_once(DASHES).unwrap_or((text, text));
+    let (first, last) = (first.trim().parse().ok()?, last.trim().parse().ok()?);
+    (first <= last && last - first < 50).then_some(first..=last)
+}
+
+const DASHES: [char; 3] = ['-', '–', '—'];
 
 /// Text without its `[done: 2]` markers: they are for the task list, not for
 /// the person. Pure — unit-tested.
@@ -212,7 +250,9 @@ impl MarkerFilter {
 fn may_be_marker(held: &str) -> bool {
     let inside = held[1..].trim_start().to_ascii_lowercase();
     match inside.split_once(':') {
-        Some((word, numbers)) => word.trim_end() == "done" && numbers.chars().all(|c| c.is_ascii_digit() || c == ',' || c == ' '),
+        Some((word, numbers)) => {
+            word.trim_end() == "done" && numbers.chars().all(|c| c.is_ascii_digit() || c == ',' || c == ' ' || DASHES.contains(&c))
+        }
         None => "done".starts_with(inside.trim_end()) && held.len() < 20,
     }
 }
@@ -243,7 +283,7 @@ impl Tool for Todo {
     }
     fn description(&self) -> &str {
         "Your plan for work with three or more steps: 3-7 steps, each something the request asks for that can be \
-         checked (\"output sorted newest first\", not \"write the code\"). Send it with your first reads. Mark steps \
+         checked (\"output sorted newest first\", not \"write the code\"); one per phase when the request has phases (read them first). Send it with your first reads. Mark steps \
          done by writing [done: n] in your reply; call todo again only to change the plan."
     }
     fn parameters(&self) -> Value {
@@ -293,8 +333,13 @@ impl Tool for Todo {
         }
         let shown = render(&steps);
         let mut state = self.0 .0.lock().unwrap();
+        // The same step sent as done again is not finished twice.
+        let was_done = |step: &Step| state.steps.iter().any(|old| old.status == "done" && old.text == step.text);
+        let newly = steps.iter().filter(|s| s.status == "done" && !was_done(s)).count();
+        state.finished += newly;
         state.steps = steps;
         state.touched = true;
+        state.current = true;
         ToolResult::ok(format!("{shown}\nMark progress with [done: n] in your reply text; call todo again only to change the plan."))
     }
 }
@@ -310,6 +355,44 @@ mod tests {
         Todo(list.clone()).run(&json!({ "steps": [{ "text": "Fix it", "status": "pending" }] }));
         list.mark_from_text("[done: 1]");
         assert!(list.current().unwrap().contains("1. [x] Fix it"));
+    }
+
+    #[test]
+    fn a_marker_may_name_a_range() {
+        assert_eq!(done_markers("[done: 1–2]"), [1, 2]);
+        assert_eq!(done_markers("[done: 1-3, 5]"), [1, 2, 3, 5]);
+        assert!(done_markers("[done: 3-1]").is_empty() && done_markers("[done: 1-9999]").is_empty());
+        assert_eq!(without_markers("[done: 1–2] Storage works."), "Storage works.");
+    }
+
+    #[test]
+    fn open_steps_are_asked_about_once_even_when_the_answer_marks_one() {
+        let list = TodoList::default();
+        let plan = json!({ "steps": [{ "text": "One", "status": "pending" }, { "text": "Two", "status": "pending" }] });
+        Todo(list.clone()).run(&plan);
+        assert!(list.open_note().unwrap().contains("check with them between steps"));
+        list.mark_from_text("[done: 1] Waiting for your go-ahead.");
+        assert!(list.open_note().is_none(), "asked already: the second answer stands");
+        list.begin_request();
+        Todo(list.clone()).run(&plan);
+        assert!(list.open_note().is_some(), "a new request asks again");
+    }
+
+    #[test]
+    fn progress_counts_each_finished_step_once_over_every_plan() {
+        let list = TodoList::default();
+        assert_eq!(list.progress(), Progress::default());
+        let plan = |one: &str| json!({ "steps": [{ "text": "One", "status": one }, { "text": "Two", "status": "pending" }] });
+        Todo(list.clone()).run(&plan("pending"));
+        list.mark_from_text("[done: 1]");
+        assert_eq!(list.progress(), Progress { finished: 1, open: 1 });
+        Todo(list.clone()).run(&plan("done"));
+        assert_eq!(list.progress().finished, 1, "sent as done again");
+        assert_eq!(list.open_steps(), ["2. Two"]);
+        list.begin_request();
+        assert_eq!(list.progress(), Progress { finished: 1, open: 0 }, "an earlier request's plan is not this one's");
+        Todo(list.clone()).run(&json!({ "steps": [{ "text": "Three", "status": "done" }] }));
+        assert_eq!(list.progress(), Progress { finished: 2, open: 0 }, "a new plan adds to it");
     }
 
     #[test]

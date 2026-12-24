@@ -102,7 +102,8 @@ BEHAVIOUR
       --no-suggest        don't guess the next request in a chat's prompt (Tab takes the guess)
   -C, --cwd DIR           the project folder (default: where rak was started)
       --max-turns N       model calls allowed per request (default: 30 in a chat,
-                          no limit for one request; 0: no limit)
+                          more while its plan's steps are being finished; no
+                          limit for one request; 0: no limit)
       --helper-budget N   input tokens one delegate helper may spend (default 200000; 0: no cap)
       --time-limit SECS   the time this run has, counted from start: the model is told,
                           and warned at 70% and 90% (for benchmarks and CI with a timeout)

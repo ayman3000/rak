@@ -136,10 +136,12 @@ The full walkthrough, every chat command and every option are in [docs/usage.md]
 
 ## What's new
 
-**v0.1.0-alpha.85** (2026-12-23): fewer hidden breakages. After changing code that other code uses, rak is told to run the project's full test suite before it says it's done, when that takes no more than a few minutes, and to say so when it didn't. A test that fails for a reason rak didn't cause is named, not fixed. The task list's `[done: 1]` marks no longer show in answers.
+**v0.1.0-alpha.86** (2026-12-24): goals are carried through. Give rak a goal or a plan with several phases and it plans every phase and carries on until they are done, instead of stopping after the first; "only phase 1" or "check with me after each phase" still stops where you said. In a chat, the limit of 30 model calls per request moves on while plan steps are being finished, up to 210; when it pauses, rak lists what is still open, and "go on" continues. In our tests a small model that never got past phase 1 of a six-phase plan now covered all six in 4 runs of 4. Finishing a whole goal uses more tokens than stopping early, and on very long plans a small model can still leave gaps.
 
 <details>
 <summary><b>Earlier releases</b></summary>
+
+**v0.1.0-alpha.85** (2026-12-23): fewer hidden breakages. After changing code that other code uses, rak is told to run the project's full test suite before it says it's done, when that takes no more than a few minutes, and to say so when it didn't. A test that fails for a reason rak didn't cause is named, not fixed. The task list's `[done: 1]` marks no longer show in answers.
 
 **v0.1.0-alpha.84** (2026-12-23): a fence around commands nobody is asked about (macOS). With `-y`, `/yes` or an "always" answer, commands can write only in the project, folders you add, temporary folders and download caches, so a wrong `rm -rf` can't reach the rest of your files. When it stops something, rak says so: `/add-dir PATH` allows a folder, `--no-fence` turns it off for a run, and `/settings` for good. Commands you approve yourself run as before. See [Safety](docs/safety.md).
 
@@ -324,6 +326,7 @@ Everything rak does, grouped by what it is for. The details are in the [docs](#d
 - **Existing tests are flagged.** When an edit changes a test that existed before the request, the model is reminded to fix its code, not the test, and you see `edited an existing test: PATH` ([Safety](docs/safety.md#existing-tests)).
 - **Every write is checked first** for broken syntax (JSON, Python, JavaScript, shell, Swift, Dart) and leaked patch text; a failing write leaves the file as it was.
 - **The full test suite before "done".** After changing code that other code uses, the agent is told to run all the project's tests when that is quick enough, to say so when it didn't, and to name failures it didn't cause instead of fixing them.
+- **Goals are carried through.** Give a goal or a plan with several phases and the agent is told to plan every phase and carry on until all are done, unless you ask for one part or to check in between steps. A chat's limit of 30 model calls per request moves on while plan steps are being finished (up to 210); when it does pause, rak lists what is still open, and "go on" continues.
 - **The project's gate.** Put a test command under `## Gate` in `rak/rules.md` and a request that edited files isn't done until it has run.
 - **Long output keeps its end,** where a failing build prints its error.
 - **Interactive programs checked for real (opt-in).** With `--terminal-check`, `run_terminal` runs a full-screen or key-reading program in a real terminal, types keys and shows the screen; without it, rak says when such a program wasn't checked in one ([tools](docs/tools.md)).

@@ -1089,6 +1089,12 @@ pub fn run(mut o: Options) -> i32 {
         let marked = marks.mark_from_text(text);
         (marked.ticked, marked.note)
     }));
+    // In a chat, past the usual limit while the plan moves; a limit the
+    // person gave stays what they said.
+    if chat && o.max_turns.is_none() && !o.talk {
+        let progress = todo.clone();
+        agent.plan_progress = Some(Box::new(move || progress.progress()));
+    }
     let now = todo.clone();
     agent.task_list_now = Some(Box::new(move || now.current()));
 
@@ -2126,7 +2132,8 @@ pub fn run_one(s: &mut Session, task: &str) -> Outcome {
         }
         Outcome::Refused { tool } => Some(format!("stopped: {tool} was not approved. Nothing was changed by it.")),
         Outcome::MaxTurns => {
-            Some(format!("stopped at the turn limit ({}). Raise it with --max-turns.", turn_limit(s.o.max_turns, s.ui.borrow().chat)))
+            let chat = s.ui.borrow().chat;
+            Some(limit_text(turns, chat, s.o.max_turns.is_some(), &s.todo.open_steps()))
         }
         Outcome::OverBudget => Some("stopped at the token budget.".to_string()),
         Outcome::Loop => Some("stopped: the model kept repeating the same call with the same result.".to_string()),
@@ -2226,6 +2233,20 @@ pub fn turn_limit(asked: Option<usize>, chat: bool) -> usize {
         None if chat => 30,
         None => usize::MAX,
     }
+}
+
+/// Pure — unit-tested. What the person reads when the turn limit ended a
+/// request: how to go on, and in a chat which steps of the plan are left.
+pub fn limit_text(turns: usize, chat: bool, asked: bool, open: &[String]) -> String {
+    if !chat || asked {
+        return format!("stopped at the turn limit ({turns}). Raise it with --max-turns.");
+    }
+    let mut left = open.iter().take(3).map(|step| rak::text::one_line(step, 60)).collect::<Vec<_>>().join(" · ");
+    if open.len() > 3 {
+        left.push_str(&format!(" · and {} more", open.len() - 3));
+    }
+    let left = if left.is_empty() { String::new() } else { format!(" Still open: {left}.") };
+    format!("paused after {turns} model calls.{left} Say \"go on\" to continue.")
 }
 
 /// Pure — unit-tested. The last tool the model called was wait_message.
@@ -2637,6 +2658,18 @@ mod tests {
         assert!(tools_note(&["read_file", "search_files"]).contains("only these tools: read_file, search_files."));
         assert_eq!(super::super::args::tool_list("none"), Vec::<String>::new());
         assert_eq!(super::super::args::tool_list(" read_file, search_files ,"), vec!["read_file", "search_files"]);
+    }
+
+    #[test]
+    fn a_chat_that_reached_its_limit_says_what_is_open_and_how_to_go_on() {
+        let steps = |n: usize| (1..=n).map(|i| format!("{i}. Phase {i}")).collect::<Vec<_>>();
+        assert_eq!(limit_text(30, true, false, &[]), "paused after 30 model calls. Say \"go on\" to continue.");
+        assert_eq!(
+            limit_text(60, true, false, &steps(5)),
+            "paused after 60 model calls. Still open: 1. Phase 1 · 2. Phase 2 · 3. Phase 3 · and 2 more. Say \"go on\" to continue."
+        );
+        assert_eq!(limit_text(50, true, true, &steps(1)), "stopped at the turn limit (50). Raise it with --max-turns.");
+        assert_eq!(limit_text(50, false, true, &[]), "stopped at the turn limit (50). Raise it with --max-turns.");
     }
 
     #[test]
