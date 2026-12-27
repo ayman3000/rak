@@ -136,10 +136,12 @@ The full walkthrough, every chat command and every option are in [docs/usage.md]
 
 ## What's new
 
-**v0.1.0-alpha.89** (2026-12-27): some fixes and enhancements.
+**v0.1.0-alpha.90** (2026-12-27): some fixes and enhancements.
 
 <details>
 <summary><b>Earlier releases</b></summary>
+
+**v0.1.0-alpha.89** (2026-12-27): some fixes and enhancements.
 
 **v0.1.0-alpha.88** (2026-12-27): a goal runs to its end. Once you have agreed to its checks, `/goal` is no longer stopped every 30 model calls to ask whether to go on: it carries on by itself while the work keeps changing files, finishing steps or passing checks — for hours, if that is what the goal takes. Each time it carries on it says where it stands (`30 model calls · 2 of 8 steps and checks done · 7 files changed`). Working out the checks carries on too, up to 90 calls, since nothing may change while it reads. It pauses only when 30 calls change nothing and finish nothing, and says so; "go on" continues. Esc stops a goal, and the Start question now says what `y` means: it can run for hours and use a lot of tokens. A limit you gave yourself with `--max-turns` is never stretched — the question says that is where it pauses. See [Goals](docs/usage.md#goals).
 
@@ -195,7 +197,7 @@ The full walkthrough, every chat command and every option are in [docs/usage.md]
 
 - **alpha.60:** PDFs with Typst: ask for a report, CV, invoice or letter and rak writes it in Typst and compiles a PDF, Arabic and right-to-left included; Typst (about 45 MB) is downloaded once, after asking, and checked against its SHA-256.
 - **alpha.59:** videos with Remotion: ask for one and rak writes it as React code and renders an MP4 in your project; the engine is downloaded once, after asking, and shared by every project (`/engines`).
-- **alpha.58:** Esc stops a request; `/undo` takes back the last request's files; Ctrl-R searches your history; photos and files from your phone (`/file` sends one back); `/mic` to speak a request.
+- **alpha.58:** Esc stops a request; `/undo` takes back the last request's files; Ctrl-R searches your history; photos and files from your phone (`/file` sends one back).
 - **alpha.57:** topics work when Telegram says they're off: rak tries the topic anyway, and shows Telegram's answer when it refuses (with the fix for "the chat is not a forum").
 - **alpha.56:** several chats on your phone, each in its own topic: turn on the bot's Threaded Mode and `/remote` in each folder opens a topic for it; topics are kept and reused, and one chat reads Telegram for all. See [Several chats at once](docs/remote.md#several-chats-at-once).
 - **alpha.55:** rak gets to know you: once, with your yes, five short questions (name, work, experience, how you like answers, language) kept in `~/.config/rak/user.md`; `/me` shows, edits or deletes it. `rak update` also asks GitHub which release is Latest.
@@ -307,7 +309,6 @@ Everything rak does, grouped by what it is for. The details are in the [docs](#d
 - **Saved chats.** Every request is saved; `rak -c` continues, `/resume` picks any, and the agent can look up what was asked in earlier ones (`past_chats`).
 - **Images.** Paste a screenshot with Ctrl+V or drop in a path. A model that can see gets it directly; for one that can't, a vision model you set in the `.env` describes it ([how](docs/usage.md#images)).
 - **Videos and PDFs**: ask for a video and rak writes it with [Remotion](https://www.remotion.dev) and renders an MP4; ask for a report, CV or invoice and it writes it with [Typst](https://typst.app) and compiles a PDF. Each engine is downloaded once, after asking, and shared by every project (`/engines` lets you pick one).
-- **`/mic`** lets you speak a request: it lands in the prompt to check before you send it (Groq or OpenAI speech to text, or your own).
 - **`/undo`** takes back the files the last request changed (again for the one before); a file you changed since is left alone.
 - **Servers in the background.** The agent can start a dev server and keep working; `/jobs` lists and stops them, and a chat that ends with some still running asks first.
 - **Web access:** `fetch_url` reads a page, and `web_search` searches when you give a Tavily key.

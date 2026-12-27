@@ -55,7 +55,12 @@ const EFFORTS: &[(&str, &str)] = &[
     ("max", "not every model takes it"),
 ];
 
-const STT: &[(&str, &str)] = &[("groq", "Groq (GROQ_API_KEY)"), ("openai", "OpenAI (OPENAI_API_KEY)")];
+const STT: &[(&str, &str)] = &[
+    ("groq", "Groq (GROQ_API_KEY)"),
+    ("openai", "OpenAI (OPENAI_API_KEY)"),
+    ("elevenlabs", "ElevenLabs (ELEVENLABS_API_KEY)"),
+    ("local", "this computer (hear on a Mac, or whisper.cpp)"),
+];
 
 const LANGUAGES: &[(&str, &str)] =
     &[("ar", "Arabic"), ("en", "English"), ("fr", "French"), ("es", "Spanish"), ("de", "German"), ("tr", "Turkish")];
@@ -194,7 +199,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "RAK_STT_PROVIDER",
         label: "/mic: speech to text",
         about: "who turns your speech into text",
-        default: "whichever has a key",
+        default: "whichever has a key, else this computer",
         now: true,
         kind: Kind::Options { options: STT, typed: false },
     },
@@ -541,7 +546,8 @@ pub fn menu(color: bool) -> Vec<&'static str> {
     let mut changed = Vec::new();
     let mut at = 0;
     loop {
-        let choices: Vec<Choice> = SETTINGS
+        let listed: Vec<&Setting> = SETTINGS.iter().filter(|s| !super::settings::hidden(s.name)).collect();
+        let choices: Vec<Choice> = listed
             .iter()
             .map(|s| {
                 let now = shown_value(s, key(s.name).as_deref());
@@ -551,8 +557,8 @@ pub fn menu(color: bool) -> Vec<&'static str> {
             .collect();
         let Picked::Item(i) = picker::pick_marked(&choices, Some(at), None, false, color) else { break };
         at = i;
-        if change(&SETTINGS[i], color) {
-            changed.push(SETTINGS[i].name);
+        if change(listed[i], color) {
+            changed.push(listed[i].name);
         }
         println!();
     }
@@ -584,7 +590,7 @@ pub fn run(args: &[String]) -> ! {
     let cwd = std::env::current_dir().unwrap_or_default();
     super::settings::load_keys(&cwd, false);
     if !args.is_empty() || !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
-        for s in SETTINGS.iter().filter(|s| !s.name.is_empty()) {
+        for s in SETTINGS.iter().filter(|s| !s.name.is_empty() && !super::settings::hidden(s.name)) {
             println!("  {:<24} {:<32} {}", s.label, shown_value(s, key(s.name).as_deref()), dim(color, s.name));
         }
         std::process::exit(0);
@@ -606,7 +612,8 @@ mod tests {
     fn every_setting_is_known_and_in_the_template() {
         for s in SETTINGS.iter().filter(|s| !s.name.is_empty()) {
             assert!(KNOWN.iter().any(|(name, _)| *name == s.name), "{} is not in settings::KNOWN", s.name);
-            assert!(parse_env(TEMPLATE).contains_key(s.name), "{} has no line in .env.example", s.name);
+            let hidden = crate::cli::settings::hidden(s.name);
+            assert_eq!(parse_env(TEMPLATE).contains_key(s.name), !hidden, "{}: a line in .env.example unless hidden", s.name);
         }
         // Every known setting that is not a key has a row, so none needs the file.
         for (name, _) in KNOWN.iter().filter(|(n, _)| n.starts_with("RAK_") && *n != "RAK_TELEGRAM_TOKEN" && *n != "RAK_MODEL") {

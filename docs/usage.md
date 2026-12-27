@@ -54,7 +54,7 @@ What changed meaning with named providers (`--update` warns about the second and
 Started without a task, rak opens a chat:
 
 ```
-╭─ rak 0.1.0-alpha.15 ─────────────────────────────────────────────────────────╮
+╭─ rak 0.1.0-alpha.90 ─────────────────────────────────────────────────────────╮
 │ ██████   █████  ██   ██            │ Tools                                   │
 │ ██   ██ ██   ██ ██  ██             │ files   list_dir, search_files,         │
 │ ██████  ███████ █████              │         code_map, read_file, +4 more    │
@@ -62,8 +62,8 @@ Started without a task, rak opens a chat:
 │ ██   ██ ██   ██ ██   ██            │ plan    todo, delegate                  │
 │ a coding agent for your terminal   │ web     fetch_url                       │
 │                                    │ skills  use_skill, save_skill           │
-│ model   kimi-k2.6:cloud            │ more    remember, save_routine          │
-│ via     ollama.com                 │                                         │
+│ model   kimi-k2.6:cloud            │ more    brainstorm, past_chats,         │
+│ via     ollama.com                 │         remember, save_routine, +4 more │
 │ folder  ~/projects/shop            │                                         │
 │ branch  main                       │                                         │
 │ mode    asks before changes        │                                         │
@@ -71,7 +71,7 @@ Started without a task, rak opens a chat:
 │ config  ~/.config/rak/.env         │                                         │
 │ skills  2 (/skills)                │                                         │
 │                                                                              │
-│ 16 tools · /help for commands · Esc stops a request · Ctrl-D quits           │
+│ 22 tools · /help for commands · Esc stops a request · Ctrl-D quits           │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
 ── kimi-k2.6:cloud · ctx 0/262K ▱▱▱▱▱▱▱▱▱▱ 0% · shop (main) ──────────────────
@@ -99,7 +99,7 @@ Started without a task, rak opens a chat:
 | `/provider [name]` | Show or switch the provider: its own address and key, and the model you last picked there. The conversation comes along, and the next chat in this folder starts there too (kept in `.rak/model`). Without a name: a list that dims providers whose key isn't set. |
 | `/add-dir [path]` | Let the agent read and write in another folder, for this chat; edits there ask as in the project. Without a path: the folders it can reach. Your home folder itself and the places keys live are refused. |
 | `/key [provider]` | Give or replace an API key from inside the chat: pasted without being shown, checked where the provider has a free check, saved in the key file, and used at once. Without a name: pick from a list. `/provider` asks the same way when the provider you pick has no key yet. |
-| `/settings` | Every setting kept in `~/.config/rak/.env`, with its value in plain words: provider and model, keys, effort, the next-request guess, the update check, how long allowed actions last, the image reader, `/mic`'s settings, the phone's wait, a server's address and key. Pick one, choose a value (or `default`), and it is saved; the chat uses it at once where it can, otherwise the next chat does. Also `rak settings` (`rak settings list` prints them). |
+| `/settings` | Every setting kept in `~/.config/rak/.env`, with its value in plain words: provider and model, keys, effort, the next-request guess, the update check, how long allowed actions last, the image reader, the phone's wait, a server's address and key. Pick one, choose a value (or `default`), and it is saved; the chat uses it at once where it can, otherwise the next chat does. Also `rak settings` (`rak settings list` prints them). |
 | `/effort [level]` | Show or switch the reasoning effort for this chat and the next ones in this folder: `low`, `medium`, `high`, `xhigh`, `max`, or `default` (none sent: the model's own). Without a level: pick from a list. A chat starts at `medium` unless `RAK_EFFORT` says otherwise; the status line shows the level being sent. |
 | `/init` | Set up this project's notes in `rak/`, or bring them up to date. |
 | `/notes` | Show the project's rules and notes (project, roadmap without Done, the latest journal lines). |
@@ -111,10 +111,10 @@ Started without a task, rak opens a chat:
 | `/usage` | Tokens, tool calls, the context used and the window, fallbacks. |
 | `/jobs` | The servers the agent started in the background (run_shell's background mode; `npm run dev`, `vite`, `flask run` and the like go there by themselves): running or ended, how long, pid, command and log. `/jobs stop N` stops one with everything it started, `/jobs stop all` every running one. When a chat ends with some still running, rak asks whether to stop them; left running, they keep going after rak quits (and in a one-off run they are always left running, so a service stays up for whatever checks it). |
 | `/helpers` | The [background helpers](tools.md#background-helpers) in this chat: running (time, tool calls, last step), done or failed, reported or not. `/helpers stop N` stops one, `/helpers stop all` every running one; the model is told. |
-| `/mic` | Speak a request. It records until Enter (Esc drops it), turns the speech into text, and puts the text in the prompt for you to read, change and send; it never runs by itself. Needs a recorder (ffmpeg, `brew install ffmpeg`; or sox, or arecord on Linux; or `RAK_MIC_COMMAND`) and speech to text: `GROQ_API_KEY` (whisper-large-v3-turbo) or `OPENAI_API_KEY` in the key file, or your own `RAK_STT_COMMAND`. Arabic and English are detected; `RAK_STT_LANGUAGE=ar` fixes it. The first time, macOS asks to let your terminal app use the microphone. Over SSH it says the mic is on the other computer. |
 | `/engines` | Engines rak downloads once and uses from every project. **Typst** makes PDF documents: ask for a report, CV, invoice or letter and the agent writes it in a folder of its own (`report/main.typ`), compiles `report/main.pdf` and looks at a page before handing it over. It is about 45 MB, needs nothing else, and is checked against its SHA-256 when downloaded; Apache-2.0. **Remotion** is for videos written as React code: ask for a video ("a 6-second intro for my app, Arabic subtitle") and the agent calls `use_engine`. The first time, it asks before downloading (about 630 MB, needs Node.js 18+, kept in `~/.local/share/rak/engines`, or `RAK_ENGINES_DIR`); after that it never asks again. The video's code and the finished MP4 stay in your project, in `video/` (no `npm install` there); the agent checks a frame or two before rendering the whole video. `/engines` lists them; `/engines install`, `update` (to the latest version) and `remove` do it by hand, as `rak engines …` does outside a chat. Ctrl-C or Esc stops a download and keeps nothing. Remotion is free for individuals and companies of up to 3 people; bigger companies need [its licence](https://remotion.pro/license). |
 | `/undo` | Take back the files the last request changed: each goes back to how it was before that request, and a file it made is removed. Again for the request before (up to 20). A file changed since by you or another program is left alone and named. What commands (run_shell) changed stays; in a git repo, `git status` shows it. The model is told what was put back with your next request. |
 | `/talk` | In a chat started with `--talk`: who is in this folder's room ([talk mode](talk.md)). |
+| `/remote` | Your phone follows this chat through your own Telegram bot: it sees the answers, can send requests, and gets the questions too ([your phone](remote.md)). `/remote off` stops it. |
 | `/goal [what]` | Work held to a finish line rak checks itself: see [Goals](#goals). Alone it shows the goal and its checks; `/goal go on` continues a paused one, `/goal stop` drops it. |
 | `/brainstorm` | Brainstorming with another model: `/brainstorm on MODEL` and the chat's model talks real decisions through with that model first, then tells you what it said, for this conversation; `/brainstorm off` stops it ([how](tools.md#brainstorming-at-every-decision)). |
 | `/clear` | Start a fresh conversation. The last one stays saved. |

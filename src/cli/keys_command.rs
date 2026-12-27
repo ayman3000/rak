@@ -94,7 +94,7 @@ pub fn run(args: &[String]) -> ! {
         println!(" {mark} {:<13} {key:<52} {}", p.name, p.label);
     }
     println!("\nOther settings\n");
-    for (name, purpose) in KNOWN {
+    for (name, purpose) in KNOWN.iter().filter(|(name, _)| !super::settings::hidden(name)) {
         let state = match keys.get(name) {
             Some(value) if shows_value(name) => format!("{value} ({})", status(name)),
             _ => status(name),

@@ -23,7 +23,6 @@ pub const HELP: &[(&str, &str)] = &[
     ("/jobs", "servers started in the background"),
     ("/helpers", "helpers working in the background"),
     ("/undo", "take back the files the last request changed"),
-    ("/mic", "speak a request: it lands in the prompt to check"),
     ("/engines", "video and other engines, kept once for every project"),
     ("/talk", "who is in this folder's room"),
     ("/remote", "your phone follows this chat"),
@@ -55,7 +54,6 @@ const MORE: &[(&str, &str)] = &[
     ("/usage", "Also /cost."),
     ("/jobs", "/jobs stop N (or all) stops them."),
     ("/helpers", "/helpers stop N (or all) stops them."),
-    ("/mic", "Enter ends the recording, Esc drops it. Needs ffmpeg (or sox) and GROQ_API_KEY, OPENAI_API_KEY or RAK_STT_COMMAND."),
     ("/engines", "Pick one, then say what to make: a video (Remotion) or a PDF (Typst). Each is downloaded once, after asking. /engines install|update|remove NAME"),
     ("/undo", "Again for the request before. What commands changed stays; a file changed since is left alone."),
     ("/talk", "For a chat started with rak --talk."),
@@ -74,6 +72,8 @@ pub fn more(name: &str) -> Option<&'static str> {
 
 /// Every name the chat accepts, aliases included — what the "/" menu must
 /// leave alone when Enter is pressed.
+/// `/mic` is taken but not listed in `HELP`: it stays out of sight until
+/// it is complete (see `settings::hidden`).
 pub const KNOWN: &[&str] = &[
     "/help",
     "/?",

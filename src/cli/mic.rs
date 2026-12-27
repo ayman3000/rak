@@ -7,7 +7,7 @@
 use super::session::Session;
 use super::style::{paint, Style};
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// The longest recording.
@@ -39,6 +39,45 @@ pub fn recorder(mac: bool, own: Option<&str>, found: &dyn Fn(&str) -> bool, out:
     None
 }
 
+/// Where whisper.cpp models are looked for: $XDG_DATA_HOME/rak/whisper,
+/// else ~/.local/share/rak/whisper.
+fn models_dir() -> Option<PathBuf> {
+    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    var("XDG_DATA_HOME").map(|d| d.join("rak").join("whisper")).or_else(|| var("HOME").map(|h| h.join(".local/share/rak/whisper")))
+}
+
+/// Pure — unit-tested. The model file for whisper.cpp: the one named
+/// (RAK_STT_MODEL, when it is a file), else the biggest `.bin` in `dir`:
+/// a bigger model hears better.
+pub fn whisper_model(named: Option<&str>, dir: &Path) -> Option<String> {
+    if let Some(named) = named.map(str::trim).filter(|n| !n.is_empty()) {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let path = match (named.strip_prefix("~/"), home) {
+            (Some(rest), Some(home)) => home.join(rest),
+            _ => PathBuf::from(named),
+        };
+        if path.is_file() {
+            return Some(path.to_string_lossy().to_string());
+        }
+    }
+    let mut models: Vec<(u64, PathBuf)> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "bin"))
+        .filter_map(|p| Some((std::fs::metadata(&p).ok()?.len(), p)))
+        .collect();
+    models.sort();
+    models.pop().map(|(_, path)| path.to_string_lossy().to_string())
+}
+
+/// The speech-to-text engine on this computer, when no key is set.
+fn local_engine(named: Option<String>) -> Result<rak::stt::Engine, String> {
+    let dir = models_dir().unwrap_or_else(|| PathBuf::from("."));
+    let model = whisper_model(named.as_deref(), &dir);
+    rak::stt::local(cfg!(target_os = "macos"), &super::term::on_path, model, &dir.to_string_lossy())
+}
+
 enum Ended {
     Done,
     Dropped,
@@ -51,7 +90,7 @@ pub fn command(s: &mut Session) {
     let dim = |text: &str| paint(color, Style::Dim, text);
     let warn = |text: &str| println!("{}", paint(color, Style::Yellow, text));
     let key = |name: &str| super::settings::key(name);
-    let engine = match rak::stt::engine(&key) {
+    let engine = match rak::stt::engine_or_local(&key, &|| local_engine(key("RAK_STT_MODEL"))) {
         Ok(engine) => engine,
         Err(why) => return warn(&why),
     };
@@ -152,9 +191,29 @@ pub fn command(s: &mut Session) {
         finish(&wav);
         return warn("Nothing was recorded.");
     }
-    println!("{}", dim("Turning it into text…"));
+    let how = match &engine {
+        rak::stt::Engine::Hear { .. } => " (on this Mac, with hear)",
+        rak::stt::Engine::Whisper { .. } => " (on this computer, with whisper.cpp)",
+        _ => "",
+    };
+    println!("{}", dim(&format!("Turning it into text{how}…")));
     let language = key("RAK_STT_LANGUAGE");
-    let heard = rak::stt::transcribe(&engine, &wav, &key, language.as_deref());
+    let mut heard = rak::stt::transcribe(&engine, &wav, &key, language.as_deref());
+    // The Mac's own engine can be off or refused: whisper.cpp, when it is
+    // here with a model, hears the same recording.
+    // Apple's servers, for a language the Mac cannot do itself, only when
+    // whisper.cpp is not here to keep the recording on this computer.
+    if let (rak::stt::Engine::Hear { .. }, Err(why)) = (&engine, &heard) {
+        let dir = models_dir().unwrap_or_else(|| PathBuf::from("."));
+        let model = whisper_model(key("RAK_STT_MODEL").as_deref(), &dir);
+        if let Ok(whisper) = rak::stt::local(false, &super::term::on_path, model, &dir.to_string_lossy()) {
+            println!("{}", dim(&format!("{why} Using whisper.cpp instead…")));
+            heard = rak::stt::transcribe(&whisper, &wav, &key, language.as_deref());
+        } else if why.starts_with(rak::stt::NOT_ON_DEVICE) {
+            println!("{}", dim(&format!("{why} Sending the recording to Apple's speech service instead (short requests only)…")));
+            heard = rak::stt::transcribe(&rak::stt::Engine::Hear { on_device: false }, &wav, &key, language.as_deref());
+        }
+    }
     finish(&wav);
     match heard {
         Ok(text) if text.is_empty() => warn("Heard nothing."),
@@ -184,5 +243,21 @@ mod tests {
         let own = recorder(true, Some("my-rec --mono"), &none, "/t/a.wav").unwrap();
         assert_eq!(own, ["sh", "-c", "my-rec --mono \"$1\"", "rak-mic", "/t/a.wav"]);
         assert_eq!(recorder(true, None, &none, "/t/a.wav"), None);
+    }
+
+    #[test]
+    fn the_whisper_model_is_the_named_file_or_the_biggest_in_the_folder() {
+        let dir = std::env::temp_dir().join(format!("rak-whisper-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(whisper_model(None, &dir), None, "an empty folder");
+        assert_eq!(whisper_model(None, &dir.join("missing")), None);
+        std::fs::write(dir.join("ggml-base.bin"), "12").unwrap();
+        std::fs::write(dir.join("ggml-small.bin"), "12345").unwrap();
+        std::fs::write(dir.join("notes.txt"), "1234567890").unwrap();
+        assert!(whisper_model(None, &dir).unwrap().ends_with("ggml-small.bin"), "the biggest model, not another file");
+        let named = dir.join("ggml-base.bin");
+        assert_eq!(whisper_model(Some(&named.to_string_lossy()), &dir), Some(named.to_string_lossy().to_string()));
+        assert!(whisper_model(Some("scribe_v2"), &dir).unwrap().ends_with("ggml-small.bin"), "a cloud model's name is not a file");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

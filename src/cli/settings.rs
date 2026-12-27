@@ -251,6 +251,12 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("RAK_MIC_COMMAND", "/mic: your own recorder, given the WAV file to write"),
 ];
 
+/// Settings that work but are not shown anywhere yet: /mic's, until /mic
+/// is complete. Not in /settings, `rak keys`, or the key file's template.
+pub fn hidden(name: &str) -> bool {
+    name.starts_with("RAK_STT_") || name == "RAK_MIC_COMMAND" || name == rak::stt::ELEVENLABS_KEY
+}
+
 /// Which of `KNOWN` are settings whose values may be shown.
 pub fn shows_value(name: &str) -> bool {
     matches!(
@@ -596,8 +602,9 @@ mod tests {
     fn the_template_lists_every_known_key_and_sets_none() {
         let parsed = parse_env(TEMPLATE);
         for (name, _) in KNOWN {
-            assert!(TEMPLATE.contains(name), "{name} is missing from .env.example");
+            assert_eq!(TEMPLATE.contains(name), !hidden(name), "{name}: in .env.example unless it is hidden");
         }
+        assert!(!TEMPLATE.contains("/mic") && !TEMPLATE.to_lowercase().contains("speech"), "/mic is not shown yet");
         // The settings have plain lines of their own, so they are filled in, not uncommented.
         for setting in ["RAK_PROVIDER", "RAK_MODEL", "RAK_BASE_URL", "RAK_API_KEY"] {
             assert!(parsed.contains_key(setting), "{setting} has no line in .env.example");

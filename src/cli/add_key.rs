@@ -29,6 +29,7 @@ pub struct Target {
 
 const TAVILY: (&str, &str) = ("TAVILY_API_KEY", "web search (Tavily)");
 const TELEGRAM: (&str, &str) = (super::remote::TOKEN, "your Telegram bot (rak --remote)");
+const ELEVENLABS: (&str, &str) = (rak::stt::ELEVENLABS_KEY, "speech to text for /mic (ElevenLabs)");
 
 /// Every key that can be given: each provider's (one row per key, so Z.ai's
 /// two providers share theirs), then web search's.
@@ -42,6 +43,7 @@ pub fn targets() -> Vec<Target> {
         }
     }
     out.push(Target { key: TAVILY.0.to_string(), label: TAVILY.1.to_string(), check: None });
+    // ElevenLabs' key (for /mic) is taken by name but not listed yet.
     out.push(Target { key: TELEGRAM.0.to_string(), label: TELEGRAM.1.to_string(), check: None });
     out
 }
@@ -55,6 +57,9 @@ pub fn target(word: &str) -> Result<Target, String> {
     }
     if word.eq_ignore_ascii_case("telegram") {
         return Ok(Target { key: TELEGRAM.0.to_string(), label: TELEGRAM.1.to_string(), check: None });
+    }
+    if word.eq_ignore_ascii_case("elevenlabs") {
+        return Ok(Target { key: ELEVENLABS.0.to_string(), label: ELEVENLABS.1.to_string(), check: None });
     }
     if let Some(found) = targets().into_iter().find(|t| t.key.eq_ignore_ascii_case(word)) {
         return Ok(found);
@@ -242,6 +247,7 @@ mod tests {
         assert!(target("openrouter").unwrap().check.is_some(), "its free check comes along");
         assert_eq!(target("huggingface").unwrap().key, "HF_TOKEN");
         assert_eq!(target("tavily").unwrap().key, "TAVILY_API_KEY");
+        assert_eq!(target("ElevenLabs").unwrap().key, "ELEVENLABS_API_KEY");
         assert!(target("ollama").unwrap_err().contains("needs no key"));
         assert!(target("nope").unwrap_err().contains("No provider named"));
     }

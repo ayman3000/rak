@@ -54,6 +54,10 @@ MORE COMMANDS
                                   each on its model (see `rak workflow --help`)
   rak engines [install|remove]    engines kept once for every project: remotion for
                                   videos, typst for PDFs (see `rak engines --help`)
+  rak skills [add|list|remove]    know-how the agent loads when a task needs it: add one
+                                  by name, file or address (see `rak skills --help`)
+  rak update                      install the newest release in place of this one;
+                                  rak update --check only looks (see `rak update --help`)
 
 MORE OPTIONS, BY KIND
 
