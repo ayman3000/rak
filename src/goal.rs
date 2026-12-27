@@ -107,6 +107,10 @@ pub struct Goal {
     draft: String,
     /// Checks the model says are wrong, as it wants them: (place, new check).
     pub changes: Vec<(usize, Check)>,
+    /// The model's answer talks of changing a check but gives none as
+    /// `CHECK n:`, so nothing was recorded: the person is told the checks
+    /// stand, and the model is asked for the corrected check in that form.
+    pub unrecorded: bool,
     /// Its list was sent back once for being thin.
     sent_back: bool,
 }
@@ -143,6 +147,7 @@ impl Goal {
         self.waiting = text.lines().any(|l| l.trim_start_matches(['*', '#', '_', ' ']).to_uppercase().starts_with(NEEDS_YOU));
         self.changes = if self.waiting { parse_changes(text) } else { Vec::new() };
         self.changes.retain(|(i, new)| self.checks.get(*i).is_some_and(|old| old.command != new.command));
+        self.unrecorded = self.waiting && self.changes.is_empty() && wants_check_change(text);
     }
 
     /// The person agreed to the checks as the model corrected them.
@@ -253,6 +258,46 @@ fn line_of((i, check): (usize, &Check)) -> String {
 const WRONG_CHECK: &str = "When a check itself is wrong (its quoting, say), don't bend the work to fit it: answer starting with \
                            \"NEEDS YOU:\", say why in a sentence, and give the corrected check on its own line as `CHECK n: what \
                            must be true — run: ` and its command in backticks. The person decides.";
+
+/// Goes to the model with the person's answer when its question talked of
+/// changing a check without giving one rak could record (`Goal::unrecorded`).
+pub const UNRECORDED_NOTE: &str = "(From rak, not typed by the person:) The checks are unchanged: rak still runs them as the                                    person agreed them. If the person's answer means a check must change, do no other work                                    first: answer starting with \"NEEDS YOU:\" and give each corrected check on its own line as                                    `CHECK n: what must be true — run: ` and its command in backticks. Only the person's yes                                    changes a check.";
+
+/// Pure — unit-tested. Whether an answer that needs the person talks of
+/// changing the checks themselves: a line that names a check and a word for
+/// altering it. It reads the wording seen in testing, not every phrasing.
+pub fn wants_check_change(answer: &str) -> bool {
+    const ALTER: [&str; 20] = [
+        "change",
+        "changed",
+        "changing",
+        "amend",
+        "amended",
+        "corrected",
+        "rewrite",
+        "rewritten",
+        "replace",
+        "replaced",
+        "adjust",
+        "adjusted",
+        "modify",
+        "modified",
+        "drop",
+        "dropped",
+        "relax",
+        "relaxed",
+        "loosen",
+        "loosened",
+    ];
+    // Near each other, in either order: "amend the two checks", "check 2 must be changed".
+    const NEAR: usize = 4;
+    answer.lines().map(str::to_lowercase).any(|line| {
+        let words: Vec<&str> = line.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+        let checks = words.iter().enumerate().filter(|(_, w)| matches!(**w, "check" | "checks")).map(|(i, _)| i);
+        let alters: Vec<usize> = words.iter().enumerate().filter(|(_, w)| ALTER.contains(*w)).map(|(i, _)| i).collect();
+        checks.into_iter().any(|c| alters.iter().any(|a| a.abs_diff(c) <= NEAR))
+    })
+}
 
 /// `CHECK 5: what — run: ` and a command in backticks, in an answer that needs the person.
 fn parse_changes(answer: &str) -> Vec<(usize, Check)> {
@@ -425,6 +470,27 @@ mod tests {
 
     fn goal() -> Goal {
         Goal { checks: parse_checks(ANSWER), ..Goal::new("build it") }
+    }
+
+    #[test]
+    fn talk_of_changing_a_check_without_one_given_is_noticed() {
+        // The answer seen on a real run: the change offered in prose.
+        let prose = "NEEDS YOU: Your call.\n(A) Code, which I have already built.\n(B) Change the checks: add 'starttls=false' \
+                     to check 2 and check 4.";
+        assert!(wants_check_change(prose));
+        assert!(wants_check_change("or leave it out and amend the two checks with starttls = false"));
+        assert!(wants_check_change("Check 2 must be changed: its sink speaks no TLS."));
+        assert!(!wants_check_change("NEEDS YOU: check 3 fails because the port is taken. Which port may I use?"));
+        assert!(!wants_check_change("I checked the README and changed nothing else."));
+
+        let mut goal = Goal::new("mail");
+        goal.checks = vec![Check { what: "a".into(), command: Some("true".into()), passed: false }];
+        goal.read_answer(prose);
+        assert!(goal.waiting && goal.unrecorded && goal.changes.is_empty());
+        goal.read_answer("NEEDS YOU: the check is wrong.\nCHECK 1: a — run: `false`");
+        assert!(!goal.unrecorded && goal.changes.len() == 1, "a check given in the form is recorded, so nothing to say");
+        goal.read_answer("All done.");
+        assert!(!goal.unrecorded);
     }
 
     #[test]

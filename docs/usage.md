@@ -130,7 +130,7 @@ Started without a task, rak opens a chat:
 4. **The proof.** When the model says it is done, rak runs the commands itself. One that fails goes back to the model with its output. After three rounds with no more checks passing, rak stops and says which fail.
 
 - "Goal reached" is only said when rak ran the commands and all passed. A check no command can prove is named, for you to look at.
-- A paused goal is shown under the prompt; "go on" continues it. When the model asks you something, your next message is the answer and the work goes on. When it says a check itself is wrong, rak shows the corrected one, and only your `y` changes it.
+- A paused goal is shown under the prompt; "go on" continues it. When the model asks you something, your next message is the answer and the work goes on. When it says a check itself is wrong, rak shows the corrected one, and only your `y` changes it. When it only talks of changing a check, without giving the corrected one, rak says the checks stay as you agreed them, and after your answer asks the model for the corrected check, which again waits for your `y`.
 - The checks are written by the model: read them before you agree. A weak check proves little.
 - A goal belongs to its conversation: `/clear`, `/resume` and quitting rak drop it. It is not available with `--read-only` or `--talk`.
 

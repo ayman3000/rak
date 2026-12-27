@@ -298,7 +298,7 @@ fn start(s: &mut Session, text: &str) {
         if let Some(goal) = s.goal.goal.borrow_mut().as_mut() {
             goal.unasked = unasked;
         }
-        return work(s, &format!("Start on the goal: {text}"), false);
+        return work(s, &format!("Start on the goal: {text}"), false, None);
     }
 }
 
@@ -349,15 +349,18 @@ pub fn resume(s: &mut Session, input: &str, from_phone: bool) {
     } else {
         input.to_string()
     };
-    work(s, &task, from_phone);
+    // Its question talked of changing a check that rak could not record.
+    let unrecorded = s.goal.goal.borrow().as_ref().is_some_and(|g| g.waiting && g.unrecorded);
+    work(s, &task, from_phone, unrecorded.then_some(goal::UNRECORDED_NOTE));
 }
 
-fn work(s: &mut Session, task: &str, from_phone: bool) {
+fn work(s: &mut Session, task: &str, from_phone: bool, more: Option<&str>) {
     let (mode, note) = {
         let mut goal = s.goal.goal.borrow_mut();
         let Some(goal) = goal.as_mut() else { return };
         goal.begin();
-        (if goal.unasked { Mode::Unasked } else { Mode::Asking }, goal.working_note())
+        let note = goal.working_note();
+        (if goal.unasked { Mode::Unasked } else { Mode::Asking }, more.map_or(note.clone(), |more| format!("{note}\n\n{more}")))
     };
     let outcome = run(s, mode, task, note, from_phone);
     let Some(goal) = s.goal.goal.borrow_mut().take() else { return };
@@ -405,8 +408,6 @@ fn run(s: &mut Session, mode: Mode, task: &str, note: String, from_phone: bool) 
     outcome
 }
 
-/// Pure — unit-tested. How the work ended: whether the goal is over, and what
-/// the person reads. "Reached" is only said when rak ran the checks itself.
 /// Pure — unit-tested. What the `y` line adds about how far this will run: a
 /// goal carries on by itself, so say what that costs and how to stop it — and
 /// when the person gave `--max-turns`, that it is their number that ends it.
@@ -417,6 +418,8 @@ fn long_run(max_turns: Option<usize>) -> String {
     }
 }
 
+/// Pure — unit-tested. How the work ended: whether the goal is over, and what
+/// the person reads. "Reached" is only said when rak ran the checks itself.
 fn report(goal: &Goal, outcome: &Outcome) -> (bool, Style, String) {
     let spent = format!("{} input tokens so far", grouped(goal.tokens));
     let commands = goal.commands().len();
@@ -433,7 +436,13 @@ fn report(goal: &Goal, outcome: &Outcome) -> (bool, Style, String) {
             );
             return (false, Style::Yellow, text);
         }
-        return (false, Style::Yellow, format!("The goal waits for your answer: type it and the work goes on ({spent})."));
+        let stand = if goal.unrecorded {
+            " The model talks of changing a check but gave no corrected one, so the checks stay as you agreed them: after your \
+             answer rak asks it for the corrected check, and shows it to you before anything changes."
+        } else {
+            ""
+        };
+        return (false, Style::Yellow, format!("The goal waits for your answer: type it and the work goes on ({spent}).{stand}"));
     }
     if done && goal.ran && goal.open() == 0 {
         if commands == 0 {
@@ -552,7 +561,11 @@ mod tests {
         g.begin();
         g.read_answer("NEEDS YOU: which port?");
         let (over, _, text) = report(&g, &Outcome::Done);
-        assert!(!over && text.contains("waits for your answer"), "{text}");
+        assert!(!over && text.contains("waits for your answer") && !text.contains("stay as you agreed"), "{text}");
+        // A change offered in prose is not recorded, and the person is told so.
+        g.read_answer("NEEDS YOU: your call.\n(B) Change the checks: add 'starttls=false' to check 1.");
+        let (over, _, text) = report(&g, &Outcome::Done);
+        assert!(!over && text.contains("the checks stay as you agreed them"), "{text}");
         g.read_answer("NEEDS YOU: the Makefile has no test.\nCHECK 1: Tests pass — run: `python3 -m unittest`");
         let (over, _, text) = report(&g, &Outcome::Done);
         assert!(!over && text.contains("$ python3 -m unittest") && text.contains("y changes it"), "{text}");
