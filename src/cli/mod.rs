@@ -31,6 +31,7 @@ pub mod commands;
 pub mod editor;
 pub mod engines_command;
 pub mod esc;
+pub mod goal_command;
 pub mod keys_command;
 pub mod log;
 pub mod login;

@@ -97,6 +97,8 @@ pub struct Session {
     pub project_key: String,
     pub chat_id: String,
     pub todo: rak::tools::todo::TodoList,
+    /// The chat's `/goal`.
+    pub goal: super::goal_command::Shared,
     /// The next request, guessed in the background after each one in a chat.
     pub suggestion: std::sync::Arc<std::sync::Mutex<rak::suggest::Suggestion>>,
     /// Background helpers started by delegate, and their results.
@@ -1078,25 +1080,43 @@ pub fn run(mut o: Options) -> i32 {
     if learns {
         agent.refusal_note.push_str(rak::skills::save::AFTER_REFUSAL);
     }
+    let goal = super::goal_command::Shared::default();
+    let (goal_check, goal_shell, goal_ui, goal_stop) = (goal.clone(), super::goal_command::shell(&ctx), ui.clone(), stop.clone());
+    let no_fence = o.no_fence || o.any_path;
     let open_steps = todo.clone();
     // A builder in talk mode that worked on the project but sent nothing is sent back
     // once to send its work for review.
     let mut review_check = talk.clone().and_then(rak::talk::ReviewCheck::new);
-    agent.finish_check =
-        Some(Box::new(move |acted| open_steps.open_note().or_else(|| review_check.as_mut().and_then(|check| check.note(acted)))));
-    let marks = todo.clone();
+    agent.finish_check = Some(Box::new(move |acted| {
+        if let Some(note) = goal_check.planning() {
+            return note;
+        }
+        if goal_check.waiting() {
+            return None;
+        }
+        let fenced = super::approval::fence_on(no_fence, super::settings::own_key("RAK_FENCE").as_deref());
+        goal_check
+            .check(&goal_shell, fenced, &goal_ui, &goal_stop)
+            .or_else(|| open_steps.open_note())
+            .or_else(|| review_check.as_mut().and_then(|check| check.note(acted)))
+    }));
+    let (marks, goal_text) = (todo.clone(), goal.clone());
     agent.reply_text = Some(Box::new(move |text: &str| {
+        goal_text.read_reply(text);
         let marked = marks.mark_from_text(text);
         (marked.ticked, marked.note)
     }));
     // In a chat, past the usual limit while the plan moves; a limit the
     // person gave stays what they said.
     if chat && o.max_turns.is_none() && !o.talk {
-        let progress = todo.clone();
-        agent.plan_progress = Some(Box::new(move || progress.progress()));
+        let (steps, goal) = (todo.clone(), goal.clone());
+        agent.plan_progress = Some(Box::new(move || goal.progress(&steps)));
     }
-    let now = todo.clone();
-    agent.task_list_now = Some(Box::new(move || now.current()));
+    let (now, goal_now) = (todo.clone(), goal.clone());
+    agent.task_list_now = Some(Box::new(move || match (goal_now.kept(), now.current()) {
+        (Some(goal), Some(steps)) => Some(format!("{goal}\n\n{steps}")),
+        (goal, steps) => goal.or(steps),
+    }));
 
     agent.stream = live;
 
@@ -1115,7 +1135,8 @@ pub fn run(mut o: Options) -> i32 {
         interactive,
         color: err_color,
         remote: remote.clone(),
-        no_fence: o.no_fence || o.any_path,
+        no_fence,
+        goal: goal.mode.clone(),
     };
     // Writing helpers get a clone: the same auto mode (-y, /yes) and the
     // same "always" answers (a, s, A), so in auto mode they are not asked either.
@@ -1183,6 +1204,7 @@ pub fn run(mut o: Options) -> i32 {
         project_key: rak::sessions::project_key(&ctx.cwd),
         chat_id: rak::sessions::new_id(),
         todo,
+        goal,
         suggestion: Default::default(),
         jobs: helper_jobs,
         background_paused,
@@ -2093,8 +2115,12 @@ pub fn run_one(s: &mut Session, task: &str) -> Outcome {
     s.last_answer = answer.clone();
     settle_fallback(s);
     keep_learned_window(s);
-    update_notes(s, task, &answer, &outcome);
-    if matches!(outcome, Outcome::Done) {
+    // A goal's checks being worked out is not work to note, nor a request to guess after.
+    let planning = s.goal.mode.get() == rak::goal::Mode::Planning;
+    if !planning {
+        update_notes(s, task, &answer, &outcome);
+    }
+    if matches!(outcome, Outcome::Done) && !planning {
         start_suggestion(s, task, &answer);
     }
     // What delegate's helpers and the vision model spent counts as this request's too.
@@ -2168,7 +2194,7 @@ pub fn run_one(s: &mut Session, task: &str) -> Outcome {
     }
     let mut ui = s.ui.borrow_mut();
     ui.end_line();
-    if !ui.live && !answer.trim().is_empty() {
+    if !ui.live && !answer.trim().is_empty() && !planning {
         ui.answer(answer.trim());
     }
     if let Some(problem) = &problem {

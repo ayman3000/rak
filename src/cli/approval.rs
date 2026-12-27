@@ -346,7 +346,13 @@ pub struct Prompter {
     /// --no-fence or --any-path: commands nobody is asked about run with no
     /// fence. RAK_FENCE is read at each call, so /settings counts at once.
     pub no_fence: bool,
+    /// Where the chat's `/goal` is: the yes given at its start covers its
+    /// file edits and commands, and nothing else.
+    pub goal: Rc<Cell<rak::goal::Mode>>,
 }
+
+/// The tools the yes at a goal's start covers.
+const GOAL_TOOLS: [&str; 5] = ["write_file", "edit_file", "apply_patch", "run_shell", "run_terminal"];
 
 /// Pure — unit-tested. What the phone shows for a question: a title, and
 /// the command or the change, line by line (cut to fit a message).
@@ -423,8 +429,17 @@ pub fn fence_on(no_fence: bool, setting: Option<&str>) -> bool {
 /// rest of the session.
 pub fn prompter(p: Prompter) -> impl FnMut(&str, &Value) -> Approval {
     move |name, args| {
+        // A goal's checks are being worked out: a helper may not write either.
+        if p.goal.get() == rak::goal::Mode::Planning {
+            return Approval::No;
+        }
         let server: Option<String> = p.server_of.borrow().get(name).cloned();
-        let allowed = {
+        // The phone's rule holds: while it follows the chat, rak asks.
+        let for_goal = p.goal.get() == rak::goal::Mode::Unasked
+            && server.is_none()
+            && GOAL_TOOLS.contains(&name)
+            && !p.remote.borrow().as_ref().is_some_and(|link| link.live());
+        let allowed = for_goal || {
             let granted = p.granted.borrow();
             granted.everything || granted.tools.contains(name) || server.as_ref().is_some_and(|s| granted.servers.contains(s))
         };
@@ -763,6 +778,7 @@ mod tests {
         // No terminal: anything not allowed is a no, so nothing waits for input.
         let main = Prompter {
             ui,
+            goal: Default::default(),
             auto: Rc::new(Cell::new(false)),
             stop: Stop::new(),
             server_of: Default::default(),
@@ -782,6 +798,22 @@ mod tests {
         assert_eq!(prompter(Prompter { no_fence: true, ..main.clone() })("write", &args), Approval::Yes);
         main.auto.set(false);
         assert_eq!(helper("write", &args), Approval::No);
+
+        // A goal's yes covers its edits and commands, not a server's tools
+        // or saving things for later; before the yes, nothing.
+        main.goal.set(rak::goal::Mode::Unasked);
+        main.server_of.borrow_mut().insert("send_mail".into(), "mail".into());
+        assert_eq!(helper("write_file", &args), Approval::Unasked);
+        assert_eq!(helper("run_shell", &json!({ "command": "ls" })), Approval::Unasked);
+        assert_eq!(helper("send_mail", &json!({})), Approval::No);
+        assert_eq!(helper("save_skill", &json!({ "name": "x" })), Approval::No);
+        main.goal.set(rak::goal::Mode::Asking);
+        assert_eq!(helper("write_file", &args), Approval::No);
+        main.auto.set(true);
+        main.goal.set(rak::goal::Mode::Planning);
+        assert_eq!(helper("write_file", &args), Approval::No);
+        main.goal.set(rak::goal::Mode::Off);
+        main.auto.set(false);
 
         // An A answered for the main agent counts for the helper.
         main.granted.borrow_mut().everything = true;

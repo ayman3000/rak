@@ -212,7 +212,7 @@ pub fn run(s: &mut Session, editor: &mut Editor) {
         if let Some(text) = s.next_line.take() {
             editor.start_with(&text);
         }
-        let mode = format!("{}{}", mode_label(s), brainstorm_label(s));
+        let mode = format!("{}{}{}", mode_label(s), brainstorm_label(s), super::goal_command::label(s));
         let jobs = s.jobs.clone();
         editor.set_footer(Some(Box::new(move |cols, guess| welcome::input_footer(&mode, cols, guess, color, jobs.running_count()))));
         // Background helpers: a note when one ends, the footer redrawn when
@@ -248,12 +248,17 @@ pub fn run(s: &mut Session, editor: &mut Editor) {
                 continue;
             }
             println!("{}", paint(color, Style::Dim, "(from the phone)"));
+            if super::goal_command::takes(s, &line) {
+                super::goal_command::resume(s, &line, true);
+                seen.set(0);
+                continue;
+            }
             println!();
             link.set_busy(true);
             link.begin(&line, true);
-            let more = helpers_extra(s);
+            let more = extras(s);
             seen.set(0); // taken: a result that ends during the request is noted
-            s.extra = join_extra(join_extra(s.extra.take(), more), brainstorm_note(s));
+            s.extra = join_extra(s.extra.take(), more);
             run_one(s, &line);
             link.set_busy(false);
             continue;
@@ -277,15 +282,20 @@ pub fn run(s: &mut Session, editor: &mut Editor) {
             }
             continue;
         }
+        if super::goal_command::takes(s, &input) {
+            super::goal_command::resume(s, &input, false);
+            seen.set(0);
+            continue;
+        }
         println!();
         let link = super::remote::live(s);
         if let Some(link) = &link {
             link.set_busy(true);
             link.begin(&input, false);
         }
-        let more = helpers_extra(s);
+        let more = extras(s);
         seen.set(0); // taken: a result that ends during the request is noted
-        s.extra = join_extra(join_extra(s.extra.take(), more), brainstorm_note(s));
+        s.extra = join_extra(s.extra.take(), more);
         run_one(s, &input);
         if let Some(link) = &link {
             link.set_busy(false);
@@ -499,6 +509,12 @@ fn brainstorm_label(s: &Session) -> String {
 fn brainstorm_note(s: &Session) -> Option<String> {
     let (_, model) = s.brainstorm.as_ref()?.mode.borrow().clone()?;
     Some(super::brainstorm_tool::mode_note(&model))
+}
+
+/// What every request of the person's carries from rak: the helpers' news
+/// and the brainstorm note.
+pub fn extras(s: &mut Session) -> Option<String> {
+    join_extra(helpers_extra(s), brainstorm_note(s))
 }
 
 /// Brainstorm mode belongs to a conversation: a new or resumed one starts without it.
@@ -1464,13 +1480,16 @@ pub fn run_command(s: &mut Session, line: &str) -> bool {
             s.chat_id = rak::sessions::new_id();
             println!("{}", dim("(new conversation — the last one is saved: /resume)"));
             brainstorm_off_for_new_chat(s);
+            super::goal_command::off_for_new_chat(s);
             note_helpers_after_switch(s);
         }
         "resume" | "load" => {
             resume(s, args.trim(), color);
             brainstorm_off_for_new_chat(s);
+            super::goal_command::off_for_new_chat(s);
         }
         "brainstorm" => brainstorm_command(s, args),
+        "goal" => super::goal_command::command(s, args),
         "exit" | "quit" | "q" => return false,
         other => {
             // A skill's own command: "/sdd-plan add login" asks for that skill.

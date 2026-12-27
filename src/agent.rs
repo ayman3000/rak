@@ -303,6 +303,9 @@ pub struct Agent {
     /// limit goes on while steps are being finished and some are open (a
     /// chat). None: the limit is the limit.
     pub plan_progress: Option<PlanProgress>,
+    /// Nothing may change for now: a tool that would need a yes is not run
+    /// and says so (`/goal`, while its checks are being worked out).
+    pub hold: bool,
     /// The live task list, kept by a summary in place of the stale tool result.
     pub task_list_now: Option<TaskListNow>,
     /// Asked for another model when the one in use fails (rak builds it from
@@ -371,6 +374,7 @@ impl Agent {
             finish_check: None,
             reply_text: None,
             plan_progress: None,
+            hold: false,
             task_list_now: None,
             fallback: None,
             input_budget: None,
@@ -906,6 +910,8 @@ impl Agent {
                 if let Some(note) = self.finish_check.as_mut().and_then(|check| check(self.acted)) {
                     let why = if note.starts_with("[talk]") {
                         "nothing was sent for review: asked to send it"
+                    } else if note.starts_with("[goal]") {
+                        "the goal's checks: sent back to them"
                     } else {
                         "the task list has open steps: asked to finish them"
                     };
@@ -1422,6 +1428,10 @@ impl Agent {
         self.tool_calls += 1;
         (self.on_event)(&Event::ToolStarted { name, args: &args });
 
+        if self.hold && tool.needs_approval_for(&args) {
+            (self.on_event)(&Event::ToolFinished { name, ok: false, denied: false, text: crate::goal::HOLD, millis: 0 });
+            return (false, crate::goal::HOLD.to_string(), None);
+        }
         let approval = if tool.needs_approval_for(&args) { (self.approve)(name, &args) } else { Approval::Yes };
         if approval == Approval::No {
             *refused = Some(name.to_string());
@@ -1674,7 +1684,7 @@ fn time_note(elapsed: Duration, limit: Duration, warned: &mut f64) -> Option<Str
 }
 
 fn repairable(error: &str) -> bool {
-    !error.starts_with("There is no tool named") && !error.starts_with(crate::delegate::PAUSED_REFUSAL)
+    error != crate::goal::HOLD && !error.starts_with("There is no tool named") && !error.starts_with(crate::delegate::PAUSED_REFUSAL)
 }
 
 /// Pure — unit-tested. The note sent after an answer that followed a failed tool.
@@ -2120,6 +2130,21 @@ mod tests {
             reply.usage = Usage { input, output: 5, ..Default::default() };
             Ok(reply)
         }
+    }
+
+    #[test]
+    fn while_held_nothing_that_needs_a_yes_runs_and_the_request_goes_on() {
+        let write = || Ok(call("write_file", json!({ "path": "a.txt", "content": "x" })));
+        let mut s = setup("hold", vec![write(), Ok(text("GOAL CHECKS")), write(), Ok(text("done"))], 10);
+        s.agent.on_approval(|_, _| Approval::Yes);
+        s.agent.hold = true;
+        assert_eq!(s.agent.run("Goal: a").outcome, Outcome::Done);
+        assert!(!s.dir.join("a.txt").exists());
+        assert!(s.agent.history().iter().any(|m| m["role"] == "tool" && m["content"] == crate::goal::HOLD));
+        assert_eq!(user_notes(&s.agent).len(), 1, "not asked to repair it: {:?}", user_notes(&s.agent));
+        s.agent.hold = false;
+        s.agent.run("Start");
+        assert!(s.dir.join("a.txt").exists());
     }
 
     #[test]

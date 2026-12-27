@@ -115,9 +115,24 @@ Started without a task, rak opens a chat:
 | `/engines` | Engines rak downloads once and uses from every project. **Typst** makes PDF documents: ask for a report, CV, invoice or letter and the agent writes it in a folder of its own (`report/main.typ`), compiles `report/main.pdf` and looks at a page before handing it over. It is about 45 MB, needs nothing else, and is checked against its SHA-256 when downloaded; Apache-2.0. **Remotion** is for videos written as React code: ask for a video ("a 6-second intro for my app, Arabic subtitle") and the agent calls `use_engine`. The first time, it asks before downloading (about 630 MB, needs Node.js 18+, kept in `~/.local/share/rak/engines`, or `RAK_ENGINES_DIR`); after that it never asks again. The video's code and the finished MP4 stay in your project, in `video/` (no `npm install` there); the agent checks a frame or two before rendering the whole video. `/engines` lists them; `/engines install`, `update` (to the latest version) and `remove` do it by hand, as `rak engines …` does outside a chat. Ctrl-C or Esc stops a download and keeps nothing. Remotion is free for individuals and companies of up to 3 people; bigger companies need [its licence](https://remotion.pro/license). |
 | `/undo` | Take back the files the last request changed: each goes back to how it was before that request, and a file it made is removed. Again for the request before (up to 20). A file changed since by you or another program is left alone and named. What commands (run_shell) changed stays; in a git repo, `git status` shows it. The model is told what was put back with your next request. |
 | `/talk` | In a chat started with `--talk`: who is in this folder's room ([talk mode](talk.md)). |
+| `/goal [what]` | Work held to a finish line rak checks itself: see [Goals](#goals). Alone it shows the goal and its checks; `/goal go on` continues a paused one, `/goal stop` drops it. |
 | `/brainstorm` | Brainstorming with another model: `/brainstorm on MODEL` and the chat's model talks real decisions through with that model first, then tells you what it said, for this conversation; `/brainstorm off` stops it ([how](tools.md#brainstorming-at-every-decision)). |
 | `/clear` | Start a fresh conversation. The last one stays saved. |
 | `/help`, `/exit` | The list of commands; quit (or Ctrl-D). |
+
+## Goals
+
+`/goal build the expense tracker in PLAN.md` has rak work until its own checks say the goal is reached.
+
+1. **The checks.** The model reads what it needs and answers with a list: what must be true, each with a command that proves it where one can. Nothing can be changed yet.
+2. **You agree once.** `y` starts, and file edits and commands run without asking until the goal ends or pauses; on macOS the commands stay inside [the fence](safety.md). `s` starts and asks before each. `c` shows the commands whole. Anything else you type changes the checks. Tools of MCP servers still ask, and so does everything while your phone follows the chat.
+3. **The work.** The chat's limit of 30 model calls moves on while plan steps are finished or more checks pass, up to 210.
+4. **The proof.** When the model says it is done, rak runs the commands itself. One that fails goes back to the model with its output. After three rounds with no more checks passing, rak stops and says which fail.
+
+- "Goal reached" is only said when rak ran the commands and all passed. A check no command can prove is named, for you to look at.
+- A paused goal is shown under the prompt; "go on" continues it. When the model asks you something, your next message is the answer and the work goes on. When it says a check itself is wrong, rak shows the corrected one, and only your `y` changes it.
+- The checks are written by the model: read them before you agree. A weak check proves little.
+- A goal belongs to its conversation: `/clear`, `/resume` and quitting rak drop it. It is not available with `--read-only` or `--talk`.
 
 ## Images
 
