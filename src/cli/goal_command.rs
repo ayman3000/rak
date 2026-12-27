@@ -6,7 +6,7 @@ use super::output::{self, Ui};
 use super::session::{run_one, Session};
 use super::style::{paint, Style};
 use rak::agent::{Outcome, Progress};
-use rak::goal::{self, Goal, Mode};
+use rak::goal::{self, Goal, Mode, Stage};
 use rak::text::{grouped, one_line};
 use rak::tools::{shell::RunShell, todo::TodoList, Ctx, Tool};
 use serde_json::json;
@@ -41,6 +41,25 @@ impl Shared {
     /// nothing else sends the model back.
     pub fn planning(&self) -> Option<Option<String>> {
         (self.mode.get() == Mode::Planning).then(|| self.goal.borrow_mut().as_mut().and_then(Goal::draft_note))
+    }
+
+    /// Where the goal stands for the turn limit (`Agent::goal_running`): the
+    /// agreed work carries on past the chat's limit instead of pausing for a
+    /// "go on", and so, for a few spans, does working out the checks. A goal
+    /// waiting for the person's answer does neither.
+    pub fn stage(&self) -> Stage {
+        if self.mode.get() == Mode::Planning {
+            return Stage::Planning;
+        }
+        if self.mode.get().working() && self.goal.borrow().as_ref().is_some_and(|g| !g.waiting) {
+            return Stage::Working;
+        }
+        Stage::No
+    }
+
+    /// The agreed work is running.
+    pub fn running(&self) -> bool {
+        self.stage() == Stage::Working
     }
 
     /// The model waits for the person: nothing sends it back.
@@ -249,9 +268,10 @@ fn start(s: &mut Session, text: &str) {
                     .to_string()
             } else {
                 format!(
-                    "Start?\n  y  yes: edits and commands run without asking until the goal ends{}\n  s  yes, but ask before each\n  \
-                     c  show the commands whole\n  n  no\n  or type what to change\n› ",
-                    if fenced(s) { "\n     (commands can write only in this project)" } else { "" }
+                    "Start?\n  y  yes: edits and commands run without asking until the goal ends{}{}\n  s  yes, but ask before \
+                     each\n  c  show the commands whole\n  n  no\n  or type what to change\n› ",
+                    if fenced(s) { "\n     (commands can write only in this project)" } else { "" },
+                    long_run(s.o.max_turns)
                 )
             };
             let answer = loop {
@@ -387,6 +407,16 @@ fn run(s: &mut Session, mode: Mode, task: &str, note: String, from_phone: bool) 
 
 /// Pure — unit-tested. How the work ended: whether the goal is over, and what
 /// the person reads. "Reached" is only said when rak ran the checks itself.
+/// Pure — unit-tested. What the `y` line adds about how far this will run: a
+/// goal carries on by itself, so say what that costs and how to stop it — and
+/// when the person gave `--max-turns`, that it is their number that ends it.
+fn long_run(max_turns: Option<usize>) -> String {
+    match max_turns {
+        Some(n) => format!("\n     it pauses at the {n} model calls you asked for (--max-turns)"),
+        None => "\n     it can run for hours and use a lot of tokens — Esc stops it".to_string(),
+    }
+}
+
 fn report(goal: &Goal, outcome: &Outcome) -> (bool, Style, String) {
     let spent = format!("{} input tokens so far", grouped(goal.tokens));
     let commands = goal.commands().len();
@@ -465,6 +495,12 @@ mod tests {
         let mut goal = Goal::new("build it");
         (goal.checks, goal.tokens) = (goal::parse_checks(answer), 120_000);
         goal
+    }
+
+    #[test]
+    fn the_start_question_says_how_far_it_will_run() {
+        assert_eq!(long_run(None), "\n     it can run for hours and use a lot of tokens — Esc stops it");
+        assert_eq!(long_run(Some(50)), "\n     it pauses at the 50 model calls you asked for (--max-turns)");
     }
 
     #[test]

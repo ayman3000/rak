@@ -303,6 +303,12 @@ pub struct Agent {
     /// limit goes on while steps are being finished and some are open (a
     /// chat). None: the limit is the limit.
     pub plan_progress: Option<PlanProgress>,
+    /// Where a goal stands, when there is one. A goal the person agreed to is
+    /// not stopped at the limit for them to say "go on": it carries on by
+    /// itself as long as every span of turns changed a file or moved the plan,
+    /// so a goal runs to its end. Working out its checks carries on too, for
+    /// `goal::PLANNING_SPANS` spans, since nothing may change while it does.
+    pub goal_running: Option<Box<dyn Fn() -> crate::goal::Stage>>,
     /// Nothing may change for now: a tool that would need a yes is not run
     /// and says so (`/goal`, while its checks are being worked out).
     pub hold: bool,
@@ -374,6 +380,7 @@ impl Agent {
             finish_check: None,
             reply_text: None,
             plan_progress: None,
+            goal_running: None,
             hold: false,
             task_list_now: None,
             fallback: None,
@@ -760,6 +767,9 @@ impl Agent {
         let limited = span != usize::MAX;
         // Steps finished when the current span of turns began.
         let mut finished_before = self.plan_progress.as_ref().map_or(0, |progress| progress().finished);
+        // Files changed when the current span of turns began: for a goal,
+        // work done is progress too, since one step can take many turns.
+        let mut changed_before = self.changed.len();
         let input_at_start = self.usage.input;
         let mut budget_warned = false;
         let mut repeated: (String, usize) = (String::new(), 0);
@@ -787,10 +797,40 @@ impl Agent {
         let mut turn = 0;
         loop {
             if turn >= limit {
-                let Some(finished) = self.goes_on(finished_before).filter(|_| limit < span.saturating_mul(MAX_SPANS)) else { break };
-                finished_before = finished;
+                let moved = self.goes_on(finished_before);
+                let stage = self.goal_running.as_ref().map_or(crate::goal::Stage::No, |running| running());
+                // A goal the person agreed to runs to its end: no ceiling, and
+                // changed files count as progress, since one step can take many
+                // turns. Everything else keeps the chat's 7 spans and asks.
+                let worked = self.changed.len() > changed_before;
+                let goal = stage == crate::goal::Stage::Working;
+                let carry = match stage {
+                    crate::goal::Stage::Working => worked || moved.is_some(),
+                    crate::goal::Stage::Planning => limit < span.saturating_mul(crate::goal::PLANNING_SPANS),
+                    crate::goal::Stage::No => moved.is_some() && limit < span.saturating_mul(MAX_SPANS),
+                };
+                if !carry {
+                    break;
+                }
+                finished_before = moved.unwrap_or(finished_before);
+                changed_before = self.changed.len();
                 limit += span;
-                (self.on_event)(&Event::Note(&format!("{turn} model calls so far and the plan is moving: carrying on")));
+                // Where it stands, since nobody is being asked any more.
+                let note = if stage == crate::goal::Stage::Planning {
+                    format!("{turn} model calls · still working out the goal's checks: carrying on")
+                } else if goal {
+                    let now = self.plan_progress.as_ref().map(|progress| progress()).unwrap_or_default();
+                    let files = self.changed.len();
+                    format!(
+                        "{turn} model calls · {} of {} steps and checks done · {files} file{} changed: carrying on",
+                        now.finished,
+                        now.finished + now.open,
+                        if files == 1 { "" } else { "s" }
+                    )
+                } else {
+                    format!("{turn} model calls so far and the plan is moving: carrying on")
+                };
+                (self.on_event)(&Event::Note(&note));
             }
             turn += 1;
             budget = budget_for(self.config.context_window, definitions_size);
@@ -2732,6 +2772,44 @@ mod tests {
         assert_eq!(result.answer, "Listed twice; nothing else done.");
         let last = &s.seen.borrow()[2];
         assert!(last.last().unwrap()["content"].as_str().unwrap().contains("turn limit"));
+    }
+
+    #[test]
+    fn a_goal_carries_on_while_its_work_changes_files() {
+        // Two turns per span: the first span writes, the second writes again,
+        // the third only reads — so the work stops there, not at the limit.
+        let write = |n: usize| Ok(call("write_file", json!({ "path": format!("f{n}.txt"), "content": "x" })));
+        let read = || Ok(call("list_dir", json!({ "path": "." })));
+        let replies = vec![write(1), write(2), write(3), write(4), read(), read(), Ok(text("Where it stands."))];
+        let mut s = setup("goal-runs", replies, 2);
+        s.agent.goal_running = Some(Box::new(|| crate::goal::Stage::Working));
+        let result = s.agent.run("reach the goal");
+        assert_eq!(result.outcome, Outcome::MaxTurns);
+        assert_eq!(result.turns, 6, "two spans of work were added, the span that changed nothing was not");
+        assert_eq!(s.agent.changed_files().len(), 4);
+    }
+
+    #[test]
+    fn working_out_the_checks_carries_on_for_a_few_spans_then_asks() {
+        // Nothing may change while the checks are written, so reading alone
+        // carries it on — but only to goal::PLANNING_SPANS spans.
+        let read = |n: usize| Ok(call("list_dir", json!({ "path": format!("dir{n}") })));
+        let replies = (0..20).map(read).chain([Ok(text("GOAL CHECKS\n1. Something"))]).collect();
+        let mut s = setup("goal-planning", replies, 2);
+        s.agent.goal_running = Some(Box::new(|| crate::goal::Stage::Planning));
+        let result = s.agent.run("reach the goal");
+        assert_eq!(result.outcome, Outcome::MaxTurns);
+        assert_eq!(result.turns, 2 * crate::goal::PLANNING_SPANS, "reading carried on, but not for ever");
+    }
+
+    #[test]
+    fn without_a_goal_the_limit_still_asks_the_person() {
+        let write = |n: usize| Ok(call("write_file", json!({ "path": format!("g{n}.txt"), "content": "x" })));
+        let replies = vec![write(1), write(2), write(3), Ok(text("Where it stands."))];
+        let mut s = setup("no-goal", replies, 2);
+        let result = s.agent.run("do some work");
+        assert_eq!(result.outcome, Outcome::MaxTurns);
+        assert_eq!(result.turns, 2, "changed files alone do not carry a plain request past its limit");
     }
 
     #[test]

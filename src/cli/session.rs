@@ -1109,8 +1109,9 @@ pub fn run(mut o: Options) -> i32 {
     // In a chat, past the usual limit while the plan moves; a limit the
     // person gave stays what they said.
     if chat && o.max_turns.is_none() && !o.talk {
-        let (steps, goal) = (todo.clone(), goal.clone());
-        agent.plan_progress = Some(Box::new(move || goal.progress(&steps)));
+        let (steps, progress_goal, running_goal) = (todo.clone(), goal.clone(), goal.clone());
+        agent.plan_progress = Some(Box::new(move || progress_goal.progress(&steps)));
+        agent.goal_running = Some(Box::new(move || running_goal.stage()));
     }
     let (now, goal_now) = (todo.clone(), goal.clone());
     agent.task_list_now = Some(Box::new(move || match (goal_now.kept(), now.current()) {
@@ -2159,7 +2160,7 @@ pub fn run_one(s: &mut Session, task: &str) -> Outcome {
         Outcome::Refused { tool } => Some(format!("stopped: {tool} was not approved. Nothing was changed by it.")),
         Outcome::MaxTurns => {
             let chat = s.ui.borrow().chat;
-            Some(limit_text(turns, chat, s.o.max_turns.is_some(), &s.todo.open_steps()))
+            Some(limit_text(turns, chat, s.o.max_turns.is_some(), &s.todo.open_steps(), s.goal.running()))
         }
         Outcome::OverBudget => Some("stopped at the token budget.".to_string()),
         Outcome::Loop => Some("stopped: the model kept repeating the same call with the same result.".to_string()),
@@ -2263,9 +2264,16 @@ pub fn turn_limit(asked: Option<usize>, chat: bool) -> usize {
 
 /// Pure — unit-tested. What the person reads when the turn limit ended a
 /// request: how to go on, and in a chat which steps of the plan are left.
-pub fn limit_text(turns: usize, chat: bool, asked: bool, open: &[String]) -> String {
+pub fn limit_text(turns: usize, chat: bool, asked: bool, open: &[String], goal: bool) -> String {
     if !chat || asked {
         return format!("stopped at the turn limit ({turns}). Raise it with --max-turns.");
+    }
+    // A goal runs to its end while something changes, so reaching the limit
+    // means the last turns changed nothing: say that, not just the number.
+    if goal {
+        return format!(
+            "paused after {turns} model calls, because the last 30 changed no file and finished no step. Say \"go on\" to              carry on, or say what to do instead."
+        );
     }
     let mut left = open.iter().take(3).map(|step| rak::text::one_line(step, 60)).collect::<Vec<_>>().join(" · ");
     if open.len() > 3 {
@@ -2689,13 +2697,13 @@ mod tests {
     #[test]
     fn a_chat_that_reached_its_limit_says_what_is_open_and_how_to_go_on() {
         let steps = |n: usize| (1..=n).map(|i| format!("{i}. Phase {i}")).collect::<Vec<_>>();
-        assert_eq!(limit_text(30, true, false, &[]), "paused after 30 model calls. Say \"go on\" to continue.");
+        assert_eq!(limit_text(30, true, false, &[], false), "paused after 30 model calls. Say \"go on\" to continue.");
         assert_eq!(
-            limit_text(60, true, false, &steps(5)),
+            limit_text(60, true, false, &steps(5), false),
             "paused after 60 model calls. Still open: 1. Phase 1 · 2. Phase 2 · 3. Phase 3 · and 2 more. Say \"go on\" to continue."
         );
-        assert_eq!(limit_text(50, true, true, &steps(1)), "stopped at the turn limit (50). Raise it with --max-turns.");
-        assert_eq!(limit_text(50, false, true, &[]), "stopped at the turn limit (50). Raise it with --max-turns.");
+        assert_eq!(limit_text(50, true, true, &steps(1), false), "stopped at the turn limit (50). Raise it with --max-turns.");
+        assert_eq!(limit_text(50, false, true, &[], false), "stopped at the turn limit (50). Raise it with --max-turns.");
     }
 
     #[test]

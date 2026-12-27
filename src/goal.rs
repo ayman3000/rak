@@ -17,6 +17,24 @@ pub const NEEDS_YOU: &str = "NEEDS YOU:";
 /// sending the model back.
 pub const MAX_STUCK: usize = 3;
 
+/// Where a goal stands when a request reaches its turn limit
+/// (`Agent::goal_running`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Stage {
+    /// No goal, or one nobody has agreed to run.
+    #[default]
+    No,
+    /// The checks are being worked out. Nothing may change, so there is no
+    /// work to measure: a few spans of reading, then the person is asked.
+    Planning,
+    /// Agreed and running: it carries on while the work moves.
+    Working,
+}
+
+/// Spans of turns the checks may take before the person is asked (3 × 30 = 90
+/// model calls in a chat). Reading a big project takes more than one span.
+pub const PLANNING_SPANS: usize = 3;
+
 /// Most checks kept from the model's list.
 const MAX_CHECKS: usize = 24;
 
