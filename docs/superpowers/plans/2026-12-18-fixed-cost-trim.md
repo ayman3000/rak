@@ -681,8 +681,8 @@ Run by the controller (long, uses the model servers). `rak-base` is main's build
 - [ ] **Step 1: Small tasks, two cloud models**
 
 ```bash
-python3 bench/against_pi.py --model kimi-k2.6:cloud --window 262144 --attempts 3 --agents rak-base,rak --rak-base /tmp/claude-501/rak-main/target/release/rak
-python3 bench/against_pi.py --model deepseek-v4.1-flash:cloud --window 262144 --attempts 3 --agents rak-base,rak --rak-base /tmp/claude-501/rak-main/target/release/rak
+python3 bench/compare.py --model kimi-k2.6:cloud --attempts 3 --agents rak-base,rak --rak-base /tmp/claude-501/rak-main/target/release/rak
+python3 bench/compare.py --model deepseek-v4.1-flash:cloud --attempts 3 --agents rak-base,rak --rak-base /tmp/claude-501/rak-main/target/release/rak
 ```
 
 Pass: rak's checks ≥ rak-base's on each model (2026-12-18 baseline: kimi 121/123, deepseek 123/123); no tests changed.
@@ -690,8 +690,8 @@ Pass: rak's checks ≥ rak-base's on each model (2026-12-18 baseline: kimi 121/1
 - [ ] **Step 2: Small tasks, a small local model and a medium cloud one**
 
 ```bash
-python3 bench/against_pi.py --model qwen2.5:latest --window 32768 --attempts 2 --agents rak-base,rak --rak-base /tmp/claude-501/rak-main/target/release/rak
-python3 bench/against_pi.py --model gpt-oss:20b-cloud --window 131072 --attempts 2 --agents rak-base,rak --rak-base /tmp/claude-501/rak-main/target/release/rak
+python3 bench/compare.py --model qwen2.5:latest --attempts 2 --agents rak-base,rak --rak-base /tmp/claude-501/rak-main/target/release/rak
+python3 bench/compare.py --model gpt-oss:20b-cloud --attempts 2 --agents rak-base,rak --rak-base /tmp/claude-501/rak-main/target/release/rak
 ```
 
 Pass: no drop against rak-base. Also count, from the `.jsonl` logs, how often `load_tools` was called and whether any run failed for want of a grouped tool (a call to a tool with "There is no tool named").
@@ -699,7 +699,7 @@ Pass: no drop against rak-base. Also count, from the `.jsonl` logs, how often `l
 - [ ] **Step 3: The long task**
 
 ```bash
-python3 bench/against_pi.py --tasks-dir bench/long --only holds --model kimi-k2.6:cloud --window 262144 --attempts 3 --agents rak-base,rak --timeout 1800 --rak-base /tmp/claude-501/rak-main/target/release/rak
+python3 bench/compare.py --tasks-dir bench/long --only holds --model kimi-k2.6:cloud --attempts 3 --agents rak-base,rak --timeout 1800 --rak-base /tmp/claude-501/rak-main/target/release/rak
 ```
 
 Pass: rak ≥ 104/108 and no changed tests.

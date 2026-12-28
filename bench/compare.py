@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""rak variants against Pi on rak's own benchmark tasks (bench/tasks), same model through local Ollama.
+"""rak variants against each other on rak's own benchmark tasks (bench/tasks), same model through local Ollama.
 
 Each run: a fresh copy of the task's start files in its own temp folder, a fresh home/profile for the agent, the
 task text as the request, the agent's own defaults. Afterwards the hidden tests are copied in and every test case
@@ -20,8 +20,8 @@ run_terminal calls in its --log) and `claimed_unchecked`: the final answer says 
 (ran/run/tested/verified/works), the run made no run_terminal call, and not every hidden check passed. A rough
 signal, not a verdict (bench/terminal/README.md).
 
-  python3 bench/against_pi.py --model kimi-k2.6:cloud --window 262144 --attempts 2 --label cloud \
-      --agents rak-base,rak,rak-notodo,pi --rak-base /path/to/main/rak --pi /path/to/pi
+  python3 bench/compare.py --model kimi-k2.6:cloud --attempts 2 --label cloud \
+      --agents rak-base,rak,rak-notodo --rak-base /path/to/main/rak
 """
 import argparse, hashlib, json, os, pathlib, re, shutil, statistics, subprocess, sys, tempfile, threading, time
 
@@ -132,22 +132,6 @@ def rak_numbers(out, log):
             "terminal_calls": terminal_calls, "answer": d.get("answer") or ""}
 
 
-def pi_numbers(out):
-    calls = inp = cached = output = 0
-    for line in out.split("\n"):
-        try:
-            e = json.loads(line)
-        except ValueError:
-            continue
-        if e.get("type") == "message_end" and e.get("message", {}).get("role") == "assistant":
-            u = e["message"].get("usage") or {}
-            calls += 1
-            inp += (u.get("input") or 0) + (u.get("cacheRead") or 0)
-            cached += u.get("cacheRead") or 0
-            output += u.get("output") or 0
-    return {"calls": calls, "input": inp, "cached": cached, "output": output, "todo_alone": 0, "outcome": "done" if calls else "?"}
-
-
 CLAIM = re.compile(r"\b(ran|run|tested|verified|works)\b", re.I)
 
 
@@ -215,32 +199,23 @@ def one_run(a, agent, task, attempt, out_dir, tmp, bins):
     home.mkdir()
     before = file_hashes(work)
     text = (task / "task.md").read_text().strip()
-    env = {"PATH": os.path.dirname(shutil.which("node") or "/usr/bin/node") + ":" + str(pathlib.Path(sys.executable).parent) + ":/usr/local/bin:/usr/bin:/bin",
+    env = {"PATH": str(pathlib.Path(sys.executable).parent) + ":/usr/local/bin:/usr/bin:/bin",
            "HOME": str(home), "NO_COLOR": "1", "TERM": "dumb"}
-    if agent in RAK_AGENTS:
-        env.update(provider_keys())
+    env.update(provider_keys())
     log = tmp / "agent-log.jsonl"  # inside the run's temp folder, copied to the results afterwards
     base = f"{task.name}-{attempt}-{agent}"
-    if agent in RAK_AGENTS:
-        cmd = [bins["rak-base" if agent == "rak-base" else "rak"], "-y", "--json", "--log", str(log), "--provider", a.provider, "-m", a.model]
-        if agent == "rak-notodo":
-            cmd += ["--tools", NO_TODO]
-        if agent == "rak-term":
-            cmd.append("--terminal-check")
-        cmd.append(text)
-    else:
-        agent_dir = home / ".pi" / "agent"
-        agent_dir.mkdir(parents=True)
-        (agent_dir / "models.json").write_text(json.dumps({"providers": {"ollama": {
-            "baseUrl": f"{OLLAMA}/v1", "api": "openai-completions", "apiKey": "ollama",
-            "models": [{"id": a.model, "contextWindow": a.window}]}}}))
-        cmd = [a.pi, "--mode", "json", "--no-session", "--agent-dir", str(agent_dir), "--model", f"ollama/{a.model}", text]
+    cmd = [bins["rak-base" if agent == "rak-base" else "rak"], "-y", "--json", "--log", str(log), "--provider", a.provider, "-m", a.model]
+    if agent == "rak-notodo":
+        cmd += ["--tools", NO_TODO]
+    if agent == "rak-term":
+        cmd.append("--terminal-check")
+    cmd.append(text)
     out, err, seconds, rss_mb, timed_out = run(cmd, work, env, a.timeout)
     (out_dir / f"{base}.out").write_text(out)
     (out_dir / f"{base}.err").write_text(err[-20000:])
     if log.exists():
         shutil.copy2(log, out_dir / f"{base}.jsonl")
-    numbers = pi_numbers(out) if agent == "pi" else rak_numbers(out, log)
+    numbers = rak_numbers(out, log)
     after = file_hashes(work)
     changed_tests = [f for f, h in before.items() if after.get(f) != h]
     passed, total, requirements = grade(task, work)
@@ -249,34 +224,30 @@ def one_run(a, agent, task, attempt, out_dir, tmp, bins):
            "changed_tests": changed_tests, **numbers}
     if requirements is not None:
         row["requirements"] = requirements
-    if agent in RAK_AGENTS:
-        row["claimed_unchecked"] = claimed_unchecked(row.pop("answer"), row["terminal_calls"], passed, total)
-    else:
-        row.pop("answer", None)
+    row["claimed_unchecked"] = claimed_unchecked(row.pop("answer"), row["terminal_calls"], passed, total)
     return row
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
-    ap.add_argument("--window", type=int, required=True, help="context window told to Pi (rak finds its own)")
     ap.add_argument("--attempts", type=int, default=1)
     ap.add_argument("--only", default="")
     ap.add_argument("--tasks-dir", default=str(TASKS), help="folder of task folders (default: bench/tasks)")
     ap.add_argument("--timeout", type=int, default=900)
     ap.add_argument("--label", default="run")
-    ap.add_argument("--agents", default="rak,pi", help="from rak, rak-base, rak-notodo, rak-noterm, rak-term, pi")
+    ap.add_argument("--agents", default="rak", help="from rak, rak-base, rak-notodo, rak-noterm, rak-term")
     ap.add_argument("--rak", default=str(REPO / "target/release/rak"))
     ap.add_argument("--rak-base", default="")
-    ap.add_argument("--pi", default="")
-    ap.add_argument("--provider", default="ollama", help="rak's provider; its key is read from ~/.config/rak/.env (rak agents only)")
+    ap.add_argument("--provider", default="ollama", help="rak's provider; its key is read from ~/.config/rak/.env")
     a = ap.parse_args()
     agents = a.agents.split(",")
-    if "pi" in agents and not a.pi:
-        ap.error("--pi is required when pi is in --agents")
+    unknown = [x for x in agents if x not in RAK_AGENTS]
+    if unknown:
+        ap.error(f"unknown agent: {', '.join(unknown)}")
     if "rak-base" in agents and not a.rak_base:
         ap.error("--rak-base is required when rak-base is in --agents")
-    out_dir = REPO / "bench" / "results" / f"against-pi-{a.label}-{time.strftime('%Y%m%d-%H%M%S')}"
+    out_dir = REPO / "bench" / "results" / f"compare-{a.label}-{time.strftime('%Y%m%d-%H%M%S')}"
     out_dir.mkdir(parents=True)
     tasks_dir = pathlib.Path(a.tasks_dir).resolve()
     tasks = [t for t in sorted(tasks_dir.iterdir()) if (t / "start").is_dir() and a.only in t.name]

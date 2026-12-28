@@ -13,8 +13,8 @@ most requests. Models break the rule anyway:
 - **2026-12-11, the long benchmark** (bench/long/holds, kimi-k2.6:cloud, run 1): the request said "don't
   change existing tests". rak's change broke some; from step 16 to step 50 it edited `tests/helpers.py`,
   `tests/test_cli.py` (4 times) and `tests/test_report.py` (4 times), re-running the suite after each. About
-  25 of its 63 calls went into that loop, and it failed the requirement. Pi, on the same task, fixed its code.
-- **A friend's benchmark** (Qwen 35B, 2026-12-10): rak "rewrote the supplied tests in another run".
+  25 of its 63 calls went into that loop, and it failed the requirement.
+- **An outside benchmark** (Qwen 35B, 2026-12-10): rak "rewrote the supplied tests in another run".
 
 A rule in the prompt is far from the moment of the mistake, many steps earlier. The fix is a reminder at
 that moment, from the tool that makes the edit.

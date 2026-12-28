@@ -22,7 +22,7 @@ the server:
   the rules (don't edit tests to make them pass, report only what was checked), so a cut prompt is a
   model working without its rules, with no sign of it anywhere.
 
-This affects everyone who runs rak against a local model, on any task. A friend's benchmark (Qwen 35B,
+This affects everyone who runs rak against a local model, on any task. An outside benchmark (Qwen 35B,
 8,192-token window) showed it: repeated summarizing, a hit context limit, and supplied tests rewritten.
 
 ## The goal

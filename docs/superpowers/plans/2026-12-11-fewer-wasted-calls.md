@@ -6,7 +6,7 @@
 
 **Architecture:** `todo.rs` learns to read `[done: n]` markers and number its steps. The agent gets a hook that sees every reply's text; the CLI wires it to the task list. `edit_file` accepts an `edits` list applied all-or-nothing. Two prompt lines change, and one is added when only one Python is installed. Then three benchmark runs (small tasks, a real-project bug, a second model) decide what stays.
 
-**Tech Stack:** Rust (`serde_json`), Python 3 for benchmark scripts, Pi 1.9.0 (installed at `/private/tmp/claude-501/-Users-aymanmoustafa-projects-my-repos-packages-swift-rak/e8eb7226-9d28-4eb1-a808-5ee46a013783/scratchpad/pi/node_modules/.bin/pi`).
+**Tech Stack:** Rust (`serde_json`), Python 3 for benchmark scripts.
 
 **Spec:** `docs/superpowers/specs/2026-12-11-fewer-wasted-calls-design.md`
 
@@ -30,7 +30,7 @@
 - `src/cli/session.rs`: wires the hook to the task list; the Python line.
 - `src/tools/fs.rs`: `edit_file`'s `edits`.
 - `bench/real_bug/` (new): the real-project task, its hidden test, `run.py`.
-- `bench/against_pi.py` (new): small-task runs, rak variants against Pi.
+- `bench/compare.py` (new): small-task runs, rak variants against each other.
 - `docs/tools.md`, `docs/benchmarks.md`.
 
 ---
@@ -813,7 +813,7 @@ git commit -m "Prompt: read named files first, plan with the first reads, mark p
 - Create: `bench/real_bug/task.md`, `bench/real_bug/hidden.rs`, `bench/real_bug/run.py`
 
 **Interfaces:**
-- Produces: `python3 bench/real_bug/run.py --model M --agents rak-base,rak,rak-notodo,pi --attempts N --rak PATH --rak-base PATH --pi PATH` printing one line per run and a summary, writing `bench/results/real-bug-<time>/results.json`.
+- Produces: `python3 bench/real_bug/run.py --model M --agents rak-base,rak,rak-notodo --attempts N --rak PATH --rak-base PATH` printing one line per run and a summary, writing `bench/results/real-bug-<time>/results.json`.
 
 The bug: rak `v0.1.0-alpha.47` (about 30,000 lines of Rust). A diff that removes a line starting with `-- ` (an SQL comment) reads as a `--- ` file header and is dropped, so `apply_patch` reports success but leaves the comment. Fixed in commit `87f2002`.
 
@@ -928,8 +928,8 @@ a removed "-- comment" line. Each agent gets a clean copy, the symptom and a rep
 and its own defaults. Afterwards a hidden test (bench/real_bug/hidden.rs) goes into src/tools/patch.rs and
 the library's tests run.
 
-  python3 bench/real_bug/run.py --model kimi-k2.6:cloud --attempts 3 --agents rak-base,rak,rak-notodo,pi \
-      --rak target/release/rak --rak-base /path/to/main/rak --pi /path/to/pi
+  python3 bench/real_bug/run.py --model kimi-k2.6:cloud --attempts 3 --agents rak-base,rak,rak-notodo \
+      --rak target/release/rak --rak-base /path/to/main/rak
 """
 import argparse, json, os, pathlib, re, shutil, statistics, subprocess, sys, tempfile, threading, time
 
@@ -995,22 +995,6 @@ def rak_numbers(out, log):
             "output": d.get("output_tokens", 0), "todo_alone": todo_alone}
 
 
-def pi_numbers(out):
-    calls = inp = cached = output = 0
-    for line in out.split("\n"):
-        try:
-            e = json.loads(line)
-        except ValueError:
-            continue
-        if e.get("type") == "message_end" and e.get("message", {}).get("role") == "assistant":
-            u = e["message"].get("usage") or {}
-            calls += 1
-            inp += (u.get("input") or 0) + (u.get("cacheRead") or 0)
-            cached += u.get("cacheRead") or 0
-            output += u.get("output") or 0
-    return {"calls": calls, "input": inp, "cached": cached, "output": output, "todo_alone": 0}
-
-
 def grade(work, target):
     with open(work / "src/tools/patch.rs", "a") as f:
         f.write((HERE / "hidden.rs").read_text())
@@ -1028,13 +1012,11 @@ def grade(work, target):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
-    ap.add_argument("--window", type=int, default=262144, help="context window told to Pi")
-    ap.add_argument("--agents", default="rak,pi")
+    ap.add_argument("--agents", default="rak")
     ap.add_argument("--attempts", type=int, default=3)
     ap.add_argument("--timeout", type=int, default=1800)
     ap.add_argument("--rak", default=str(REPO / "target/release/rak"))
     ap.add_argument("--rak-base", default="")
-    ap.add_argument("--pi", default="")
     a = ap.parse_args()
     out_dir = REPO / "bench" / "results" / f"real-bug-{time.strftime('%Y%m%d-%H%M%S')}"
     out_dir.mkdir(parents=True)
@@ -1059,21 +1041,13 @@ def main():
                    "CARGO_TARGET_DIR": str(target), "RUSTUP_HOME": os.environ.get("RUSTUP_HOME", str(pathlib.Path.home() / ".rustup")),
                    "CARGO_HOME": os.environ.get("CARGO_HOME", str(pathlib.Path.home() / ".cargo"))}
             log = out_dir / f"{attempt}-{agent}.jsonl"
-            if agent in ("rak", "rak-base", "rak-notodo"):
-                binary = a.rak_base if agent == "rak-base" else a.rak
-                cmd = [binary, "-y", "--json", "--log", str(log), "--provider", "ollama", "-m", a.model]
-                if agent == "rak-notodo":
-                    cmd += ["--tools", NO_TODO]
-                cmd.append(task)
-            else:
-                agent_dir = home / ".pi" / "agent"
-                agent_dir.mkdir(parents=True)
-                (agent_dir / "models.json").write_text(json.dumps({"providers": {"ollama": {
-                    "baseUrl": "http://localhost:11434/v1", "api": "openai-completions", "apiKey": "ollama",
-                    "models": [{"id": a.model, "contextWindow": a.window}]}}}))
-                cmd = [a.pi, "--mode", "json", "--no-session", "--agent-dir", str(agent_dir), "--model", f"ollama/{a.model}", task]
+            binary = a.rak_base if agent == "rak-base" else a.rak
+            cmd = [binary, "-y", "--json", "--log", str(log), "--provider", "ollama", "-m", a.model]
+            if agent == "rak-notodo":
+                cmd += ["--tools", NO_TODO]
+            cmd.append(task)
             out, err, seconds, rss, timed_out = run(cmd, work, env, a.timeout)
-            numbers = pi_numbers(out) if agent == "pi" else rak_numbers(out, log)
+            numbers = rak_numbers(out, log)
             tests_changed = subprocess.run(["git", "diff", "--stat", "HEAD", "--", "tests", "src/**/tests*"], cwd=work, capture_output=True, text=True).stdout.strip()
             diff = subprocess.run(["git", "diff", "HEAD"], cwd=work, capture_output=True, text=True).stdout
             hidden_passed, hidden_total, suite_failed = grade(work, target)
@@ -1118,44 +1092,44 @@ Expected: one line, hidden tests 4/4 or fewer, a suite count, calls and tokens; 
 
 ```bash
 git add bench/real_bug
-git commit -m "Benchmark: a real bug in rak's own code (alpha.47), hidden test, runner for rak and Pi"
+git commit -m "Benchmark: a real bug in rak's own code (alpha.47), hidden test, runner for rak variants"
 ```
 
 ---
 
-### Task 6: Small tasks against Pi, as a script in the repo
+### Task 6: Small tasks, as a script in the repo
 
 **Files:**
-- Create: `bench/against_pi.py` (from `/private/tmp/claude-501/-Users-aymanmoustafa-projects-my-repos-packages-swift-rak/e8eb7226-9d28-4eb1-a808-5ee46a013783/scratchpad/pi/bench_pi.py`)
+- Create: `bench/compare.py` (from the scratch script used for the first measurements)
 
 - [ ] **Step 1: Copy and adapt**
 
 ```bash
-cp /private/tmp/claude-501/-Users-aymanmoustafa-projects-my-repos-packages-swift-rak/e8eb7226-9d28-4eb1-a808-5ee46a013783/scratchpad/pi/bench_pi.py bench/against_pi.py
+cp <scratch script> bench/compare.py
 ```
 
-Then edit `bench/against_pi.py`:
+Then edit `bench/compare.py`:
 
 - `REPO = pathlib.Path(__file__).resolve().parent.parent` (not a fixed path); `TASKS = REPO / "bench" / "tasks"`.
-- Remove the fixed `RAK`, `RAK_RELEASED`, `PI` constants; add arguments `--rak` (default `REPO / "target/release/rak"`), `--rak-base` (default empty), `--pi` (required when `pi` is in `--agents`).
-- Agents: `rak`, `rak-base` (uses `--rak-base`), `rak-notodo` (uses `--rak` with `--tools` set to `list_dir,search_files,code_map,read_file,fetch_url,write_file,edit_file,apply_patch,run_shell,use_skill,use_engine,view_image,delegate`), `pi`. Replace every `"rak71"` with `"rak-base"`.
+- Remove the fixed `RAK` and `RAK_RELEASED` constants; add arguments `--rak` (default `REPO / "target/release/rak"`), `--rak-base` (default empty).
+- Agents: `rak`, `rak-base` (uses `--rak-base`), `rak-notodo` (uses `--rak` with `--tools` set to `list_dir,search_files,code_map,read_file,fetch_url,write_file,edit_file,apply_patch,run_shell,use_skill,use_engine,view_image,delegate`). Replace every `"rak71"` with `"rak-base"`.
 - For rak agents add `--log <out_dir>/<task>-<attempt>-<agent>.jsonl` and count `todo_alone` the same way as `bench/real_bug/run.py`'s `rak_numbers` (copy that function in; the two scripts are separate tools, a shared module isn't worth it).
-- Results go to `REPO / "bench" / "results" / f"against-pi-{label}-{time}"`.
+- Results go to `REPO / "bench" / "results" / f"compare-{label}-{time}"`.
 - The summary line also prints `uncached` (input − cached) and `todo alone`.
 
 - [ ] **Step 2: Smoke-test**
 
 ```bash
-python3 bench/against_pi.py --model kimi-k2.6:cloud --window 262144 --only 2-top --agents rak,pi --pi /private/tmp/claude-501/-Users-aymanmoustafa-projects-my-repos-packages-swift-rak/e8eb7226-9d28-4eb1-a808-5ee46a013783/scratchpad/pi/node_modules/.bin/pi --label smoke
+python3 bench/compare.py --model kimi-k2.6:cloud --only 2-top --agents rak --label smoke
 ```
 
-Expected: two lines, both 8/8 checks or close, then the summary.
+Expected: one line, 8/8 checks or close, then the summary.
 
 - [ ] **Step 3: Commit**
 
 ```bash
-git add bench/against_pi.py
-git commit -m "Benchmark: rak variants against Pi on the small tasks"
+git add bench/compare.py
+git commit -m "Benchmark: rak variants on the small tasks"
 ```
 
 ---
@@ -1173,25 +1147,24 @@ cargo build --release
 B=$(mktemp -d); git worktree add -q --detach $B main
 (cd $B && CARGO_TARGET_DIR=$B/target cargo build --release -q)
 cp $B/target/release/rak /tmp/rak-base && git worktree remove --force $B
-PI=/private/tmp/claude-501/-Users-aymanmoustafa-projects-my-repos-packages-swift-rak/e8eb7226-9d28-4eb1-a808-5ee46a013783/scratchpad/pi/node_modules/.bin/pi
 ```
 
 - [ ] **Step 2: Small tasks, kimi**
 
 ```bash
-python3 bench/against_pi.py --model kimi-k2.6:cloud --window 262144 --attempts 2 --agents rak-base,rak,pi --rak-base /tmp/rak-base --pi $PI --label kimi
+python3 bench/compare.py --model kimi-k2.6:cloud --attempts 2 --agents rak-base,rak --rak-base /tmp/rak-base --label kimi
 ```
 
 - [ ] **Step 3: Small tasks, a second model**
 
 ```bash
-python3 bench/against_pi.py --model deepseek-v4.1-flash:cloud --window 1048576 --attempts 2 --agents rak-base,rak,pi --rak-base /tmp/rak-base --pi $PI --label deepseek
+python3 bench/compare.py --model deepseek-v4.1-flash:cloud --attempts 2 --agents rak-base,rak --rak-base /tmp/rak-base --label deepseek
 ```
 
 - [ ] **Step 4: The real-project bug, with and without the task list**
 
 ```bash
-python3 bench/real_bug/run.py --model kimi-k2.6:cloud --attempts 3 --agents rak-base,rak,rak-notodo,pi --rak-base /tmp/rak-base --pi $PI
+python3 bench/real_bug/run.py --model kimi-k2.6:cloud --attempts 3 --agents rak-base,rak,rak-notodo --rak-base /tmp/rak-base
 ```
 
 This takes a while (a Rust build per grade). Run it in the background if needed.
@@ -1210,7 +1183,7 @@ In `docs/tools.md`, under `edit_file`, add the `edits` form, and under `todo`, t
 
 ```bash
 git add docs/benchmarks.md docs/tools.md
-git commit -m "Benchmarks: fewer wasted calls, against the base and Pi; docs for edits and [done: n]"
+git commit -m "Benchmarks: fewer wasted calls, against the base; docs for edits and [done: n]"
 ```
 
 - [ ] **Step 8: Report**

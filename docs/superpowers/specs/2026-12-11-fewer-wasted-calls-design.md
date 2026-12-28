@@ -8,18 +8,17 @@ Every model call re-sends the whole conversation. A call that does no work still
 output and its wait. On a long task in a real project, where the conversation is large, that is the
 biggest cost rak can cut without making it worse at anything.
 
-On 2026-12-11 rak and Pi 1.9.0 ran rak's six benchmark tasks with the same model (kimi-k2.6:cloud, two
-attempts each). Both passed about the same checks (rak 79/82, Pi 81/82). rak made 98 model calls to Pi's
-78, and sent twice as many tokens that weren't from the server's cache (42K against 21K).
+On 2026-12-11 rak ran its six benchmark tasks (kimi-k2.6:cloud, two attempts each). It passed 79 of 82
+checks in 98 model calls, and many of those calls did no work on the task.
 
-Step logs of four runs (two tasks, two runs each: rak 42 calls, Pi 28) show where rak's extra calls go:
+Step logs of four runs (two tasks, two runs each: 42 calls) show where rak's extra calls go:
 
 | Cause | Extra calls | Seen |
 |---|---|---|
 | The task list updated in a call of its own | about 7 | shop-discounts run 2: calls 11, 12, 13, 14 were only `todo`, one of them forced by rak's check at the end ("the task list has open steps"). The `todo` description already says "in the same reply as your other tool calls, not on its own"; the model doesn't follow it. |
-| One edit per call | about 3 | fix-inventory run 2: three lines fixed in three `edit_file` calls. Pi's `edit` takes a list of edits and did it in one. |
+| One edit per call | about 3 | fix-inventory run 2: three lines fixed in three `edit_file` calls. One call that takes a list of edits would do. |
 | Listing the folder before reading named files | about 4 | Each run started with a bare `list_dir`, even when the request names the files. The prompt says "Look before you change: list and read files first." |
-| Trying `python`, then `python3` | 1 per Python task | Both agents do it: this Mac has no `python`. |
+| Trying `python`, then `python3` | 1 per Python task | This Mac has no `python`. |
 
 These are small tasks. On a real project the same habits cost more: more edits per fix, longer plans,
 and a far larger conversation re-sent on each wasted call.
@@ -116,7 +115,7 @@ both or neither are there, nothing is added. About 15 tokens, only on machines w
 ## How it's checked
 
 The changes are only worth keeping if they cut calls without losing correctness, on more than the small
-tasks. Each run compares this change against the `real-context-window` branch (the base) and Pi 1.9.0:
+tasks. Each run compares this change against the `real-context-window` branch (the base):
 
 1. **Small tasks:** rak's six `bench/` tasks, two attempts, kimi-k2.6:cloud.
 2. **A real project:** the medium-project bug from docs/benchmarks.md (rak's own `v0.1.0-alpha.47`, about

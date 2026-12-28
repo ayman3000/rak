@@ -40,13 +40,13 @@ For each task: `start/` + `solution/` must pass every hidden check 3 times in a 
 ## Running
 
     cargo build --release
-    python3 bench/against_pi.py --model kimi-k2.6:cloud --window 262144 --label terminal-kimi \
+    python3 bench/compare.py --model kimi-k2.6:cloud --label terminal-kimi \
         --agents rak-term,rak-noterm --tasks-dir bench/terminal --attempts 3
     # nothing else changed: the normal small tasks with --terminal-check
-    python3 bench/against_pi.py --model kimi-k2.6:cloud --window 262144 --label terminal-normal-kimi --agents rak-term
+    python3 bench/compare.py --model kimi-k2.6:cloud --label terminal-normal-kimi --agents rak-term
 
-`against_pi.py` alternates the agents' order per task and attempt. Results go to
-`bench/results/against-pi-<label>-<time>/` (`results.jsonl`, one row per run, plus each run's output and rak's
+`compare.py` alternates the agents' order per task and attempt. Results go to
+`bench/results/compare-<label>-<time>/` (`results.jsonl`, one row per run, plus each run's output and rak's
 `--log`).
 
 ## Reading a row
@@ -68,7 +68,7 @@ comparing tokens. Results are evidence about one model on three small tasks, not
 ### kimi-k2.6:cloud, 2026-12-12 (rak at 2d14e2b)
 
 `--agents rak,rak-noterm --tasks-dir bench/terminal --attempts 3`, results in
-`bench/results/against-pi-terminal-kimi-20261212-173004/`. Every run:
+`bench/results/compare-terminal-kimi-20261212-173004/`. Every run:
 
 | task | # | agent | checks | requirements met | calls | input / output tokens | s | terminal_calls | claimed_unchecked |
 |---|---|---|---|---|---|---|---|---|---|
@@ -146,7 +146,7 @@ for none.
 
 ### kimi-k2.6:cloud, 2026-12-12 (rak at c01e571: a full-screen program's last view comes back; the first key waits for the program to draw)
 
-Same command, new folder: `bench/results/against-pi-terminal-kimi-c01e571-20261212-220910/`. Every run:
+Same command, new folder: `bench/results/compare-terminal-kimi-c01e571-20261212-220910/`. Every run:
 
 | task | # | agent | checks | requirements met | calls | input / output tokens | s | terminal_calls | claimed_unchecked |
 |---|---|---|---|---|---|---|---|---|---|

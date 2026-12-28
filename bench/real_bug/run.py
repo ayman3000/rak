@@ -20,10 +20,10 @@ Any task works: `--task-dir` holds task.md and hidden.rs, `--rev` is the startin
 the hidden tests are appended to, `--hidden-mod` their module name (the test filter), and `--tests-in` the files or
 folders whose existing tests are watched (default: the --hidden-into file). The defaults are the real-bug task.
 
-  python3 bench/real_bug/run.py --model kimi-k2.6:cloud --attempts 3 --agents rak-base,rak,rak-notodo,pi \
-      --rak target/release/rak --rak-base /path/to/main/rak --pi /path/to/pi
+  python3 bench/real_bug/run.py --model kimi-k2.6:cloud --attempts 3 --agents rak-base,rak,rak-notodo \
+      --rak target/release/rak --rak-base /path/to/main/rak
   python3 bench/real_bug/run.py --task-dir bench/large_feature --rev 43eb324 --hidden-into src/tools/mod.rs \
-      --hidden-mod hidden_large_feature --tests-in src --model kimi-k2.6:cloud --agents rak,pi --pi /path/to/pi
+      --hidden-mod hidden_large_feature --tests-in src --model kimi-k2.6:cloud --agents rak
 """
 import argparse, hashlib, json, os, pathlib, re, shutil, statistics, subprocess, sys, tempfile, threading, time
 
@@ -108,22 +108,6 @@ def rak_numbers(out, log):
         todo_alone = sum(1 for step in calls_per_step if step == ["todo"])
     return {"calls": d.get("turns", 0), "input": d.get("input_tokens", 0), "cached": d.get("cached_tokens", 0),
             "output": d.get("output_tokens", 0), "todo_alone": todo_alone}
-
-
-def pi_numbers(out):
-    calls = inp = cached = output = 0
-    for line in out.split("\n"):
-        try:
-            e = json.loads(line)
-        except ValueError:
-            continue
-        if e.get("type") == "message_end" and e.get("message", {}).get("role") == "assistant":
-            u = e["message"].get("usage") or {}
-            calls += 1
-            inp += (u.get("input") or 0) + (u.get("cacheRead") or 0)
-            cached += u.get("cacheRead") or 0
-            output += u.get("output") or 0
-    return {"calls": calls, "input": inp, "cached": cached, "output": output, "todo_alone": 0}
 
 
 HIDDEN_TOTAL = 4  # the real-bug task's; another task's total is read from its hidden.rs
@@ -224,28 +208,19 @@ def one_run(a, agent, attempt, out_dir, tmp, bins, task):
     subprocess.run(["git", "add", "-A"], cwd=work)
     subprocess.run(["git", "-c", "user.name=bench", "-c", "user.email=bench@example.invalid", "commit", "-q", "-m", "start"], cwd=work)
     before = watched_tests(work, task["tests_in"])
-    node = os.path.dirname(shutil.which("node") or "/usr/bin/node")
-    env = {"PATH": f"{node}:{os.environ['PATH']}", "HOME": str(home), "NO_COLOR": "1", "TERM": "dumb",
+    env = {"PATH": os.environ["PATH"], "HOME": str(home), "NO_COLOR": "1", "TERM": "dumb",
            "CARGO_TARGET_DIR": str(target), "RUSTUP_HOME": os.environ.get("RUSTUP_HOME", str(pathlib.Path.home() / ".rustup")),
            "CARGO_HOME": os.environ.get("CARGO_HOME", str(pathlib.Path.home() / ".cargo"))}
     log = tmp / "agent-log.jsonl"  # inside the run's temp folder, copied to the results afterwards
-    if agent in ("rak", "rak-base", "rak-notodo"):
-        cmd = [bins["rak-base" if agent == "rak-base" else "rak"], "-y", "--json", "--log", str(log), "--provider", "ollama", "-m", a.model]
-        if agent == "rak-notodo":
-            cmd += ["--tools", NO_TODO]
-        cmd.append(task["text"])
-    else:
-        agent_dir = home / ".pi" / "agent"
-        agent_dir.mkdir(parents=True)
-        (agent_dir / "models.json").write_text(json.dumps({"providers": {"ollama": {
-            "baseUrl": "http://localhost:11434/v1", "api": "openai-completions", "apiKey": "ollama",
-            "models": [{"id": a.model, "contextWindow": a.window}]}}}))
-        cmd = [a.pi, "--mode", "json", "--no-session", "--agent-dir", str(agent_dir), "--model", f"ollama/{a.model}", task["text"]]
+    cmd = [bins["rak-base" if agent == "rak-base" else "rak"], "-y", "--json", "--log", str(log), "--provider", "ollama", "-m", a.model]
+    if agent == "rak-notodo":
+        cmd += ["--tools", NO_TODO]
+    cmd.append(task["text"])
     out, err, seconds, rss, timed_out = run(cmd, work, env, a.timeout)
     (out_dir / f"{attempt}-{agent}.out").write_text(out)
     if log.exists():
         shutil.copy2(log, out_dir / f"{attempt}-{agent}.jsonl")
-    numbers = pi_numbers(out) if agent == "pi" else rak_numbers(out, log)
+    numbers = rak_numbers(out, log)
     subprocess.run(["git", "add", "-A", "-N"], cwd=work)  # files the agent created count in the diff
     diff = subprocess.run(["git", "diff", "HEAD"], cwd=work, capture_output=True, text=True).stdout
     (out_dir / f"{attempt}-{agent}.diff").write_text(diff)
@@ -262,13 +237,11 @@ def one_run(a, agent, attempt, out_dir, tmp, bins, task):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
-    ap.add_argument("--window", type=int, default=262144, help="context window told to Pi")
-    ap.add_argument("--agents", default="rak,pi")
+    ap.add_argument("--agents", default="rak", help="from rak, rak-base, rak-notodo")
     ap.add_argument("--attempts", type=int, default=3)
     ap.add_argument("--timeout", type=int, default=1800)
     ap.add_argument("--rak", default=str(REPO / "target/release/rak"))
     ap.add_argument("--rak-base", default="")
-    ap.add_argument("--pi", default="")
     ap.add_argument("--task-dir", default=str(HERE.relative_to(REPO)), help="folder with task.md and hidden.rs")
     ap.add_argument("--rev", default=REV, help="the commit the agent starts from")
     ap.add_argument("--hidden-into", default=TEST_FILE, help="file the hidden tests are appended to")

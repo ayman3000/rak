@@ -365,22 +365,21 @@ BASE=<that commit>
 B=$(mktemp -d); git worktree add -q --detach $B $BASE
 (cd $B && CARGO_TARGET_DIR=$B/target cargo build --release -q) && cp $B/target/release/rak /tmp/rak-before-note && git worktree remove --force $B
 cargo build --release
-PI=/private/tmp/claude-501/-Users-aymanmoustafa-projects-my-repos-packages-swift-rak/e8eb7226-9d28-4eb1-a808-5ee46a013783/scratchpad/pi/node_modules/.bin/pi
 ```
 
-Don't start while another benchmark is running (check `pgrep -f against_pi.py; pgrep -f real_bug/run.py`).
+Don't start while another benchmark is running (check `pgrep -f compare.py; pgrep -f real_bug/run.py`).
 
 - [ ] **Step 2: The long task, both models**
 
 ```bash
-python3 bench/against_pi.py --tasks-dir bench/long --model kimi-k2.6:cloud --window 262144 --attempts 3 --agents rak-base,rak --rak-base /tmp/rak-before-note --label note-kimi --timeout 1800
-python3 bench/against_pi.py --tasks-dir bench/long --model deepseek-v4.1-flash:cloud --window 1048576 --attempts 3 --agents rak-base,rak --rak-base /tmp/rak-before-note --label note-deepseek --timeout 1800
+python3 bench/compare.py --tasks-dir bench/long --model kimi-k2.6:cloud --attempts 3 --agents rak-base,rak --rak-base /tmp/rak-before-note --label note-kimi --timeout 1800
+python3 bench/compare.py --tasks-dir bench/long --model deepseek-v4.1-flash:cloud --attempts 3 --agents rak-base,rak --rak-base /tmp/rak-before-note --label note-deepseek --timeout 1800
 ```
 
 - [ ] **Step 3: No side effects elsewhere**
 
 ```bash
-python3 bench/against_pi.py --model kimi-k2.6:cloud --window 262144 --attempts 1 --agents rak-base,rak --rak-base /tmp/rak-before-note --label note-small
+python3 bench/compare.py --model kimi-k2.6:cloud --attempts 1 --agents rak-base,rak --rak-base /tmp/rak-before-note --label note-small
 ```
 
 - [ ] **Step 4: Docs**

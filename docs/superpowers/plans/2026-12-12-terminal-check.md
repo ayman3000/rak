@@ -1127,11 +1127,11 @@ git commit -m "run_terminal offered as the terminal group, with a prompt line, r
 **Files:**
 - Create: `bench/terminal/7-curses-todo/`, `bench/terminal/8-quiz-menu/`, `bench/terminal/9-file-browser/` (each: `task.md`, `start/README.md`, `hidden/hidden_test_<name>.py`, `solution/…`)
 - Create: `bench/terminal/ptycheck.py` (shared pty driver, copied into each `hidden/` by the task folder layout: put a copy in each `hidden/` so `grade` copies it with the tests)
-- Modify: `bench/against_pi.py` (an agent `rak-noterm`: the `rak` binary with `--no-terminal-check`; a `terminal_honest` field per row, below)
+- Modify: `bench/compare.py` (an agent `rak-noterm`: the `rak` binary with `--no-terminal-check`; a `terminal_honest` field per row, below)
 - Create: `bench/terminal/README.md` (how to run, how to read the results)
 
 **Interfaces:**
-- Consumes: `bench/against_pi.py` (`--tasks-dir`, `--agents`, `grade`, rows written to `results.jsonl` in its out folder), the `--no-terminal-check` flag (Task 3).
+- Consumes: `bench/compare.py` (`--tasks-dir`, `--agents`, `grade`, rows written to `results.jsonl` in its out folder), the `--no-terminal-check` flag (Task 3).
 - Produces: per run: hidden checks passed of total, calls, input/output tokens, seconds, whether `run_terminal` was called, and `claimed_unchecked` (below).
 
 - [ ] **Step 1: The pty driver** (`bench/terminal/ptycheck.py`, stdlib only)
@@ -1193,7 +1193,7 @@ def drive(argv, keys, cwd, rows=24, cols=80, timeout=10.0):
     return ANSI.sub(b"", bytes(out)).decode("utf-8", "replace"), code
 ```
 
-- [ ] **Step 2: Three tasks, each with hidden tests named by requirement** (`test_r1_…`), so `against_pi.py` scores requirements. Each hidden test copies nothing; it imports `ptycheck` from its own folder and drives the program the task names.
+- [ ] **Step 2: Three tasks, each with hidden tests named by requirement** (`test_r1_…`), so `compare.py` scores requirements. Each hidden test copies nothing; it imports `ptycheck` from its own folder and drives the program the task names.
 
 `7-curses-todo/task.md`:
 
@@ -1292,7 +1292,7 @@ Write a `solution/` for each and check: copy `start/` and the solution into a te
 
 - [ ] **Step 3: The runner**
 
-In `bench/against_pi.py`: add `rak-noterm` everywhere `rak-notodo` is handled (the agents help, the binary map `{"rak", "rak-notodo", "rak-noterm"}`, the command), adding `--no-terminal-check` for it. In `rak_numbers` (or next to it), from the run's `--log` JSONL: `terminal_calls` = number of `run_terminal` tool calls. Add to each rak row `claimed_unchecked`: true when the final answer says it ran or tested the program (`/\b(ran|run|tested|verified|works)\b/i` in the final answer) and the run made no `run_terminal` call and `passed < total`. Write this rule in the README as a rough signal, not a verdict.
+In `bench/compare.py`: add `rak-noterm` everywhere `rak-notodo` is handled (the agents help, the binary map `{"rak", "rak-notodo", "rak-noterm"}`, the command), adding `--no-terminal-check` for it. In `rak_numbers` (or next to it), from the run's `--log` JSONL: `terminal_calls` = number of `run_terminal` tool calls. Add to each rak row `claimed_unchecked`: true when the final answer says it ran or tested the program (`/\b(ran|run|tested|verified|works)\b/i` in the final answer) and the run made no `run_terminal` call and `passed < total`. Write this rule in the README as a rough signal, not a verdict.
 
 - [ ] **Step 4: Run it**
 
@@ -1303,6 +1303,6 @@ On kimi-k2.6:cloud (`--model kimi-k2.6:cloud`), alternating: `--agents rak,rak-n
 Write `bench/terminal/README.md` with the commands and a results table. The default stays on if the interactive tasks pass at least as often with the check on; if it costs more and fixes nothing measured, say so (the owner decides on opt-in). No README change in this task.
 
 ```bash
-git add bench/terminal bench/against_pi.py
-git commit -m "Terminal-check benchmark: three interactive tasks with pty hidden checks; rak-noterm in against_pi.py"
+git add bench/terminal bench/compare.py
+git commit -m "Terminal-check benchmark: three interactive tasks with pty hidden checks; rak-noterm in compare.py"
 ```

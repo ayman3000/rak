@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check each terminal task's hidden tests: start/ + solution/ must pass every test, 3 times in a row (timing);
-start/ alone must fail. Uses against_pi.grade, the same grading the benchmark uses.
+start/ alone must fail. Uses compare.grade, the same grading the benchmark uses.
 
   python3 bench/terminal/validate.py [name-filter]
 """
@@ -8,7 +8,7 @@ import pathlib, shutil, sys, tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from against_pi import grade  # noqa: E402
+from compare import grade  # noqa: E402
 
 ok = True
 for task in sorted(p for p in HERE.iterdir() if (p / "start").is_dir() and (sys.argv[1:] or [""])[0] in p.name):

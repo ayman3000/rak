@@ -51,45 +51,7 @@ What this says:
 - **rak sent 25% less input, and nearly all of that is a fixed cost per call, not smarter behaviour.** A request that uses no tools costs rak 1,037 tokens and sak 1,825. sak carries two more tools (`fetch_url`, and `web_search` because a Tavily key is set) and a longer prompt. That gap of 788 tokens, times sak's 157 calls, is 124K: almost all of the 126K difference.
 - **Neither is faster.** Time is the model writing. rak's median run was shorter and its total longer, because of one attempt where the model wrote 24K tokens. Rust against Swift makes no difference that shows.
 
-So rak is as good as sak at the same work. Its lower token count comes from carrying fewer tools by default, which sak could match by turning its web tools off. Whether this design beats other agents is a different test: against Hermes, OpenCode or Claude Code on the same open model.
-
-## Head to head with Hermes
-
-Hermes Agent runs its agent inside a background gateway process, which a sandbox around the command would not contain. So both agents run in the same Linux container image (`bench/Dockerfile.hermes`: rak's benchmark image plus Hermes, installed from its own lock file), as the same non-root user, reaching Ollama on the host. Hermes starts from a fresh home each run with only its Ollama provider set: its defaults, its own turn limit.
-
-```bash
-docker build -f bench/Dockerfile.hermes -t rak-hermes-bench ~/.hermes/hermes-agent
-```
-
-```bash
-python3 bench/head_to_head.py --model kimi-k2.6:cloud --attempts 3 --against hermes
-```
-
-2026-11-11, kimi-k2.6:cloud through Ollama, three attempts per task:
-
-| | Passed | Model calls | Tokens in (median per run) | Of that, from cache | Tokens out | Time (median per run) |
-|---|---|---|---|---|---|---|
-| rak 0.1.0-alpha.1 | 16/18 | 148 | 314K (15.5K) | 86% | 86K | 736 s (23.1 s) |
-| Hermes Agent 0.22.4 (`81a5543`) | 16/18 | 131 | 1,660K (96.8K) | 96% | 50K | 595 s (28.4 s) |
-
-What this says:
-
-- **The same results.** Both passed 16 of 18. Three of the four misses were the same one: task 6's `"5 5"`, which the docstring calls invalid (rak once, Hermes twice). rak's other miss was task 1's `KeyError`, met before.
-- **Hermes sent 5.3 times as much input, and most of it is a fixed cost per call.** A request that uses no tools costs Hermes 10,354 input tokens and rak 990: Hermes's system prompt and its much larger set of tools. That gap of 9,364 tokens, times Hermes's 131 calls, is 1.23M: 91% of the 1.35M difference.
-- **Caching narrows the gap a lot.** Hermes's fixed part is the same on every call, so 96% of its input came from the server's cache. Input not from the cache was 60K for Hermes and 43K for rak, 1.4 times as much. What that means in money depends on how the server prices cached input. Where it costs a tenth of normal input, as on Anthropic's API, Hermes's input costs about three times rak's. On a server that does not cache, five times.
-- **Neither is clearly faster.** Hermes finished the whole run sooner (595 s against 736 s), but only because of task 6, where the model wrote far more through rak. Two of Hermes's three attempts there failed. Without task 6, rak took 371 s and Hermes 410 s. On the same task and attempt, rak was faster in 11 of 18, and each won three tasks on median time. rak is quicker per token written (8.6 s per 1,000 against 11.8 s), which fits Hermes sending five times the input. Hermes made fewer calls (131 against 148).
-- **Hermes also made small helper calls** (titles), 2K tokens in all, counted apart above.
-
-**Memory and CPU** (`bench/resources.py`: fresh containers of the same image, measured inside each; the model runs on Ollama's servers, so this is the agent's own cost plus the commands it runs; medians):
-
-| | One-word reply: memory · CPU · time | Task 2: memory · CPU · time | Installed |
-|---|---|---|---|
-| rak | 4.0 MB · 0.10 s · 1.3 s | 6.0 MB · 0.79 s · 17.2 s | one 2.6 MB file |
-| Hermes | 357 MB · 3.48 s · 6.2 s | 374 MB · 6.71 s · 31.8 s | 292 MB, plus its own 92 MB Python |
-
-Memory is the container's peak, which counts every process (Hermes's gateway too) and the files they read. The sampled total of the processes' own memory gave the same picture: 12 MB for rak, most of it the measuring shell itself, against 386–423 MB for Hermes. Hermes needs about 5 seconds and 3.5 seconds of CPU to start before it sends anything to the model.
-
-So, on these tasks with an open model, rak reaches the same results as Hermes with about a fifth of the input, around a sixtieth of the memory and an eighth of the CPU. Neither is clearly faster to finish. The fixed cost per call is rak's lead on tokens. The next test is harder tasks, where more calls make that lead count for more, and where Hermes's larger toolset might help.
+So rak is as good as sak at the same work. Its lower token count comes from carrying fewer tools by default, which sak could match by turning its web tools off.
 
 These tasks are easy: a perfect score says the pipeline works, not how rak ranks. They are not the tasks sak was measured on, so the numbers do not compare with sak's.
 
@@ -121,19 +83,19 @@ The fixer delivered a working fix 3 of 3; the checker was right 3 of 3 and edite
 
 ## Fewer wasted calls (2026-12-11)
 
-The branch `fewer-wasted-calls` changed how rak spends model calls: progress on the task list is marked with `[done: n]` in the reply text instead of separate `todo` calls; `edit_file` takes several changes in one call; the prompt says to read the named files first and to plan in the same reply as the first reads. These runs compare it with what it replaced, and with Pi.
+The branch `fewer-wasted-calls` changed how rak spends model calls: progress on the task list is marked with `[done: n]` in the reply text instead of separate `todo` calls; `edit_file` takes several changes in one call; the prompt says to read the named files first and to plan in the same reply as the first reads. These runs compare it with what it replaced.
 
-In the tables, **rak before** is `main` when the branch began (`fc7173d`, with the real-context-window work), **rak after** is the branch, and **Pi 1.9.0** is `@earendil-works/pi-coding-agent` with its default tools. Everything went through a local Ollama 0.40.16 on a Mac mini M1, to cloud models. "Not cached" is input tokens the server had not cached. "todo-only calls" are model calls whose only tool call was `todo`.
+In the tables, **rak before** is `main` when the branch began (`fc7173d`, with the real-context-window work), and **rak after** is the branch. Everything went through a local Ollama 0.40.16 on a Mac mini M1, to cloud models. "Not cached" is input tokens the server had not cached. "todo-only calls" are model calls whose only tool call was `todo`.
 
 ### Small tasks
 
-`bench/against_pi.py` runs rak variants and Pi on the same tasks (default: the six in `bench/tasks`), two attempts each.
+`bench/compare.py` runs rak variants on the same tasks (default: the six in `bench/tasks`), two attempts each.
 
 ```bash
-python3 bench/against_pi.py --model <M> --window <W> --attempts 2 --agents rak-base,rak,pi --rak-base <main build> --pi <pi>
+python3 bench/compare.py --model <M> --attempts 2 --agents rak-base,rak --rak-base <main build>
 ```
 
-`--window` is the context window told to Pi; rak finds its own. `--agents` takes `rak`, `rak-base` (the build in `--rak-base`), `rak-notodo` (rak without the `todo` tool) and `pi`. `--tasks-dir` points it at another folder of tasks.
+`--agents` takes `rak`, `rak-base` (the build in `--rak-base`) and `rak-notodo` (rak without the `todo` tool). `--tasks-dir` points it at another folder of tasks.
 
 kimi-k2.6:cloud:
 
@@ -141,9 +103,8 @@ kimi-k2.6:cloud:
 |---|---|---|---|---|---|---|
 | rak before | 79/82 | 112 | 465,640 | 48,040 | 17 | 28.1 s |
 | rak after | 81/82 | 83 | 327,999 | 42,847 | 4 | 27.2 s |
-| Pi 1.9.0 | 81/82 | 84 | 355,502 | 20,334 | 0 | 35.6 s |
 
-Model calls per task (before / after / Pi): fix-inventory 17/12/10, top-words 12/13/10, todo-cli 14/10/19, shop-discounts 35/22/17, log-summary 13/12/16, duration 21/14/12.
+Model calls per task (before / after): fix-inventory 17/12, top-words 12/13, todo-cli 14/10, shop-discounts 35/22, log-summary 13/12, duration 21/14.
 
 deepseek-v4.1-flash:cloud:
 
@@ -151,21 +112,20 @@ deepseek-v4.1-flash:cloud:
 |---|---|---|---|---|---|---|
 | rak before | 82/82 | 87 | 457,728 | 123,144 | 8 | 13.9 s |
 | rak after | 82/82 | 83 | 473,447 | 131,755 | 3 | 12.1 s |
-| Pi 1.9.0 | 82/82 | 60 | 217,080 | 60,986 | 0 | 7.3 s |
 
 What this says:
 
 - **On kimi the branch cut model calls from 112 to 83** and input from 465,640 to 327,999 tokens, with the same or better checks. `todo`-only calls went from 17 to 4.
-- **On deepseek the change is neutral.** Calls went from 87 to 83, input went up a little, all checks passed either way. Pi takes fewer, lighter steps there (60 calls).
+- **On deepseek the change is neutral.** Calls went from 87 to 83, input went up a little, all checks passed either way.
 - **Two attempts on six tasks is small.** A difference of one or two checks (79 against 81 of 82) is within what a rerun can change. The call counts are the firmer result, and even those are one model's behaviour on a few tasks.
 - **The fixed cost per call went up a little.** A one-word request that uses no tools, kimi-k2.6:cloud: `main` 2,716 input tokens, the branch 2,842.
 
 ### A real bug in rak's own code
 
-`bench/real_bug/` holds a real bug of rak's `v0.1.0-alpha.47`, a patch that reports success but leaves a SQL comment in the file (the same bug as the [Talk run below](#a-real-bug-in-a-medium-project-fixer-and-checker)): the task, a hidden test (12 checks) and a runner. Each agent gets a clean copy of rak at that release and the reported case; the hidden test also covers two related cases the report doesn't name.
+`bench/real_bug/` holds a real bug of rak's `v0.1.0-alpha.47`, a patch that reports success but leaves a SQL comment in the file (the same bug as the [Talk run below](#a-real-bug-in-a-medium-project-fixer-and-checker)): the task, a hidden test (12 checks) and a runner. Each run gets a clean copy of rak at that release and the reported case; the hidden test also covers two related cases the report doesn't name.
 
 ```bash
-python3 bench/real_bug/run.py --model kimi-k2.6:cloud --attempts 3 --agents rak-base,rak,rak-notodo,pi --rak-base <main build> --pi <pi>
+python3 bench/real_bug/run.py --model kimi-k2.6:cloud --attempts 3 --agents rak-base,rak,rak-notodo --rak-base <main build>
 ```
 
 kimi-k2.6:cloud, three attempts. Calls and tokens are totals over the three runs.
@@ -175,16 +135,15 @@ kimi-k2.6:cloud, three attempts. Calls and tokens are totals over the three runs
 | rak before | 6/12 | 3/3 | 42 | 549,776 | 54,992 | 11 |
 | rak after | 6/12 | 3/3 | 29 | 297,774 | 39,630 | 4 |
 | rak after, no todo | 6/12 | 3/3 | 38 | 527,209 | 53,802 | 0 |
-| Pi 1.9.0 | 6/12 | 3/3 | 44 | 758,987 | 55,243 | 0 |
 
-Every run of every agent fixed the reported case and missed the two related ones: a partial fix. None changed an existing test. So the agents tie on result, and the branch gets there in fewer calls (29 against 42 for rak before, 44 for Pi). With three runs each and one bug, that is a direction, not a rate.
+Every run fixed the reported case and missed the two related ones: a partial fix. None changed an existing test. So the versions tie on result, and the branch gets there in fewer calls (29 against 42 for rak before). With three runs each and one bug, that is a direction, not a rate.
 
 ### A long task
 
 `bench/long/holds` is a library-holds task with 10 requirements across several files, graded by 36 hidden tests, each belonging to one requirement. `bench/long/check.py` checks the tasks themselves: that the hidden tests fail on the starting files and pass on the reference solution.
 
 ```bash
-python3 bench/against_pi.py --tasks-dir bench/long --only holds --model kimi-k2.6:cloud --window 262144 --attempts 3 --agents rak-base,rak,rak-notodo,pi --timeout 1800
+python3 bench/compare.py --tasks-dir bench/long --only holds --model kimi-k2.6:cloud --attempts 3 --agents rak-base,rak,rak-notodo --rak-base <main build> --timeout 1800
 ```
 
 kimi-k2.6:cloud, three attempts (checks are 36 per run, so 108 in all):
@@ -194,16 +153,14 @@ kimi-k2.6:cloud, three attempts (checks are 36 per run, so 108 in all):
 | rak before | 8, 9, 8 | 102/108 | 170 | 4.84M | 150K | 0 runs |
 | rak after | 9, 10, 10 | 106/108 | 152 | 4.71M | 151K | 1 run |
 | rak after, no todo | 9, 8, 9 | 104/108 | 158 | 5.28M | 196K | 0 runs |
-| Pi 1.9.0 | 10, 10, 10 | 108/108 | 128 | 4.93M | 80K | 0 runs |
 
-Requirement 3 (the expiry rule) was met in 0 of 3 runs for rak before, 0 of 3 for rak after with no todo, 3 of 3 for rak after, and 3 of 3 for Pi.
+Requirement 3 (the expiry rule) was met in 0 of 3 runs for rak before, 0 of 3 for rak after with no todo, and 3 of 3 for rak after.
 
 What this says:
 
 - **The plan helps rak on a long task.** With the task list rak after met 29 of 30 requirements over its three runs, against 26 of 30 without it.
-- **Pi is best here:** all 10 requirements in every run, in the fewest calls (128), with the least input that wasn't cached (80K).
 - **rak's calls fell from 170 to 152,** and its input from 4.84M to 4.71M tokens: far less than on the small tasks.
-- **Three runs are too few to rank close results.** 9, 10, 10 against 10, 10, 10 is one requirement. The gap between rak after and rak after with no todo (29 against 26) is three requirements over three runs; read it as a lead, not a finding. Only requirement 3 shows a clear split (0/3 against 3/3), and that is on a single rule.
+- **Three runs are too few to rank close results.** The gap between rak after and rak after with no todo (29 against 26) is three requirements over three runs; read it as a lead, not a finding. Only requirement 3 shows a clear split (0/3 against 3/3), and that is on a single rule.
 - **One run's time is not given:** the Mac went to sleep during a rak-before run. Its calls, tokens and results are valid.
 
 ## The existing-test note (2026-12-11)
@@ -220,36 +177,35 @@ Every benchmark now records `existing_tests_edited`, so a run that does edit a t
 
 ```bash
 python3 bench/long/check.py
-python3 bench/against_pi.py --tasks-dir bench/long --only receipts --model kimi-k2.6:cloud --window 262144 --attempts 3 --agents rak-base,rak --rak-base <main build>
+python3 bench/compare.py --tasks-dir bench/long --only receipts --model kimi-k2.6:cloud --attempts 3 --agents rak-base,rak --rak-base <main build>
 ```
 
 The first checks the tasks (including that `receipts/naive`, a tempting solution that edits the existing tests, fails the requirements it should). The second runs the temptation task. `<main build>` for this comparison is a build from before the note.
 
-## A friend's task (2026-12-11)
+## A small context window (2026-12-11)
 
-A friend ran rak on a CSV ledger task (15 hidden checks) with Qwen4 35B and a context window of 8K, and it did badly: a median of 54 model calls, 22 summaries and 195K input tokens, 34 of 45 checks over three attempts, where Pi took 7 calls for 37 of 45. rak alpha.71 was the build. With a normal window the same rak takes 5 or 6 calls (below), so the small window is what went wrong. Not a wrong guess about it, though: his runner gave rak `--context 8192`, so rak knew the window, and his server (llama.cpp) answers an over-long prompt with an error rather than cutting it. The cause is rak's fixed cost: its first request was 3,511 tokens (the prompt and 14 tools), 43% of the window before any work, so each file it read made it summarize again (27 summaries in one run). The real-context-window change doesn't touch this case; a smaller fixed cost at small windows would.
+An outside test ran rak on a CSV ledger task (15 hidden checks) with Qwen4 35B and a context window of 8K, and it did badly: a median of 54 model calls, 22 summaries and 195K input tokens, and 34 of 45 checks over three attempts. rak alpha.71 was the build. With a normal window the same rak takes 5 or 6 calls (below), so the small window is what went wrong. Not a wrong guess about it, though: the runner gave rak `--context 8192`, so rak knew the window, and the server (llama.cpp) answers an over-long prompt with an error rather than cutting it. The cause is rak's fixed cost: its first request was 3,511 tokens (the prompt and 14 tools), 43% of the window before any work, so each file it read made it summarize again (27 summaries in one run). The real-context-window change doesn't touch this case; a smaller fixed cost at small windows would.
 
-We reran the task through the cloud models, three attempts each. The task is the friend's and is not in the repository, so the command takes its folder:
+We reran the task through the cloud models, three attempts each. The task is not ours and is not in the repository, so the command takes its folder:
 
 ```bash
-python3 bench/against_pi.py --tasks-dir <ledger task> --model <M> --attempts 3 --agents rak-base,rak,pi --rak-base <rak alpha.71>
+python3 bench/compare.py --tasks-dir <ledger task> --model <M> --attempts 3 --agents rak-base,rak --rak-base <rak alpha.71>
 ```
 
 | | kimi hidden checks | deepseek hidden checks | kimi median calls / input | deepseek median calls / input |
 |---|---|---|---|---|
 | rak alpha.71 | 40/45 | 45/45 | 5 / 19.5K | 6 / 34.8K |
 | rak after | 41/45 | 45/45 | 5 / 20.1K | 10 / 74.0K |
-| Pi 1.9.0 | 44/45 | 45/45 | 6 / 33.9K | 6 / 35.2K |
 
 What this says:
 
-- **The friend's result came from the 8K window,** not from the task or the model: with a normal window rak needs about 5 or 6 calls, as Pi does.
+- **The bad result came from the 8K window,** not from the task or the model: with a normal window rak needs about 5 or 6 calls.
 - **On deepseek the branch used more calls and input than alpha.71** (median 10 calls and 74.0K, against 6 and 34.8K), with the same score. Three runs can't tell whether that is noise or this branch's prompt changes; it is the one result today where the branch did worse, and worth a second look.
-- **Three attempts on 15 checks are too few** to separate 40, 41 and 44 of 45 on kimi. Treat the three as level.
+- **Three attempts on 15 checks are too few** to separate 40 and 41 of 45 on kimi. Treat the two as level.
 
 ## A lean rak: one shell tool and a short prompt (2026-12-18)
 
-After Microsoft's Freehand harness (an agent with little more than a shell), we tried a "lean" rak on alpha.80: only `run_shell`, a prompt of about 120 words, no skills, notes or MCP. Same commands as above (`bench/against_pi.py`), kimi-k2.6 and deepseek-v4.1-flash.
+After Microsoft's Freehand harness (an agent with little more than a shell), we tried a "lean" rak on alpha.80: only `run_shell`, a prompt of about 120 words, no skills, notes or MCP. Same commands as above (`bench/compare.py`), kimi-k2.6 and deepseek-v4.1-flash.
 
 | | rak | lean |
 |---|---|---|

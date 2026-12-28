@@ -367,4 +367,4 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ### Finish
 
 - [ ] `cargo fmt --check && cargo clippy --release -q --all-targets && cargo test --release -q`
-- [ ] Rerun gpt-oss small tasks (`python3 bench/against_pi.py --model gpt-oss:20b-cloud --window 131072 --attempts 3 --agents rak-base,rak --rak-base <main build> --rak target/release/rak`) and count answers that are JSON objects (`grep -l '"answer":"{\\"' bench/results/<run>/*-rak.out`): fewer than main's.
+- [ ] Rerun gpt-oss small tasks (`python3 bench/compare.py --model gpt-oss:20b-cloud --attempts 3 --agents rak-base,rak --rak-base <main build> --rak target/release/rak`) and count answers that are JSON objects (`grep -l '"answer":"{\\"' bench/results/<run>/*-rak.out`): fewer than main's.
