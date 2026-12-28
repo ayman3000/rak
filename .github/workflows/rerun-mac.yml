@@ -1,0 +1,38 @@
+# GitHub sometimes has no free Mac runner: the Mac job waits 15 minutes, is
+# cancelled without running a single step, and the run turns red. That is not a
+# test result, so this starts the job again, at most twice for one run.
+name: Re-run Mac job
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  rerun:
+    if: >-
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - name: Re-run when only a job that never started went wrong
+        run: |
+          jobs=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" --jq '.jobs[]')
+          # Cancelled with no steps: no runner ever picked the job up.
+          never_started=$(jq -s '[.[] | select(.conclusion == "cancelled" and (.steps | length) == 0)] | length' <<<"$jobs")
+          # Anything else that did not pass is a real result and must stay red.
+          real=$(jq -s '[.[] | select(.conclusion != "success" and .conclusion != "skipped" and ((.conclusion == "cancelled" and (.steps | length) == 0) | not))] | length' <<<"$jobs")
+          echo "attempt $ATTEMPT: $never_started job(s) never started, $real other job(s) did not pass"
+          if [ "$never_started" -gt 0 ] && [ "$real" -eq 0 ]; then
+            gh run rerun "$RUN_ID" --repo "$REPO" --failed
+          else
+            echo "nothing to re-run"
+          fi
