@@ -430,10 +430,10 @@ fn run(s: &mut Session, mode: Mode, task: &str, note: String, from_phone: bool) 
 
 /// Pure — unit-tested. What the `y` line adds about how far this will run: a
 /// goal carries on by itself, so say what that costs and how to stop it — and
-/// when the person gave `--max-turns`, that it is their number that ends it.
+/// when the person gave `--max-calls`, that it is their number that ends it.
 fn long_run(max_turns: Option<usize>) -> String {
     match max_turns {
-        Some(n) => format!("\n     it pauses at the {n} model calls you asked for (--max-turns)"),
+        Some(n) => format!("\n     it pauses at the {n} model calls you asked for (--max-calls)"),
         None => "\n     it can run for hours and use a lot of tokens — Esc stops it".to_string(),
     }
 }
@@ -531,7 +531,7 @@ mod tests {
     #[test]
     fn the_start_question_says_how_far_it_will_run() {
         assert_eq!(long_run(None), "\n     it can run for hours and use a lot of tokens — Esc stops it");
-        assert_eq!(long_run(Some(50)), "\n     it pauses at the 50 model calls you asked for (--max-turns)");
+        assert_eq!(long_run(Some(50)), "\n     it pauses at the 50 model calls you asked for (--max-calls)");
     }
 
     #[test]

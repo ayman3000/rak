@@ -257,7 +257,7 @@ mod tests {
                 "/model",
                 "/models",
                 "/provider",
-                "/key",
+                "/keys",
                 "/settings",
                 "/resume",
                 "/notes",

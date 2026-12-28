@@ -11,6 +11,25 @@ pub fn config_dir() -> Option<PathBuf> {
     var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|home| home.join(".config"))).or_else(|| var("APPDATA")).map(|base| base.join("rak"))
 }
 
+/// Where the saved chats are: `$XDG_DATA_HOME/rak/sessions`, else
+/// `~/.local/share/rak/sessions`; where neither is known (Windows), next to
+/// the settings as before. Before alpha.92 they were always next to the
+/// settings and the keys: chats found there are moved over, once.
+pub fn sessions_dir() -> Option<PathBuf> {
+    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+        let old = config_dir().map(|d| d.join("sessions"));
+        let data = var("XDG_DATA_HOME").or_else(|| var("HOME").map(|home| home.join(".local").join("share")));
+        let Some(new) = data.map(|d| d.join("rak").join("sessions")) else { return old };
+        if let Some(old) = old.filter(|old| *old != new) {
+            rak::sessions::move_from(&old, &new);
+        }
+        Some(new)
+    })
+    .clone()
+}
+
 pub fn home() -> String {
     std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default()
 }

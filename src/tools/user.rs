@@ -291,7 +291,7 @@ pub fn run_script(spec: &Spec, args: &Value, cwd: &Path, key_of: KeyOf, stop: &S
             Some(value) => keys.push((name.clone(), value)),
             None => {
                 return ToolResult::err(format!(
-                    "The tool {} needs the key {name}, which is not set. Stop and tell the user to type /key {name} (it is typed hidden and kept in rak's key file); do not ask them to paste the key in the chat.",
+                    "The tool {} needs the key {name}, which is not set. Stop and tell the user to type /keys {name} (it is typed hidden and kept in rak's key file); do not ask them to paste the key in the chat.",
                     spec.name
                 ))
             }
@@ -675,7 +675,7 @@ mod tests {
         // A key that is not set: the tool does not run, and the user is sent to /key.
         let needs = shell_tool(&dir, "needs_key", "# needs: MISSING_KEY", "echo ran");
         let result = run_script(&needs, &json!({}), &dir, keys, &Stop::new());
-        assert!(!result.ok && result.text.contains("/key MISSING_KEY") && !result.text.contains("ran"), "{}", result.text);
+        assert!(!result.ok && result.text.contains("/keys MISSING_KEY") && !result.text.contains("ran"), "{}", result.text);
 
         // A failure says the exit code and what the script said; a slow one is stopped.
         let fails = shell_tool(&dir, "fails", "", "echo partial; echo 'bad input' >&2; exit 3");

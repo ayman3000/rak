@@ -91,7 +91,7 @@ pub struct Session {
     pub mcp_sign_in: Vec<mcp::ServerConfig>,
     /// When that file was last changed, as seen when they failed.
     pub mcp_auth_seen: Option<std::time::SystemTime>,
-    /// Where chats are saved (`~/.config/rak/sessions`), this project's folder
+    /// Where chats are saved (`~/.local/share/rak/sessions`), this project's folder
     /// in it, and this chat's id.
     pub sessions_dir: Option<PathBuf>,
     pub project_key: String,
@@ -811,8 +811,8 @@ pub fn run(mut o: Options) -> i32 {
     }
     // This project's earlier chats, for questions about them. A chat only: a
     // one-off run has none to ask about, and pays nothing for the tool.
-    if let Some(dir) = config_dir().filter(|_| chat && allowed("past_chats")) {
-        tools.push(Box::new(rak::tools::chats::PastChats { dir: dir.join("sessions"), key: rak::sessions::project_key(&ctx.cwd) }));
+    if let Some(dir) = super::settings::sessions_dir().filter(|_| chat && allowed("past_chats")) {
+        tools.push(Box::new(rak::tools::chats::PastChats { dir, key: rak::sessions::project_key(&ctx.cwd) }));
     }
     if skills_on {
         tools.push(Box::new(rak::skills::UseSkill::new(skills.clone())));
@@ -1201,7 +1201,7 @@ pub fn run(mut o: Options) -> i32 {
         tool_folders,
         talk,
         remote,
-        sessions_dir: config_dir().map(|d| d.join("sessions")),
+        sessions_dir: super::settings::sessions_dir(),
         project_key: rak::sessions::project_key(&ctx.cwd),
         chat_id: rak::sessions::new_id(),
         todo,
@@ -2270,7 +2270,7 @@ pub fn turn_limit(asked: Option<usize>, chat: bool) -> usize {
 /// request: how to go on, and in a chat which steps of the plan are left.
 pub fn limit_text(turns: usize, chat: bool, asked: bool, open: &[String], goal: bool) -> String {
     if !chat || asked {
-        return format!("stopped at the turn limit ({turns}). Raise it with --max-turns.");
+        return format!("stopped at the turn limit ({turns}). Raise it with --max-calls.");
     }
     // A goal runs to its end while something changes, so reaching the limit
     // means the last turns changed nothing: say that, not just the number.
@@ -2706,8 +2706,8 @@ mod tests {
             limit_text(60, true, false, &steps(5), false),
             "paused after 60 model calls. Still open: 1. Phase 1 · 2. Phase 2 · 3. Phase 3 · and 2 more. Say \"go on\" to continue."
         );
-        assert_eq!(limit_text(50, true, true, &steps(1), false), "stopped at the turn limit (50). Raise it with --max-turns.");
-        assert_eq!(limit_text(50, false, true, &[], false), "stopped at the turn limit (50). Raise it with --max-turns.");
+        assert_eq!(limit_text(50, true, true, &steps(1), false), "stopped at the turn limit (50). Raise it with --max-calls.");
+        assert_eq!(limit_text(50, false, true, &[], false), "stopped at the turn limit (50). Raise it with --max-calls.");
     }
 
     #[test]

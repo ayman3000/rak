@@ -136,10 +136,16 @@ The full walkthrough, every chat command and every option are in [docs/usage.md]
 
 ## What's new
 
-**v0.1.0-alpha.91** (2026-12-28): some fixes and enhancements.
+**v0.1.0-alpha.92** (2026-12-28): names tidied before 1.0. Nothing you use stops working.
+- `--max-turns` is now `--max-calls` (it always counted model calls), and `--review` is now `--double-check`. The old names still work.
+- `/key` is shown as `/keys`, like `rak keys`; `/key` still works. `/cost` is gone: it showed tokens, never money, so use `/usage`.
+- Saved chats moved out of the folder that holds your keys, to `~/.local/share/rak/sessions`. rak moves the ones you have the first time it starts; `/resume` and `-c` find them as before.
+- `rak --help` now says which providers are tested and which are not yet.
 
 <details>
 <summary><b>Earlier releases</b></summary>
+
+**v0.1.0-alpha.91** (2026-12-28): some fixes and enhancements.
 
 **v0.1.0-alpha.90** (2026-12-27): some fixes and enhancements.
 
@@ -299,7 +305,7 @@ Everything rak does, grouped by what it is for. The details are in the [docs](#d
 - **Reasoning effort** as a setting: `/effort` or `--effort`, from `low` to `max`.
 - **Every setting from a list.** `/settings` in a chat (or `rak settings`) shows every setting with its value in plain words; pick one, choose the new value, and rak saves it. No file to open.
 - **A folder remembers its pick:** the provider, model and effort you last used there.
-- **Keys without opening a file:** `rak keys set NAME`, or `/key` in a chat. Pasted hidden, saved readable by you only.
+- **Keys without opening a file:** `rak keys set NAME`, or `/keys` in a chat. Pasted hidden, saved readable by you only.
 
 ### Works on real projects
 

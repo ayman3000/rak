@@ -937,7 +937,7 @@ pub fn switch_provider(s: &mut Session, name: &str) {
                     println!("Staying with {} at {}.", s.model, provider_label(&s.backend));
                     if just_given {
                         let hint =
-                            format!("The key is saved. If {} did not accept it, /key {} replaces it.", provider.label, provider.name);
+                            format!("The key is saved. If {} did not accept it, /keys {} replaces it.", provider.label, provider.name);
                         println!("{}", paint(color, Style::Dim, &hint));
                     }
                     return;
@@ -1458,7 +1458,9 @@ pub fn run_command(s: &mut Session, line: &str) -> bool {
             }
             None => println!("This chat is not in a room. Start rak with --talk (and --name NAME) to join this folder's room; rak talk --help says more."),
         },
-        "usage" | "cost" => {
+        // It shows tokens, never money: the old name said otherwise.
+        "cost" => println!("{}", paint(color, Style::Dim, "/cost is now /usage (it shows tokens, not money).")),
+        "usage" => {
             println!("  model          {} ({})", s.model, welcome::server_name(&s.backend.base_url));
             println!("  requests       {}", s.requests);
             let cached = s.agent.usage.cached;

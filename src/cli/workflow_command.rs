@@ -39,7 +39,7 @@ passes its result on to the steps that name it; \"Repeat until … (at most
       --schedule        start it by itself at its When: time (a launchd job on
                         macOS, crontab elsewhere), with -y; again to update it
       --unschedule      take that schedule away
-  Any other rak option applies to every step: -y, --max-turns, --time-limit,
+  Any other rak option applies to every step: -y, --max-calls, --time-limit,
   --log FILE, -q, --no-mcp, …  Without -y, a step asks before each change as
   a one-off run does; a run nobody watches needs -y.
 
@@ -863,7 +863,7 @@ pub fn schedule(file: &Path, wf: &Workflow) -> Result<String, String> {
     let log = log_dir.join(format!("{key}.log")).to_string_lossy().into_owned();
     let folder = folder.to_string_lossy().into_owned();
     let how = if cfg!(target_os = "macos") {
-        let extra: Vec<(String, String)> = ["XDG_CONFIG_HOME", "OLLAMA_HOST"]
+        let extra: Vec<(String, String)> = ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "OLLAMA_HOST"]
             .iter()
             .filter_map(|k| Some((k.to_string(), std::env::var(k).ok().filter(|v| !v.is_empty())?)))
             .collect();

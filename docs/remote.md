@@ -112,7 +112,7 @@ The phone is never a way around anything the terminal asks.
 - **It always asks.** Attaching turns "allow everything" off (`-y`, an `A` answer, `/yes`), and `/yes` can't turn it on while the phone follows. There is no "everything" button, and `rak --remote -y` is refused. "Always for this tool" answers given before stay.
 - **Only a button for this question counts.** A press on an older question's button answers nothing and says so; typed text such as "yes" never approves anything. A question nobody answers counts as no after an hour (`RAK_REMOTE_WAIT_MINUTES` in the key file sets another length).
 - **Nothing old runs.** Messages sent to the bot while no chat was following are skipped when one attaches, and rak says how many.
-- **Only its own commands.** From the phone, only the commands above work; the chat's own commands (`/add-dir`, `/key`, `/exit`, …) work at the computer only. The phone can't trust a folder either.
+- **Only its own commands.** From the phone, only the commands above work; the chat's own commands (`/add-dir`, `/keys`, `/exit`, …) work at the computer only. The phone can't trust a folder either.
 - **The token stays put.** It is read from the shell's environment or rak's own key file only, never from a project's `.env` (a cloned project could otherwise name its own bot). It goes only to Telegram, is replaced with `<token>` in every error and log line, and is not passed to commands the agent runs. rak also checks the token belongs to the bot you paired.
 
 ## How it works

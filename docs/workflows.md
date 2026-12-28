@@ -70,7 +70,7 @@ Quiet: yes
 
 Every step runs in one conversation, as in Naseem, so a step can build on what an earlier one did as well as on the named results.
 
-Other rak options apply to every step, for example `-y`, `--max-turns`, `--time-limit`, `--log FILE`, `-q`, `--no-mcp` and `--tools`.
+Other rak options apply to every step, for example `-y`, `--max-calls`, `--time-limit`, `--log FILE`, `-q`, `--no-mcp` and `--tools`.
 
 Without `-y`, a step asks before each change, as a one-off run does. A run nobody watches therefore needs `-y`, or a step that wants to change something stops the run. `--continue` then picks it up.
 

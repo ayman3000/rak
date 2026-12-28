@@ -16,9 +16,10 @@ USAGE
 OPTIONS (the ones you will use first; the rest are under MORE)
   -m, --model NAME        model to use                      [env RAK_MODEL]
       --provider NAME     who runs the model; each gets its own address and key
-                          ollama, ollama-cloud, anthropic, openai, chatgpt,
-                          openrouter, huggingface, groq, deepseek, mistral, gemini,
-                          zai, zai-coding, lmstudio, llamacpp, vllm
+                          tested: ollama, ollama-cloud, anthropic, openai, chatgpt,
+                          openrouter, gemini, llamacpp
+                          not tested yet: huggingface, groq, deepseek, mistral, zai,
+                          zai-coding, lmstudio, vllm
                           (chatgpt: your ChatGPT plan, after `rak login chatgpt`)
                                                               [env RAK_PROVIDER]
                           default: ollama, or anthropic for a claude-* model
@@ -105,13 +106,13 @@ BEHAVIOUR
       --no-notes          don't update rak/journal.md and rak/roadmap.md after a request
       --no-suggest        don't guess the next request in a chat's prompt (Tab takes the guess)
   -C, --cwd DIR           the project folder (default: where rak was started)
-      --max-turns N       model calls allowed per request (default: 30 in a chat,
+      --max-calls N       model calls allowed per request (default: 30 in a chat,
                           more while its plan's steps are being finished; no
                           limit for one request; 0: no limit)
       --helper-budget N   input tokens one delegate helper may spend (default 200000; 0: no cap)
       --time-limit SECS   the time this run has, counted from start: the model is told,
                           and warned at 70% and 90% (for benchmarks and CI with a timeout)
-      --review            before a one-off run answers, send the model back once to check each
+      --double-check      before a one-off run answers, send the model back once to check each
                           requirement, rule and symptom of the request and its docs (costs
                           more calls; off by default)
       --terminal-check    offer run_terminal, which checks interactive programs in a real
@@ -385,16 +386,18 @@ pub fn parse_args(args: Vec<String>) -> Options {
             "--no-suggest" => o.no_suggest = true,
             "-c" | "--continue" => o.continue_last = true,
             "-C" | "--cwd" => o.cwd = Some(PathBuf::from(value("--cwd"))),
-            "--max-turns" => o.max_turns = Some(number::<usize>("--max-turns", value("--max-turns"))),
+            // --max-turns is the name it had before alpha.92, and still works.
+            "--max-calls" | "--max-turns" => o.max_turns = Some(number::<usize>(&arg, value(&arg))),
             "--helper-budget" => o.helper_budget = number::<u64>("--helper-budget", value("--helper-budget")),
             "--time-limit" => o.time_limit = Some(number::<u64>("--time-limit", value("--time-limit"))).filter(|s| *s > 0),
-            "--review" => o.review = true,
+            // --review is the name it had before alpha.92, and still works.
+            "--double-check" | "--review" => o.review = true,
             "--vision-model" => o.vision_model = Some(value("--vision-model")),
             "--vision-provider" => o.vision_provider = Some(value("--vision-provider")),
             "--helper-model" => o.helper_model = Some(value("--helper-model")),
             "--helper-provider" => o.helper_provider = Some(value("--helper-provider")),
             // The default from alpha.20; kept so older scripts still run.
-            "--no-review" => o.review = false,
+            "--no-double-check" | "--no-review" => o.review = false,
             "--terminal-check" => o.terminal_check = true,
             "--json" => o.json = true,
             "--log" => o.log = Some(PathBuf::from(value("--log"))),
@@ -472,6 +475,10 @@ mod tests {
         assert!(!o.review, "the review is opt-in");
         let o = super::parse_args(["--review", "fix it"].map(String::from).to_vec());
         assert!(o.review);
+        let old = super::parse_args(["--double-check", "--max-calls", "7", "fix it"].map(String::from).to_vec());
+        assert!(old.review && old.max_turns == Some(7));
+        let old = super::parse_args(["--max-turns", "9", "fix it"].map(String::from).to_vec());
+        assert_eq!(old.max_turns, Some(9), "the name before alpha.92 still works");
         let o = super::parse_args(["--no-review", "fix it"].map(String::from).to_vec());
         assert!(!o.review);
         let o = super::parse_args(["--vision-provider", "ollama", "--vision-model", "qwen-vl", "look"].map(String::from).to_vec());

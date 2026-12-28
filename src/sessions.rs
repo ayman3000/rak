@@ -12,6 +12,10 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// The form a chat is saved in. A later rak that saves another form raises it,
+/// and this one then says so instead of misreading the chat.
+pub const FORMAT: u64 = 1;
+
 /// Chats kept per project; older ones are deleted when a new one is saved.
 pub const KEEP: usize = 30;
 
@@ -83,7 +87,8 @@ pub fn save(dir: &Path, key: &str, id: &str, history: &[Value], model: &str, all
     let folder = dir.join(key);
     std::fs::create_dir_all(&folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
     let path = folder.join(format!("{id}.json"));
-    let body = json!({ "version": 1, "saved_at": now(), "model": model, "title": title(history), "allowed": allowed, "messages": history });
+    let body =
+        json!({ "version": FORMAT, "saved_at": now(), "model": model, "title": title(history), "allowed": allowed, "messages": history });
     // Written beside it, then moved over it: a crash mid-write leaves the old file whole.
     let partial = folder.join(format!(".{id}.json.partial"));
     std::fs::write(&partial, body.to_string()).map_err(|e| format!("cannot write {}: {e}", partial.display()))?;
@@ -139,7 +144,40 @@ pub fn list(dir: &Path, key: &str) -> Vec<Saved> {
 pub fn load(path: &Path) -> Result<Vec<Value>, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let body: Value = serde_json::from_str(&text).map_err(|e| format!("{} is damaged: {e}", path.display()))?;
+    // No number: a chat from before it was written, in the first form.
+    let version = body["version"].as_u64().unwrap_or(FORMAT);
+    if version > FORMAT {
+        return Err(format!(
+            "{} was saved by a newer rak (chat form {version}; this rak reads {FORMAT}). `rak update` gets it.",
+            path.display()
+        ));
+    }
     body["messages"].as_array().cloned().ok_or_else(|| format!("{} holds no messages", path.display()))
+}
+
+/// Moves the chats saved in `old` (where rak kept them before alpha.92, next
+/// to the keys) into `new`, project by project; a chat already in `new` stays
+/// and the old one is left where it is. True when something moved. `old` not
+/// being there is the usual case, and costs one look.
+pub fn move_from(old: &Path, new: &Path) -> bool {
+    let Ok(projects) = std::fs::read_dir(old) else { return false };
+    let mut moved = false;
+    for project in projects.filter_map(|e| e.ok()).filter(|e| e.path().is_dir()) {
+        let to = new.join(project.file_name());
+        if std::fs::create_dir_all(&to).is_err() {
+            continue;
+        }
+        for chat in std::fs::read_dir(project.path()).into_iter().flatten().filter_map(|e| e.ok()) {
+            let target = to.join(chat.file_name());
+            if !target.exists() && std::fs::rename(chat.path(), &target).is_ok() {
+                moved = true;
+            }
+        }
+        // Only an emptied folder goes.
+        let _ = std::fs::remove_dir(project.path());
+    }
+    let _ = std::fs::remove_dir(old);
+    moved
 }
 
 /// What a saved chat's person had allowed without asking (the caller reads
@@ -190,6 +228,31 @@ mod tests {
         assert_eq!(age(100, 130), "just now");
         assert_eq!(age(0, 7200), "2 hours ago");
         assert_eq!(age(0, 86400), "1 day ago");
+    }
+
+    #[test]
+    fn a_chat_from_a_newer_rak_is_named_as_that_and_one_without_a_number_opens() {
+        let dir = temp_dir("sessions-form");
+        std::fs::write(dir.join("new.json"), r#"{"version": 2, "messages": []}"#).unwrap();
+        assert!(load(&dir.join("new.json")).unwrap_err().contains("newer rak"));
+        std::fs::write(dir.join("old.json"), r#"{"messages": [{"role": "user", "content": "hi"}]}"#).unwrap();
+        assert_eq!(load(&dir.join("old.json")).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn chats_move_to_their_new_place_once_and_nothing_there_is_overwritten() {
+        let dir = temp_dir("sessions-move");
+        let (old, new) = (dir.join("config/sessions"), dir.join("data/sessions"));
+        let chat = vec![json!({ "role": "user", "content": "old one" })];
+        save(&old, "app-1", "1-000", &chat, "m", &Value::Null).unwrap();
+        save(&old, "app-1", "2-000", &chat, "m", &Value::Null).unwrap();
+        save(&new, "app-1", "2-000", &[json!({ "role": "user", "content": "kept" })], "m", &Value::Null).unwrap();
+        assert!(move_from(&old, &new));
+        let titles: Vec<String> = list(&new, "app-1").into_iter().map(|c| c.title).collect();
+        assert_eq!(titles.len(), 2);
+        assert!(titles.contains(&"kept".to_string()) && titles.contains(&"old one".to_string()), "{titles:?}");
+        assert!(old.join("app-1/2-000.json").exists(), "the one that could not move stays");
+        assert!(!move_from(&dir.join("nothing"), &new), "no old folder: nothing to do");
     }
 
     #[test]
