@@ -221,7 +221,7 @@ fn start(s: &mut Session, text: &str) {
         note = "(From rak, not typed by the person:) Still nothing may change. Answer with the whole GOAL CHECKS list, in the same \
                 form as before, or with one question if you can't tell."
             .to_string();
-        let checks = goal::parse_checks(&s.last_answer);
+        let checks = s.goal.goal.borrow().as_ref().map(|g| g.drafted(&s.last_answer)).unwrap_or_default();
         if checks.is_empty() {
             s.ui.borrow_mut().answer(s.last_answer.trim());
             match typed_line(s, "Your answer (Enter alone drops the goal) › ").filter(|t| !t.is_empty()) {
@@ -334,8 +334,28 @@ pub fn takes(s: &Session, input: &str) -> bool {
     s.goal.goal.borrow().as_ref().is_some_and(|goal| goal.waiting || goal::says_go_on(input))
 }
 
+/// How a change to the checks is answered.
+const CHANGE_WAITS: &str = "y changes it and the work goes on; anything else you type is your answer";
+
+/// The checks as the model wants them changed.
+fn change_lines(goal: &Goal) -> String {
+    goal.changes.iter().map(|(i, check)| check_lines(*i, check, usize::MAX)).collect::<Vec<_>>().join("\n")
+}
+
 /// The work goes on, with what the person typed.
 pub fn resume(s: &mut Session, input: &str, from_phone: bool) {
+    // "go on" decides nothing about a check the model wants changed, so the
+    // model is not asked again (it would only ask the same): the person is.
+    let undecided = s.goal.goal.borrow().as_ref().filter(|g| g.change_waits() && goal::says_go_on(input)).map(|g| {
+        format!("Nothing ran: \"go on\" doesn't say whether the check may change. The model wants:\n{}\n{CHANGE_WAITS}.", change_lines(g))
+    });
+    if let Some(text) = undecided {
+        say(s, Style::Yellow, &text);
+        if let Some(link) = super::remote::live(s).filter(|_| from_phone) {
+            link.say(&text);
+        }
+        return;
+    }
     // A corrected check waits for a yes, and only that changes it.
     let agreed = {
         let mut goal = s.goal.goal.borrow_mut();
@@ -428,11 +448,13 @@ fn report(goal: &Goal, outcome: &Outcome) -> (bool, Style, String) {
     let done = *outcome == Outcome::Done;
     if done && goal.waiting {
         if !goal.changes.is_empty() {
-            let new: Vec<String> = goal.changes.iter().map(|(i, check)| check_lines(*i, check, usize::MAX)).collect();
+            let again = match goal.asked_again {
+                0 => String::new(),
+                n => format!(" It has asked this {} times now, and only your y changes a check.", n + 1),
+            };
             let text = format!(
-                "The model says a check is wrong and wants this instead:\n{}\ny changes it and the work goes on; anything else you type \
-                 is your answer ({spent}).",
-                new.join("\n")
+                "The model says a check is wrong and wants this instead:\n{}\n{CHANGE_WAITS} ({spent}).{again}",
+                change_lines(goal)
             );
             return (false, Style::Yellow, text);
         }

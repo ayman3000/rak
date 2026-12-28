@@ -56,6 +56,15 @@ pub const PLANNING_NOTE: &str =
      `run:` only where no command can tell. Don't ask the person to confirm the goal: the list is where they do. Only \
      when it could mean different things and nothing here tells which, ask one question instead, with no list.";
 
+/// Goes back once with a list of checks, before the person sees it: a wrong
+/// expected value stops the goal later, when nobody may be there to agree.
+const REVIEW_NOTE: &str =
+    "[goal] Before the person sees these, go through every command as if you ran it, step by step, from the goal's own \
+     rules (read them again), and work out what it really prints: the order of rows, every count and total, every item of \
+     each list, the exact text. A value you guessed stops the goal later, when the correct work fails your check. Then \
+     answer with the whole GOAL CHECKS list again, in the same form, with what you corrected — the whole list even when \
+     nothing changed.";
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Check {
     /// What must be true.
@@ -113,6 +122,13 @@ pub struct Goal {
     pub unrecorded: bool,
     /// Its list was sent back once for being thin.
     sent_back: bool,
+    /// Its list was sent back once to have each expected value worked out again.
+    reviewed: bool,
+    /// The last list of checks it gave, kept in case its next answer has none.
+    listed: String,
+    /// Times in a row the model asked for the same change to the checks.
+    pub asked_again: usize,
+    asked_for: Vec<(usize, Option<String>)>,
 }
 
 impl Goal {
@@ -148,6 +164,14 @@ impl Goal {
         self.changes = if self.waiting { parse_changes(text) } else { Vec::new() };
         self.changes.retain(|(i, new)| self.checks.get(*i).is_some_and(|old| old.command != new.command));
         self.unrecorded = self.waiting && self.changes.is_empty() && wants_check_change(text);
+        let asks: Vec<(usize, Option<String>)> = self.changes.iter().map(|(i, c)| (*i, c.command.clone())).collect();
+        self.asked_again = if !asks.is_empty() && asks == self.asked_for { self.asked_again + 1 } else { 0 };
+        self.asked_for = asks;
+    }
+
+    /// A change to the checks waits for the person's yes.
+    pub fn change_waits(&self) -> bool {
+        self.waiting && !self.changes.is_empty()
     }
 
     /// The person agreed to the checks as the model corrected them.
@@ -164,14 +188,33 @@ impl Goal {
     /// While the checks are worked out: the latest text of the model's.
     pub fn read_draft(&mut self, text: &str) {
         self.draft = text.to_string();
+        if !parse_checks(text).is_empty() {
+            self.listed = text.to_string();
+        }
     }
 
-    /// Sends a thin list back, once.
+    /// The checks in the model's answer; when it gave a list before and this
+    /// answer has none ("they are all right"), the list it gave.
+    pub fn drafted(&self, answer: &str) -> Vec<Check> {
+        let checks = parse_checks(answer);
+        if checks.is_empty() && self.reviewed {
+            return parse_checks(&self.listed);
+        }
+        checks
+    }
+
+    /// Sends a thin list back, once; and a list with commands once more, to
+    /// have what each one expects worked out again before the person agrees.
     pub fn draft_note(&mut self) -> Option<String> {
-        let why = thin(&parse_checks(&self.draft));
-        if why.is_empty() || std::mem::replace(&mut self.sent_back, true) {
+        let checks = parse_checks(&self.draft);
+        let why = thin(&checks);
+        if why.is_empty() || self.sent_back {
+            if checks.iter().any(|c| c.command.is_some()) && !std::mem::replace(&mut self.reviewed, true) {
+                return Some(REVIEW_NOTE.to_string());
+            }
             return None;
         }
+        self.sent_back = true;
         Some(format!(
             "[goal] These checks could pass with the goal not reached:\n- {}\nAnswer with the whole GOAL CHECKS list again, \
              stronger: a check for each phase or part, whose own command uses that part (every command and feature the goal \
@@ -347,7 +390,7 @@ pub fn thin(checks: &[Check]) -> Vec<String> {
     let command = |c: &Check| c.command.clone().unwrap_or_default();
     let shared = |c: &Check| c.command.is_some() && checks.iter().filter(|other| other.command == c.command).count() > 1;
     say(numbers(&shared), "", "share one command, so it can't tell which of them holds");
-    say(numbers(&|c| command(c).contains("--help")), "only asks for --help", "only ask for --help");
+    say(numbers(&|c| only_help(&command(c))), "only asks for --help", "only ask for --help");
     let only_there = |c: &Check| {
         let command = command(c);
         ["test -f ", "test -s ", "test -e ", "[ -f ", "[ -s ", "st_size", "is_file()", "os.path.exists"].iter().any(|s| command.contains(s))
@@ -369,6 +412,32 @@ pub fn thin(checks: &[Check]) -> Vec<String> {
         why.push("the only command runs a test suite, which proves no more than the tests in it".to_string());
     }
     why
+}
+
+/// A command whose every run of a program asks for `--help`. One that also
+/// uses the program some other way (`add`, then `list`) is not this.
+fn only_help(command: &str) -> bool {
+    const BESIDE: [&str; 24] = [
+        "grep", "egrep", "test", "[", "[[", "wc", "head", "tail", "echo", "printf", "exit", "true", "false", "for", "if", "while", "done",
+        "fi", "awk", "sed", "sort", "tr", "cut", "mktemp",
+    ];
+    let mut runs = command.split([';', '|', '&', '\n']).filter_map(|part| {
+        let mut part = part.trim();
+        while let Some(rest) = ["do ", "then ", "else ", "{ ", "! ", "( "].iter().find_map(|w| part.strip_prefix(w)) {
+            part = rest.trim_start();
+        }
+        // `h=$(prog --help)` and `[ "$(prog --version)" = … ]` run what is inside; `o=${s#*:}` runs nothing.
+        let first = part.split_whitespace().next()?;
+        let holds = first.contains('=') || matches!(first, "[" | "[[" | "test");
+        match part.split_once("$(").filter(|_| holds) {
+            Some((_, inside)) => part = inside.trim_start(),
+            None if first.contains('=') => return None,
+            None => {}
+        }
+        let first = part.split_whitespace().next()?;
+        (!BESIDE.contains(&first)).then_some(part)
+    });
+    command.contains("--help") && runs.all(|part| part.contains("--help"))
 }
 
 /// `python3 -c '… "a\\\\nb" …'`: in single quotes the shell keeps both, so the
@@ -422,17 +491,21 @@ fn numbered(line: &str) -> Option<&str> {
 
 fn check_from(item: &str) -> Check {
     // ASCII lowercase keeps every byte where it was.
-    let at = item.to_ascii_lowercase().find("run:");
-    let command = at.and_then(|at| {
-        let rest = &item[at..];
-        let (open, close) = (rest.find('`')?, rest.rfind('`')?);
-        let command = rest.get(open..close)?.trim_matches('`').trim();
-        (!command.is_empty()).then(|| command.to_string())
+    let lower = item.to_ascii_lowercase();
+    // The first `run:` with a command in backticks after it. The letters can
+    // also sit inside a command ("recur run:--until"), where they mean nothing.
+    let marked = lower.match_indices("run:").find_map(|(at, _)| {
+        let rest = &item[at + 4..];
+        let open = rest.find('`')?;
+        rest[..open].chars().all(|c| c == '*' || c == '_' || c.is_whitespace()).then_some(())?;
+        let command = rest.get(open..rest.rfind('`')?)?.trim_matches('`').trim();
+        (!command.is_empty()).then(|| (at, command.to_string()))
     });
     // Some models leave the word out: "… — `python3 -c …`".
-    let (at, command) = match at {
-        Some(_) => (at, command),
-        None => command_at_end(item).map_or((None, None), |(at, command)| (Some(at), Some(command))),
+    let (at, command) = match marked.or_else(|| command_at_end(item)) {
+        Some((at, command)) => (Some(at), Some(command)),
+        // "… — run: no command can tell": the words end where `run:` starts.
+        None => (lower.find("run:"), None),
     };
     // "… — run: no command can tell" is a check without a command.
     let what = match at {
@@ -525,12 +598,57 @@ mod tests {
     }
 
     #[test]
+    fn the_same_change_asked_again_is_counted() {
+        let mut goal = goal();
+        let ask = "NEEDS YOU: check 1 expects the wrong count.\nCHECK 1: five rows — run: `test 5 -eq 5`";
+        goal.read_answer(ask);
+        assert!(goal.change_waits());
+        assert_eq!(goal.asked_again, 0);
+        goal.read_answer(ask);
+        goal.read_answer(ask);
+        assert_eq!(goal.asked_again, 2);
+        goal.read_answer("NEEDS YOU: check 1 expects the wrong count.\nCHECK 1: six rows — run: `test 6 -eq 6`");
+        assert_eq!(goal.asked_again, 0, "another change is a new question");
+    }
+
+    #[test]
+    fn run_inside_a_command_is_not_the_word_that_starts_one() {
+        let checks = parse_checks(
+            "GOAL CHECKS\n1. Help names every option **with a description**:\n`for s in \"recur run:--until\" \"balance:--at\"; do \
+             python3 -m ledger ${s%%:*} --help | grep -q -- \"${s#*:}\" || exit 1; done`\n\n2. Sums — run: `python3 -m ledger run: x`",
+        );
+        assert_eq!(checks[0].what, "Help names every option with a description");
+        assert!(checks[0].command.as_deref().is_some_and(|c| c.starts_with("for s in") && c.ends_with("done")), "{:?}", checks[0]);
+        assert_eq!(checks[1].command.as_deref(), Some("python3 -m ledger run: x"));
+    }
+
+    #[test]
+    fn only_a_command_that_does_nothing_but_ask_for_help_is_called_that() {
+        assert!(only_help("python3 cli.py budget --help"));
+        assert!(only_help("python3 cli.py --help | grep -q usage && python3 cli.py add --help >/dev/null"));
+        assert!(only_help("for c in add list; do h=$(python3 cli.py $c --help) || exit 1; echo \"$h\" | grep -qi usage; done"));
+        let uses = "d=$(mktemp -d); python3 cli.py --db $d/l.db add 2026-03-01 5 food && python3 cli.py --help | grep -q add";
+        assert!(!only_help(uses), "it also adds a row");
+        assert!(!only_help("[ \"$(python3 cli.py --version)\" = \"cli 1.0.0\" ] && python3 cli.py --help >/dev/null"), "the version too");
+        assert!(!only_help("python3 cli.py list"));
+    }
+
+    #[test]
     fn a_thin_list_is_sent_back_once_and_a_good_one_never() {
         let mut goal = Goal::new("build it");
         goal.read_draft("GOAL CHECKS\n1. Storage — run: `python3 -m unittest`\n2. Reports — run: `python3 -m unittest`\n3. Budgets — run: `python3 cli.py budget --help`");
         let note = goal.draft_note().unwrap();
         assert!(note.contains("checks 1, 2 share one command") && note.contains("check 3 only asks for --help"), "{note}");
+        goal.read_draft("GOAL CHECKS\n1. Storage — run: `python3 -m unittest`\n2. Budgets — run: `python3 cli.py budget --help`");
+        assert!(goal.draft_note().is_some_and(|n| n.contains("as if you ran it")), "then gone through once, thin or not");
         assert_eq!(goal.draft_note(), None, "once");
+        let mut fine = Goal::new("build it");
+        let list = "GOAL CHECKS\n1. Sums — run: `python3 -c 'import s; assert s.f(1) == 2'`";
+        fine.read_draft(list);
+        assert!(fine.draft_note().is_some_and(|n| n.contains("as if you ran it")), "a good list is gone through once");
+        fine.read_draft("I went through it: nothing to correct.");
+        assert_eq!(fine.draft_note(), None, "once");
+        assert_eq!(fine.drafted("I went through it: nothing to correct.").len(), 1, "the list it gave stands");
         let one = parse_checks("GOAL CHECKS\n1. All 12 features — run: `python3 -m unittest discover`\n2. The README is good");
         assert_eq!(thin(&one).len(), 1);
         let later = parse_checks("GOAL CHECKS\n1. Budgets — run: `python3 -c 'import budget; print(\"define a check later\")'`\n2. Sums — run: `python3 -c 'import s; assert s.f(1) == 2'`");

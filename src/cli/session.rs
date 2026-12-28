@@ -2057,6 +2057,10 @@ fn start_suggestion(s: &Session, task: &str, answer: &str) {
     if !s.ui.borrow().chat || s.o.no_suggest || answer.trim().is_empty() || answer == rak::agent::NO_ANSWER {
         return;
     }
+    // A goal that waits asks the person to decide (a changed check, say): a guess there could decide for them.
+    if s.goal.goal.borrow().as_ref().is_some_and(|g| g.waiting) {
+        return;
+    }
     let slot = s.suggestion.clone();
     if let Ok(mut now) = slot.lock() {
         now.text = None;

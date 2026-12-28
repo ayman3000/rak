@@ -54,7 +54,7 @@ What changed meaning with named providers (`--update` warns about the second and
 Started without a task, rak opens a chat:
 
 ```
-╭─ rak 0.1.0-alpha.90 ─────────────────────────────────────────────────────────╮
+╭─ rak 0.1.0-alpha.91 ─────────────────────────────────────────────────────────╮
 │ ██████   █████  ██   ██            │ Tools                                   │
 │ ██   ██ ██   ██ ██  ██             │ files   list_dir, search_files,         │
 │ ██████  ███████ █████              │         code_map, read_file, +4 more    │
@@ -124,13 +124,13 @@ Started without a task, rak opens a chat:
 
 `/goal build the expense tracker in PLAN.md` has rak work until its own checks say the goal is reached.
 
-1. **The checks.** The model reads what it needs and answers with a list: what must be true, each with a command that proves it where one can. Nothing can be changed yet, so reading a big project carries on past the chat's limit too, for up to 90 model calls; after that rak asks before it reads on.
+1. **The checks.** The model reads what it needs and answers with a list: what must be true, each with a command that proves it where one can. Before you see the list, rak has the model go through every command once more and work out what it really prints, so a wrongly guessed value doesn't stop the goal later. Nothing can be changed yet, so reading a big project carries on past the chat's limit too, for up to 90 model calls; after that rak asks before it reads on.
 2. **You agree once.** `y` starts, and file edits and commands run without asking until the goal ends or pauses; on macOS the commands stay inside [the fence](safety.md). `s` starts and asks before each. `c` shows the commands whole. The question says what `y` costs — a goal can run for hours and use a lot of tokens, and Esc stops it — and when you gave `--max-turns`, that your number is where it pauses. Anything else you type changes the checks. Tools of MCP servers still ask, and so does everything while your phone follows the chat.
 3. **The work.** A goal you agreed to is not stopped at the chat's limit of 30 model calls to ask whether to go on: it carries on by itself, for as long as the work keeps changing files, finishing steps or passing checks — hours, if that is what the goal takes. Esc stops it, and `/goal stop` drops it. Each time it carries on past the limit it says where it stands: model calls so far, steps and checks done, files changed. A limit you gave yourself (`--max-turns`) is never stretched: the goal pauses there. It pauses only when 30 calls go by with nothing changed and nothing finished, and then it says so; "go on" carries on from there.
 4. **The proof.** When the model says it is done, rak runs the commands itself. One that fails goes back to the model with its output. After three rounds with no more checks passing, rak stops and says which fail.
 
 - "Goal reached" is only said when rak ran the commands and all passed. A check no command can prove is named, for you to look at.
-- A paused goal is shown under the prompt; "go on" continues it. When the model asks you something, your next message is the answer and the work goes on. When it says a check itself is wrong, rak shows the corrected one, and only your `y` changes it. When it only talks of changing a check, without giving the corrected one, rak says the checks stay as you agreed them, and after your answer asks the model for the corrected check, which again waits for your `y`.
+- A paused goal is shown under the prompt; "go on" continues it. When the model asks you something, your next message is the answer and the work goes on. When it says a check itself is wrong, rak shows the corrected one, and only your `y` changes it. "go on" decides nothing there: rak shows the change again and runs nothing until you answer. When it only talks of changing a check, without giving the corrected one, rak says the checks stay as you agreed them, and after your answer asks the model for the corrected check, which again waits for your `y`.
 - The checks are written by the model: read them before you agree. A weak check proves little.
 - A goal belongs to its conversation: `/clear`, `/resume` and quitting rak drop it. It is not available with `--read-only` or `--talk`.
 

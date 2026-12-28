@@ -136,10 +136,12 @@ The full walkthrough, every chat command and every option are in [docs/usage.md]
 
 ## What's new
 
-**v0.1.0-alpha.90** (2026-12-27): some fixes and enhancements.
+**v0.1.0-alpha.91** (2026-12-28): some fixes and enhancements.
 
 <details>
 <summary><b>Earlier releases</b></summary>
+
+**v0.1.0-alpha.90** (2026-12-27): some fixes and enhancements.
 
 **v0.1.0-alpha.89** (2026-12-27): some fixes and enhancements.
 
