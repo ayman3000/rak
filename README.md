@@ -13,26 +13,25 @@
 <p align="center">
   <a href="#install">Install</a> ·
   <a href="#quick-start">Quick start</a> ·
-  <a href="#whats-new">What's new</a> ·
-  <a href="#make-your-own-tools">Your own tools</a> ·
+  <a href="#principles">Principles</a> ·
   <a href="#features">Features</a> ·
+  <a href="#make-your-own-tools">Your own tools</a> ·
   <a href="#providers">Providers</a> ·
   <a href="#benchmarks">Benchmarks</a> ·
   <a href="#documentation">Docs</a> ·
+  <a href="#whats-new">What's new</a> ·
   <a href="https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf">Manual (PDF)</a>
 </p>
 
 # rak — Rust Agent Kit
 
-**rak is a coding agent for the terminal.** You give it a task; it reads your project, edits files, runs commands, and tells you what it did. It is one binary of a few megabytes with nothing else to install, it is tested with OpenAI (an API key or your ChatGPT plan), Gemini, Anthropic, Ollama, Ollama Cloud, llama.cpp and OpenRouter (more providers are upcoming), and it asks before it changes anything.
+**A coding agent for the terminal that checks its work before it says done.**
 
-🎬 **rak in 90 seconds** (turn the sound on):
+You give rak a task. It reads your project, edits files, runs commands, and tells you what it did. Every edit and command waits for your yes.
 
-https://github.com/user-attachments/assets/f4240c81-fa2b-43c0-81f5-cdcfeb9a56ef
-
-📘 **New to rak?** Read [The rak Manual](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) (PDF, covers alpha.90): every feature step by step, from the first install to teams of agents.
-
-rak is the cross-platform sibling of [sak](https://github.com/ayman3000/sak). sak is built on SwiftAgentKit and stays the Mac tool; rak carries the same prompt, the same tool designs and the same loop to Linux and macOS.
+- **One binary under 5 MB.** Nothing else to install, and a chat is ready in milliseconds.
+- **Your model.** On your machine with Ollama or llama.cpp, or in the cloud with OpenAI, your ChatGPT plan, Gemini, Anthropic or OpenRouter.
+- **Checked, not claimed.** rak runs the checks itself before work counts as done, and its test results are published, the bad ones too.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh | sh
@@ -40,6 +39,12 @@ curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh | sh
 
 > [!NOTE]
 > **Early alpha.** The core works and is tested on every push. See [Status](#status) for what isn't there yet.
+
+**rak in 90 seconds** (turn the sound on):
+
+https://github.com/user-attachments/assets/f4240c81-fa2b-43c0-81f5-cdcfeb9a56ef
+
+**New to rak?** [The rak Manual](https://github.com/ayman3000/rak/releases/download/v0.1.0-alpha.50/The-rak-Manual.pdf) (PDF, covers alpha.90) goes through every feature step by step, from the first install to teams of agents.
 
 ## See it work
 
@@ -122,7 +127,18 @@ rak -c "and now add the tests"         # continue this folder's last chat
 1. **Run `rak`.** The first time, it asks for a provider (Ollama on your machine comes first when it is running, and needs no key), the provider's key (hidden as you type, saved readable by you only, checked before your first message), and a model from the provider's own list.
    Ollama on another machine? Run `export OLLAMA_HOST=host:port` before `rak setup` (or `rak`), and rak looks for Ollama there.
 2. **Type `/init` in a project.** rak looks around and writes its notes in `rak/`, so every later session starts already knowing the project. A project with no notes reminds you with one line for its first three chats.
-3. **Type `/`** for every chat command. `/mcp add` (or `rak mcp add`) adds an MCP server by name (`canva`), from the JSON on its page or from the page's address; `rak skills add pdf` adds a skill by name. `rak mcp login NAME` (or `/mcp login NAME`) signs in to one that asks for it. `rak setup` switches provider, model or key any time; `rak keys` shows what is set and `rak keys set NAME` (or `/key` in a chat) adds one; `rak login chatgpt` signs in with ChatGPT to use your ChatGPT plan; `rak update` gets the newest release.
+3. **Type `/`** for every chat command. The ones you will want first:
+
+   | To | Type |
+   |---|---|
+   | Add an MCP server by name, from its page or its JSON | `rak mcp add canva`, or `/mcp add` in a chat |
+   | Sign in to an MCP server that asks for it | `rak mcp login NAME` |
+   | Add a skill by name | `rak skills add pdf` |
+   | Switch provider, model or key | `rak setup` |
+   | See which keys are set, or add one | `rak keys`, `rak keys set NAME`, or `/keys` in a chat |
+   | Use your ChatGPT plan instead of an API key | `rak login chatgpt` |
+   | Get the newest release | `rak update` |
+
 4. **Let two agents work together.** In two terminals in the same folder, start a builder and a reviewer (add `-m MODEL` to give each its own model; two different models catch more):
 
    ```bash
@@ -163,99 +179,27 @@ The full walkthrough, every chat command and every option are in [docs/usage.md]
 
 **v0.1.0-alpha.83** (2026-12-23): better search. `search_files` now understands `*.rs`, `src/**/*.ts` and `a|b`, can look inside one file, and shows each matching line with its number; when it finds nothing, it says how many files it checked. `read_file` numbers its lines. On two questions about rak's own code, models needed 4 to 7 calls instead of 18 to 38. Matching lines in `.env` files are not shown. See [Search that works like grep](docs/benchmarks.md#search-that-works-like-grep-2026-12-23).
 
-**v0.1.0-alpha.82** (2026-12-19): fixes from testing. On a fresh install, a request typed at the first-run question ("Tell rak about yourself?") now runs instead of being lost. When a model writes a tool call as plain text instead of making it, rak asks it once to make the call, and a model that ends twice with nothing gets a clear "no final answer" instead of an empty one. With `--json` or `--quiet`, a switch to another model now says why: on stderr, and in `fell_back_why` in the JSON.
-
-**v0.1.0-alpha.81** (2026-12-18): smaller calls. Rarely used tools (helpers, the web, images, brainstorm, patches, saving skills and tools) now wait in groups and are sent only once the model needs them, and the tools sent every time have shorter descriptions. Each call is about 42% smaller in a one-off run and 54% in a chat; on our benchmarks correctness is unchanged and input per task is about a third lower. `/tools` shows which groups are loaded. See [Tool groups](docs/tools.md#tool-groups).
-
-**v0.1.0-alpha.80** (2026-12-16): brainstorming at every decision. `/brainstorm on kimi k2.6` has the chat's model talk real decisions through with that model first, for this conversation, then tell you what it said; the line under the prompt shows `brainstorm with kimi-k2.6`. `/brainstorm off` stops it. See [Brainstorming at every decision](docs/tools.md#brainstorming-at-every-decision).
-
-**v0.1.0-alpha.79** (2026-12-16): brainstorm with another model. Say "brainstorm with opus 5.5 about X" in a chat: rak talks it through with any model you've set up for a few rounds, then tells you its ideas, where they agree and disagree, and what it recommends. The other model has no tools and sees only what it's sent. `RAK_BRAINSTORM_MODEL` sets a default partner. See [Brainstorm with another model](docs/tools.md#brainstorm-with-another-model).
-
-**v0.1.0-alpha.78** (2026-12-16): workflows. `rak workflow FILE` runs a workflow file as Naseem writes it: numbered steps in one conversation, each on its own model, results passed on by name, loops checked against their finish line, and "(ask me first)" steps that show their draft and wait for your OK. It checks the file and finds every model before it starts; `--continue` goes on from where a run stopped. `--schedule` has the computer start it at its When: time (launchd on macOS, cron on Linux). Or ask in a chat: rak writes the workflow with you, and saves, schedules or removes it when you approve. See [Workflows](docs/workflows.md).
-
-**v0.1.0-alpha.77** (2026-12-16): some fixes and enhancements.
-
-**v0.1.0-alpha.76** (2026-12-15): Ollama's cloud now takes three requests at once (measured again today), so a chat on it runs two background helpers while you keep talking.
-
-**v0.1.0-alpha.75** (2026-12-15): helpers in the background. Ask for work "in the background" and keep chatting: a read-only helper does it, and its answer comes back by itself when you're not typing (or with your next message when you are). `/helpers` lists and stops them. Helpers can also run on a model of their own (`--helper-model`, or Helpers in `/settings`), say a cheaper cloud model while you chat with a strong one. See [Background helpers](docs/tools.md#background-helpers). Also: keys typed while a reply runs show at the next prompt at once.
-
-**v0.1.0-alpha.74** (2026-12-13): an easier first ten minutes. `rak setup` finds Ollama on another machine through `OLLAMA_HOST`; a server that is down or unreachable is reported in seconds, saying where its address came from and what to do; a chat started with a model the server doesn't have opens the model picker at once; a run before setup points to `rak setup`; a model that stays silent for a minute gets a hint; and approval prompts say they end with Enter.
-
-**v0.1.0-alpha.73** (2026-12-12): rak can check an interactive terminal program (a full-screen app, a menu, a game) in a real terminal: `run_terminal` starts it, types keys, and returns the screen a person would see, even after a curses app quits. It is opt-in (`--terminal-check`, or Terminal check in `/settings`), because on our tests it cost more tokens without more working programs ([numbers](bench/terminal/README.md)). For everyone, when a piped run shows a program needed a terminal, rak says it wasn't checked in one.
-
-**v0.1.0-alpha.72** (2026-12-11): rak uses the context window a local server really runs (Ollama, llama.cpp, LM Studio, vLLM) and notices a prompt that was cut without a word, so a small window no longer loses the conversation's start; fewer wasted model calls: task-list steps are marked done with `[done: n]` in the reply instead of a `todo` call each, and `edit_file` takes several changes to one file in one call; editing a test that existed before the request carries a reminder to fix the code instead (nothing is blocked). On a kimi task set, calls fell from 112 to 83 ([numbers](docs/benchmarks.md#fewer-wasted-calls-2026-12-11)).
-
-- **alpha.71:** a model the server doesn't have is named as such, and a chat offers that provider's models to pick from right away.
-- **alpha.70:** some fixes and enhancements.
-- **alpha.69:** `/settings` (or `rak settings`) changes any setting from a list, so you never open the settings file; the next-request guess can now be turned off for good.
-- **alpha.68:** rak guesses your next request and shows it dim in the prompt: Tab takes it, Enter sends it.
-- **alpha.67:** the prompt sits in a frame, with the mode under it; your phone following a chat is no longer experimental; some fixes and enhancements.
-
-- **alpha.66:** `rak/where.md` remembers where things are in your project, so the next session goes straight there instead of searching again.
-
-- **alpha.65:** some fixes and enhancements.
-
-- **alpha.64:** llama.cpp and OpenRouter join the tested providers; OpenRouter models show their real context window; a `<thinking>` block at the start of an answer is left out; a wrong server address is explained.
-
-- **alpha.63:** `code_map` covers every folder of a big project (level by level, up to 100,000 files) and names those it had no room for; after a long session is summarized, the files to read again are listed; several tool results in one step each say which call they answer.
-
-- **alpha.62:** gpt-6.2-sol and other newer OpenAI models work with `OPENAI_API_KEY`: rak sends OpenAI's own API the Responses way, so tools and a reasoning effort work together.
-
-- **alpha.61:** `/engines` is a list to pick from: Enter starts the prompt with "Use the Typst engine to make a PDF: " (or Remotion for a video), and each row says whether the engine is installed or how big it is.
-
-- **alpha.60:** PDFs with Typst: ask for a report, CV, invoice or letter and rak writes it in Typst and compiles a PDF, Arabic and right-to-left included; Typst (about 45 MB) is downloaded once, after asking, and checked against its SHA-256.
-- **alpha.59:** videos with Remotion: ask for one and rak writes it as React code and renders an MP4 in your project; the engine is downloaded once, after asking, and shared by every project (`/engines`).
-- **alpha.58:** Esc stops a request; `/undo` takes back the last request's files; Ctrl-R searches your history; photos and files from your phone (`/file` sends one back).
-- **alpha.57:** topics work when Telegram says they're off: rak tries the topic anyway, and shows Telegram's answer when it refuses (with the fix for "the chat is not a forum").
-- **alpha.56:** several chats on your phone, each in its own topic: turn on the bot's Threaded Mode and `/remote` in each folder opens a topic for it; topics are kept and reused, and one chat reads Telegram for all. See [Several chats at once](docs/remote.md#several-chats-at-once).
-- **alpha.55:** rak gets to know you: once, with your yes, five short questions (name, work, experience, how you like answers, language) kept in `~/.config/rak/user.md`; `/me` shows, edits or deletes it. `rak update` also asks GitHub which release is Latest.
-- **alpha.54:** connect your phone in five steps: the Telegram setup written as ordered steps in the README, the guide and the manual; `rak telegram setup` says when messages sent before it were skipped. See [Your phone follows a chat](docs/remote.md).
-- **alpha.53:** every command explains itself: the `/` menu shows a short hint per command, the selected one's fuller help with an example under the list, and the keys always; `/help` prints the same help.
-- **alpha.52:** your phone follows a chat (experimental): `/remote` or `rak --remote` shares a chat with your own Telegram bot; questions go to both sides with buttons, the first answer counts. See [Your phone follows a chat](docs/remote.md).
-- **alpha.51:** see before you say yes: an edit's approval shows the lines it removes and adds; in talk mode a builder that started before its reviewer still sends its work for review and waits for the PASS.
-- **alpha.50:** easier to use: MCP servers by name (`rak mcp add canva`), skills by name (`rak skills add pdf`), talk roles with a job (`--role builder`, `--role reviewer`), errors that say what to do next. See [Adding one](docs/mcp.md#adding-one).
-- **alpha.49:** sign in to MCP servers in your browser: `rak mcp login NAME` (and adding a server that asks for it) opens the browser, tokens are kept readable by you only and renewed by themselves, `rak mcp logout NAME` forgets one. Tried with Canva: 44 tools connected. See [Signing in](docs/mcp.md#signing-in).
-- **alpha.48:** sub-agents that do the work: helpers with `writes` edit and run commands in their own paths only; a summary line per helper; `--check-only` for a reviewer that can't edit; the agent knows when to split work. See [Writing helpers](docs/tools.md#writing-helpers).
-- **alpha.47:** agents that talk to each other: `rak --talk --name A` and `--name B` in two terminals, with `send_message` and `wait_message`; `rak talk log`, `who` and `say` to watch and join in; a message is never permission. See [Agents that talk to each other](docs/talk.md).
-- **alpha.46:** a chat says in one line when a newer rak is out, without slowing start-up (`RAK_UPDATE_CHECK=0` turns it off); switch a skill off without deleting it (`/skills off NAME`, or just say it); a binary 17% smaller.
-- **alpha.45:** the notes question from alpha.43 became a one-line tip, so the prompt is ready at once in a project with no notes.
-- **alpha.44:** `/skills` is a list to pick from (↑/↓, Enter, type to filter); the prompt then starts with the skill's command and you type only the request.
-- **alpha.43:** the first chat in a project offers to set up its notes; a chat continued with `rak -c` remembers what you allowed (`A`, `a`, `s`) for 24 hours, says so, and `RAK_ALLOW_HOURS` changes the length.
-- **alpha.42:** a key pressed early can no longer answer an approval question, and an answer rak doesn't recognise is asked about again where it used to count as a no. Update if you use an earlier release.
-- **alpha.41:** [tools of your own](#make-your-own-tools): say "I need a tool that …" or type `/make-tool`; rak writes a small script, shows it, and asks before saving. Keys stay out of scripts (`/key NAME`), and `/tools remove NAME` deletes one.
-- **alpha.40:** add an MCP server from its page: `rak mcp add https://github.com/…` reads the JSON, shows what will run and asks; `rak mcp add` alone takes pasted JSON or three questions; `/mcp add` does it inside a chat.
-- **alpha.39:** a chat shows its prompt at once and connects MCP servers behind it: on a Mac mini M1 (24 GB) with one MCP server, the time until typed text appears went from 811 ms to about 8 ms.
-- **alpha.38:** a `--tools` list holds for helper agents too; the agent no longer sends you to `/add-dir` for folders it can never open, and uses `past_chats` for earlier chats; fixes to Sign in with ChatGPT and to adding skills from very large repositories.
-- **alpha.37:** every skill is a chat command: `/sdd-plan add a login page` asks the agent to load that skill and follow it for your request.
-- **alpha.36:** `rak skills add … -y` sums each skill up in a few lines, and a repository of skills costs GitHub two requests, not one more per skill.
-- **alpha.35:** add every skill in a GitHub repository (`rak skills add https://github.com/OWNER/REPO`), remove one from a chat (`/skills remove NAME`), and skill descriptions written over several lines are read whole.
-- **alpha.34:** a ChatGPT plan uses the prompt cache: on two real tasks the cached share went from 24% to 90% and from 1% to 84%.
-- **alpha.33:** Sign in with ChatGPT: `rak login chatgpt` and the `chatgpt` provider run requests on your ChatGPT plan, with no API key ([how it works](docs/providers.md#your-chatgpt-plan)). Also `/add-dir PATH` and `--add-dir PATH`, to let the agent work in one more folder.
-- **alpha.32:** saving a chat no longer opens every other saved chat (about ten times faster with large chats).
-- **alpha.31:** the `Thinking…` line, the `past_chats` tool, and answers that wrap at words.
-- **alpha.30:** a folder remembers its provider, model and effort.
-- **alpha.29:** add keys without opening the key file: `rak keys set NAME`, `/key`, and `/provider` asks for a missing key.
-- **alpha.28:** reasoning effort as a setting (`/effort`, `--effort`, `RAK_EFFORT`); chats start at medium.
-- **alpha.26 and alpha.27:** `rak update`, which only goes forward unless you name a release.
-
-Every release is on the [releases page](https://github.com/ayman3000/rak/releases).
+Every release, back to the first, is in [CHANGELOG.md](CHANGELOG.md).
 
 </details>
 
-## Why rak
+## Principles
+
+rak is built by a short list of rules, and each one is something you can check.
 
 <table>
-<tr><td><b>Small and light</b></td><td>One binary of <b>under 5 MB</b> with nothing else to install. A chat is ready for typing in about 8 ms on a Mac mini M1 (measured on alpha.39), and rak itself uses about <b>10 MB</b> of memory while it works, even on a 31,000-line project (alpha.72).</td></tr>
-<tr><td><b>Small machines</b></td><td>Builds for 64-bit ARM Linux, so it fits a Raspberry Pi 3, 4 or 5, or a Zero 2 W, with a 64-bit system; the model runs on a server or another machine on your network. Not yet measured on a real board.</td></tr>
-<tr><td><b>Light on tokens</b></td><td>Plan progress is marked in the model's own text instead of extra calls, several changes to a file go in one call, old tool output is set aside (and kept to read back), a large MCP server's tools load only when needed, and Claude's prompts are cached. On our task set, alpha.72 cut model calls by about a quarter and input tokens by about 30% (<a href="docs/benchmarks.md#fewer-wasted-calls-2026-12-11">numbers</a>).</td></tr>
-<tr><td><b>Small context windows</b></td><td>rak asks a local server for the window it really runs and keeps within it, and notices when a server cuts a prompt without saying, so a model with an 8K window doesn't silently lose its instructions.</td></tr>
-<tr><td><b>Does the work</b></td><td>Graded by tests it never sees, on small tasks, a long multi-file task, a real bug and a two-feature change in rak's own 31,000 lines. A visible plan, checked at the end, keeps long tasks from dropping requirements.</td></tr>
-<tr><td><b>Any model</b></td><td>Tested with OpenAI (an API key or your ChatGPT plan by signing in), Gemini, Anthropic, Ollama, Ollama Cloud, llama.cpp and OpenRouter (more providers are upcoming), any OpenAI-compatible server by address, Claude through Anthropic's own API with prompt caching, and automatic fallback to another provider when one fails.</td></tr>
-<tr><td><b>Asks first</b></td><td>Every edit and command waits for your yes (by default) and shows the whole command, or the lines an edit removes and adds. A no stops the request.</td></tr>
-<tr><td><b>Grows with you</b></td><td>Ask for a tool and rak <a href="#make-your-own-tools">writes it for you</a>: one script you approve, usable from your next message, with nothing to install or rebuild.</td></tr>
-<tr><td><b>Remembers the project</b></td><td>Notes, roadmap and journal in a plain <code>rak/</code> folder you can read and commit, loaded at the start of every session.</td></tr>
-<tr><td><b>Built for big codebases</b></td><td>A code map, line-range reads, a task list, parallel sub-agents (read-only researchers, or workers that each edit only their own folder) and context compaction keep it working when the project is too big to read whole.</td></tr>
+<tr><td><b>Performance</b></td><td>A chat is ready for typing in about 8 ms on a Mac mini M1 (measured on alpha.39), and rak itself uses about <b>10 MB</b> of memory while it works, even on a 31,000-line project (alpha.72). Start-up and binary size are measured before and after every feature.</td></tr>
+<tr><td><b>Small</b></td><td>One binary of <b>under 5 MB</b> with nothing else to install. It builds for 64-bit ARM Linux, so it fits a Raspberry Pi 3, 4 or 5, or a Zero 2 W, with a 64-bit system; the model runs on a server or another machine on your network. Not yet measured on a real board.</td></tr>
+<tr><td><b>Light on tokens</b></td><td>Rarely used tools load only when needed, plan progress is marked in the model's own text instead of extra calls, several changes to a file go in one call, old tool output is set aside (and kept to read back), and Claude's prompts are cached. On our task set, alpha.72 cut model calls by about a quarter and input tokens by about 30% (<a href="docs/benchmarks.md#fewer-wasted-calls-2026-12-11">numbers</a>).</td></tr>
+<tr><td><b>Asks first</b></td><td>Every edit and command waits for your yes (by default) and shows the whole command, or the lines an edit removes and adds. A no stops the request. When you choose to run without asking, commands on macOS are fenced into the project.</td></tr>
+<tr><td><b>Checks its work</b></td><td>Every write is checked for broken syntax, a plan with open steps sends the agent back, and with <code>/goal</code> rak runs the agreed checks itself. The model can say it is done; it does not get the final word.</td></tr>
+<tr><td><b>Any model</b></td><td>Useful with the model you can run, not only the best one. rak asks a local server for the context window it really runs and keeps within it, so a model with an 8K window doesn't silently lose its instructions. When a provider fails, it offers the next one you have set up.</td></tr>
+<tr><td><b>Helps the user</b></td><td>Every chat command explains itself, an error says what to do next, and a hint appears where you could get stuck.</td></tr>
+<tr><td><b>Measured, not claimed</b></td><td>Graded by tests the agent never sees, each build against the one before it. Results that went against us are published too (<a href="docs/benchmarks.md">benchmarks</a>).</td></tr>
+<tr><td><b>Honest wording</b></td><td>A provider is called tested only after real requests went through it, and what rak can't do yet is listed under <a href="#status">Status</a>.</td></tr>
 </table>
+
+All thirteen, with how each is kept, are in [docs/principles.md](docs/principles.md).
 
 ## Make your own tools
 
@@ -285,7 +229,7 @@ total_words: 5, unique_words: 4 ("the" appears twice).
 <table>
 <tr><td><b>Nothing to install or rebuild</b></td><td>A tool is one small script, in Python's standard library by default. No compiler, no <code>pip install</code>, no plugin to build. rak stays one binary.</td></tr>
 <tr><td><b>You see it first</b></td><td>The whole script is shown before it is saved, with what it will be given and whether it runs once now. A tool that changes anything asks before every run.</td></tr>
-<tr><td><b>Keys stay out of scripts</b></td><td>A tool names the key it needs. You give it once with <code>/key BRAVE_API_KEY</code>, typed hidden. A tool gets only the keys it names, and a key it prints is hidden from the model.</td></tr>
+<tr><td><b>Keys stay out of scripts</b></td><td>A tool names the key it needs. You give it once with <code>/keys BRAVE_API_KEY</code>, typed hidden. A tool gets only the keys it names, and a key it prints is hidden from the model.</td></tr>
 <tr><td><b>Yours to keep</b></td><td>One file per tool in <code>~/.config/rak/tools</code>, or <code>.rak/tools</code> to share with a project. <code>rak update</code> never touches them, and <code>/tools remove NAME</code> deletes one.</td></tr>
 <tr><td><b>No cost until used</b></td><td>Nothing starts with rak. A tool's script runs only when the agent calls it, and a broken tool breaks only itself.</td></tr>
 </table>
@@ -405,12 +349,14 @@ rak is measured on tasks graded by tests the agent never sees: six small Python 
 | [Your phone follows a chat](docs/remote.md) | `/remote` and `rak --remote`: requests, progress and approval buttons through your own Telegram bot |
 | [Workflows](docs/workflows.md) | `rak workflow FILE`: a Naseem workflow file run step by step, each step on its model; results by name, loops, "ask me first" steps, `--continue`, `--schedule`, making them in a chat |
 | [Safety](docs/safety.md) | What asks first, folder trust, keys, the limits |
+| [Principles](docs/principles.md) | The thirteen rules rak is built by, and how each is kept |
 | [Development](docs/development.md) | rak as a library, the code layout, checks and releases |
 | [Benchmarks](docs/benchmarks.md) · [Field notes](docs/field-notes.md) | How rak was measured; what happened with real models |
+| [Changelog](CHANGELOG.md) | Every release, newest first |
 
 ## Status
 
-rak is an early alpha. Compared with sak it doesn't have yet:
+rak is an early alpha. It is the cross-platform sibling of [sak](https://github.com/ayman3000/sak): sak is built on SwiftAgentKit and stays the Mac tool; rak carries the same prompt, the same tool designs and the same loop to Linux and macOS. Compared with sak it doesn't have yet:
 
 - A "still running" note during a long tool call
 - Gemini's own API (`--provider gemini` uses its OpenAI-compatible endpoint)
@@ -418,6 +364,7 @@ rak is an early alpha. Compared with sak it doesn't have yet:
 
 Known limits:
 
+- The fence around commands that run without asking is macOS only. On Linux there is no fence yet: run `-y` there inside a container ([Safety](docs/safety.md)).
 - Ctrl-C takes effect when the model next sends something; while it is silent (thinking), a second Ctrl-C quits rak.
 - rak asks a local server for the window it really runs (Ollama, llama.cpp, LM Studio, vLLM), and notices when a local server cuts a prompt without saying. Only Ollama's answer has been tried live; the llama.cpp, LM Studio and vLLM windows are read from their documented answers and haven't been tried against a real server yet. A server that says nothing gets an assumed 128,000; set `--context` for it.
 - On Anthropic's API, trimming or summarizing near a full window ends the cache from that point; the next call writes it again.
