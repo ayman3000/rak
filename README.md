@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="rak: the coding agent in a binary under 5 MB" width="100%">
+  <img src="assets/banner.svg" alt="rak: the coding agent that checks its work before it says done" width="100%">
 </p>
 
 <p align="center">
