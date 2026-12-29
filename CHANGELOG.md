@@ -2,6 +2,8 @@
 
 Every release of rak, newest first. The archives are on the [releases page](https://github.com/ayman3000/rak/releases).
 
+**v0.1.0-alpha.94** (2026-12-29): some fixes and enhancements. Help and menus now show one name for each action (`/resume`, `/clear`, `/yes`, `--remote`); the older names still work. The logo is now rak's terminal blue.
+
 **v0.1.0-alpha.93** (2026-12-29): the fence now works on Linux.
 - With `-y`, `/yes`, an "always" answer or a goal, commands on Linux can write only in the project, folders you add, temporary folders and download caches, as on macOS.
 - It uses the kernel's own Landlock, so there is nothing to install. It needs Linux 5.19 or newer; on an older kernel there is no fence, and rak says so.
