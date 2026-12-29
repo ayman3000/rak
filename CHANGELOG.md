@@ -2,6 +2,11 @@
 
 Every release of rak, newest first. The archives are on the [releases page](https://github.com/ayman3000/rak/releases).
 
+**v0.1.0-alpha.93** (2026-12-29): the fence now works on Linux.
+- With `-y`, `/yes`, an "always" answer or a goal, commands on Linux can write only in the project, folders you add, temporary folders and download caches, as on macOS.
+- It uses the kernel's own Landlock, so there is nothing to install. It needs Linux 5.19 or newer; on an older kernel there is no fence, and rak says so.
+- On Linux it does not stop `chmod` or `chown` outside the project, and `--check-only` is still macOS only. See [Safety](docs/safety.md).
+
 **v0.1.0-alpha.92** (2026-12-28): names tidied before 1.0. Nothing you use stops working.
 - `--max-turns` is now `--max-calls` (it always counted model calls), and `--review` is now `--double-check`. The old names still work.
 - `/key` is shown as `/keys`, like `rak keys`; `/key` still works. `/cost` is gone: it showed tokens, never money, so use `/usage`.

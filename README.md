@@ -152,14 +152,19 @@ The full walkthrough, every chat command and every option are in [docs/usage.md]
 
 ## What's new
 
+**v0.1.0-alpha.93** (2026-12-29): the fence now works on Linux.
+- With `-y`, `/yes`, an "always" answer or a goal, commands on Linux can write only in the project, folders you add, temporary folders and download caches, as on macOS.
+- It uses the kernel's own Landlock, so there is nothing to install. It needs Linux 5.19 or newer; on an older kernel there is no fence, and rak says so.
+- On Linux it does not stop `chmod` or `chown` outside the project, and `--check-only` is still macOS only. See [Safety](docs/safety.md).
+
+<details>
+<summary><b>Earlier releases</b></summary>
+
 **v0.1.0-alpha.92** (2026-12-28): names tidied before 1.0. Nothing you use stops working.
 - `--max-turns` is now `--max-calls` (it always counted model calls), and `--review` is now `--double-check`. The old names still work.
 - `/key` is shown as `/keys`, like `rak keys`; `/key` still works. `/cost` is gone: it showed tokens, never money, so use `/usage`.
 - Saved chats moved out of the folder that holds your keys, to `~/.local/share/rak/sessions`. rak moves the ones you have the first time it starts; `/resume` and `-c` find them as before.
 - `rak --help` now says which providers are tested and which are not yet.
-
-<details>
-<summary><b>Earlier releases</b></summary>
 
 **v0.1.0-alpha.91** (2026-12-28): some fixes and enhancements.
 
@@ -176,10 +181,6 @@ The full walkthrough, every chat command and every option are in [docs/usage.md]
 **v0.1.0-alpha.85** (2026-12-23): fewer hidden breakages. After changing code that other code uses, rak is told to run the project's full test suite before it says it's done, when that takes no more than a few minutes, and to say so when it didn't. A test that fails for a reason rak didn't cause is named, not fixed. The task list's `[done: 1]` marks no longer show in answers.
 
 **v0.1.0-alpha.84** (2026-12-23): a fence around commands nobody is asked about (macOS). With `-y`, `/yes` or an "always" answer, commands can write only in the project, folders you add, temporary folders and download caches, so a wrong `rm -rf` can't reach the rest of your files. When it stops something, rak says so: `/add-dir PATH` allows a folder, `--no-fence` turns it off for a run, and `/settings` for good. Commands you approve yourself run as before. See [Safety](docs/safety.md).
-
-**v0.1.0-alpha.83** (2026-12-23): better search. `search_files` now understands `*.rs`, `src/**/*.ts` and `a|b`, can look inside one file, and shows each matching line with its number; when it finds nothing, it says how many files it checked. `read_file` numbers its lines. On two questions about rak's own code, models needed 4 to 7 calls instead of 18 to 38. Matching lines in `.env` files are not shown. See [Search that works like grep](docs/benchmarks.md#search-that-works-like-grep-2026-12-23).
-
-Every release, back to the first, is in [CHANGELOG.md](CHANGELOG.md).
 
 </details>
 
