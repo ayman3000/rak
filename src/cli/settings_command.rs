@@ -134,7 +134,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         name: "RAK_FENCE",
         label: "Fence",
-        about: "commands that run without asking write only in the project (macOS)",
+        about: "commands that run without asking write only in the project (macOS, Linux)",
         default: "on",
         now: true,
         kind: Kind::OnOff,

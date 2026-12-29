@@ -28,8 +28,8 @@ OPTIONS (the ones you will use first; the rest are under MORE)
                           or a provider somewhere else            [env RAK_BASE_URL]
       --context N         the model's context window in tokens
                           default: what a local server says it runs, else 128000
-  -y, --yes               run every tool without asking (on macOS commands can then
-                          write only in the project; see --no-fence)
+  -y, --yes               run every tool without asking (commands can then write
+                          only in the project; see --no-fence)
       --read-only         no edits and no commands: read and report
   -c, --continue          continue this folder's last chat (chats are saved
                           after every request; /resume lists them)
@@ -93,8 +93,9 @@ BEHAVIOUR
                           (repeatable); in a chat, /add-dir PATH does the same
       --any-path          let file tools reach outside the project folder; no fence either
       --no-fence          commands that run without asking (-y, /yes, always) may write
-                          anywhere. Otherwise, on macOS, they write only in the project,
-                          added folders, temporary folders and download caches
+                          anywhere. Otherwise they write only in the project, added
+                          folders, temporary folders and download caches (macOS,
+                          and Linux 5.19 or newer)
                                                         [env RAK_FENCE=0]
       --no-mcp            don't connect the MCP servers for this run
       --no-skills         no skills for this run, built-in ones included

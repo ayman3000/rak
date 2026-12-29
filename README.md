@@ -191,7 +191,7 @@ rak is built by a short list of rules, and each one is something you can check.
 <tr><td><b>Performance</b></td><td>A chat is ready for typing in about 8 ms on a Mac mini M1 (measured on alpha.39), and rak itself uses about <b>10 MB</b> of memory while it works, even on a 31,000-line project (alpha.72). Start-up and binary size are measured before and after every feature.</td></tr>
 <tr><td><b>Small</b></td><td>One binary of <b>under 5 MB</b> with nothing else to install. It builds for 64-bit ARM Linux, so it fits a Raspberry Pi 3, 4 or 5, or a Zero 2 W, with a 64-bit system; the model runs on a server or another machine on your network. Not yet measured on a real board.</td></tr>
 <tr><td><b>Light on tokens</b></td><td>Rarely used tools load only when needed, plan progress is marked in the model's own text instead of extra calls, several changes to a file go in one call, old tool output is set aside (and kept to read back), and Claude's prompts are cached. On our task set, alpha.72 cut model calls by about a quarter and input tokens by about 30% (<a href="docs/benchmarks.md#fewer-wasted-calls-2026-12-11">numbers</a>).</td></tr>
-<tr><td><b>Asks first</b></td><td>Every edit and command waits for your yes (by default) and shows the whole command, or the lines an edit removes and adds. A no stops the request. When you choose to run without asking, commands on macOS are fenced into the project.</td></tr>
+<tr><td><b>Asks first</b></td><td>Every edit and command waits for your yes (by default) and shows the whole command, or the lines an edit removes and adds. A no stops the request. When you choose to run without asking, commands are fenced into the project, on macOS and on Linux.</td></tr>
 <tr><td><b>Checks its work</b></td><td>Every write is checked for broken syntax, a plan with open steps sends the agent back, and with <code>/goal</code> rak runs the agreed checks itself. The model can say it is done; it does not get the final word.</td></tr>
 <tr><td><b>Any model</b></td><td>Useful with the model you can run, not only the best one. rak asks a local server for the context window it really runs and keeps within it, so a model with an 8K window doesn't silently lose its instructions. When a provider fails, it offers the next one you have set up.</td></tr>
 <tr><td><b>Helps the user</b></td><td>Every chat command explains itself, an error says what to do next, and a hint appears where you could get stuck.</td></tr>
@@ -304,7 +304,7 @@ Everything rak does, grouped by what it is for. The details are in the [docs](#d
 - **Folder trust.** A cloned repository's own MCP servers, `.env`, skills and routines wait until you trust the folder.
 - **Keys stay with their provider.** Each provider gets only its own key, and key-file values never reach the commands the agent runs.
 - **`--read-only`, `--tools`, `/add-dir`, `--any-path`** decide exactly what the agent may touch.
-- **A fence around commands nobody is asked about** (macOS): with `-y` or `/yes`, commands write only in the project, folders you add, temporary folders and download caches, so a wrong `rm -rf` can't reach the rest of your files. `--no-fence` turns it off. See [Safety](docs/safety.md).
+- **A fence around commands nobody is asked about** (macOS and Linux): with `-y` or `/yes`, commands write only in the project, folders you add, temporary folders and download caches, so a wrong `rm -rf` can't reach the rest of your files. `--no-fence` turns it off. On Linux it uses the kernel's Landlock, so there is nothing to install. See [Safety](docs/safety.md).
 - **`--check-only`** lets a reviewer run tests but not edit: on macOS the sandbox refuses writes to the project. Good for a [Talk](docs/talk.md#a-checker-that-cant-edit) checker.
 
 ### Extends and embeds
@@ -364,7 +364,7 @@ rak is an early alpha. It is the cross-platform sibling of [sak](https://github.
 
 Known limits:
 
-- The fence around commands that run without asking is macOS only. On Linux there is no fence yet: run `-y` there inside a container ([Safety](docs/safety.md)).
+- On Linux the fence needs kernel 5.19 or newer, and it does not stop `chmod` or `chown` outside the project. It was tested in a container on one kernel (6.8, ARM); `--check-only` and the limits on writing helpers are still macOS only ([Safety](docs/safety.md)).
 - Ctrl-C takes effect when the model next sends something; while it is silent (thinking), a second Ctrl-C quits rak.
 - rak asks a local server for the window it really runs (Ollama, llama.cpp, LM Studio, vLLM), and notices when a local server cuts a prompt without saying. Only Ollama's answer has been tried live; the llama.cpp, LM Studio and vLLM windows are read from their documented answers and haven't been tried against a real server yet. A server that says nothing gets an assumed 128,000; set `--context` for it.
 - On Anthropic's API, trimming or summarizing near a full window ends the cache from that point; the next call writes it again.

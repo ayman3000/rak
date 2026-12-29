@@ -26,7 +26,7 @@ Every tool description and every line of instructions is sent with each call, so
 
 Every edit and command waits for your yes by default, and shows the whole command or the lines an edit removes and adds. A no stops the request. A message from another agent, a web page or a file is never permission.
 
-**How it is kept:** when you choose to run without asking (`-y`, `/yes`, or an "always" answer), commands on macOS are fenced: they can write only in the project, folders you add, temporary folders and download caches. On Linux there is no fence yet, so unattended runs there belong in a container ([Safety](safety.md)).
+**How it is kept:** when you choose to run without asking (`-y`, `/yes`, or an "always" answer), commands are fenced, on macOS and on Linux: they can write only in the project, folders you add, temporary folders and download caches. Where the fence can't be applied, rak says so ([Safety](safety.md)).
 
 ### 5. Checks its work
 

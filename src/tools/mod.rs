@@ -6,6 +6,8 @@ pub mod fence;
 pub mod fetch;
 pub mod fs;
 pub mod image;
+#[cfg(target_os = "linux")]
+pub mod landlock;
 pub mod map;
 pub mod patch;
 pub mod screen;

@@ -1,11 +1,14 @@
 //! The fence: a command that runs without a person being asked (-y, /yes, an
 //! "always" answer) may write only in the project, the folders added to it,
 //! temporary folders, and the places build tools keep what they download.
-//! The system refuses the rest (macOS's sandbox-exec), so a wrong `rm -rf`
-//! stays inside the project. Reading and the network are left alone.
+//! The system refuses the rest (macOS's sandbox-exec, Linux's Landlock), so a
+//! wrong `rm -rf` stays inside the project. Reading and the network are left
+//! alone.
 //!
 //! It is there for mistakes, not for an attacker: a command can still ask a
-//! program outside it (Docker, launchd) to write something.
+//! program outside it (Docker, launchd, systemd) to write something. On Linux
+//! it stops creating, changing, deleting and moving files; Landlock has no
+//! say over a file's permissions or owner (`chmod`, `chown`).
 
 use super::{home, real_path, secret_folders, Ctx, ToolResult};
 use std::path::{Path, PathBuf};
@@ -81,6 +84,8 @@ fn writable_from(ctx: &Ctx, home: &Path, env: &dyn Fn(&str) -> Option<PathBuf>) 
         PathBuf::from("/private/tmp"),
         PathBuf::from("/private/var/tmp"),
         PathBuf::from("/private/var/folders"),
+        PathBuf::from("/tmp"),
+        PathBuf::from("/var/tmp"),
         std::env::temp_dir(),
     ]);
     open.extend(CACHES.iter().map(|name| home.join(name)));
@@ -161,28 +166,69 @@ pub(crate) fn never(ctx: &Ctx) -> Vec<PathBuf> {
 }
 
 /// The profile for a command nobody was asked about, or None where there is
-/// no fence: not macOS, or already inside a sandbox (macOS refuses a second).
+/// no fence: already inside a sandbox on macOS (it refuses a second), a Linux
+/// kernel without Landlock, or another system.
 pub fn for_command(ctx: &Ctx) -> Option<String> {
-    works().then(|| profile(Some(&writable(ctx)), &never(ctx), &[], &[]))
+    works().then(|| fence(&writable(ctx), &never(ctx)))
+}
+
+/// The fence as text, in the form `command` takes here: a sandbox profile on
+/// macOS, one writable path per line on Linux.
+pub(crate) fn fence(writable: &[PathBuf], never: &[PathBuf]) -> String {
+    #[cfg(target_os = "linux")]
+    {
+        let lines: Vec<String> = super::landlock::rules(writable, never).iter().filter_map(|p| p.to_str().map(str::to_string)).collect();
+        lines.into_iter().filter(|line| !line.contains('\n')).collect::<Vec<_>>().join("\n")
+    }
+    #[cfg(not(target_os = "linux"))]
+    profile(Some(writable), never, &[], &[])
 }
 
 /// Whether the fence can be applied here; tried once, at the first command
 /// that needs it, so starting rak costs nothing.
 pub fn works() -> bool {
     static WORKS: OnceLock<bool> = OnceLock::new();
-    *WORKS.get_or_init(|| cfg!(target_os = "macos") && super::shell::sandbox_works(&[std::env::temp_dir()]))
+    *WORKS.get_or_init(|| {
+        #[cfg(target_os = "linux")]
+        {
+            super::landlock::works()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            cfg!(target_os = "macos") && super::shell::sandbox_works(&[std::env::temp_dir()])
+        }
+    })
 }
 
-/// `program`, under the fence when there is a profile. sandbox-exec turns
-/// into the program it starts, so the pid and its group are the program's.
+/// `program`, under the fence when there is a profile. On macOS sandbox-exec
+/// turns into the program it starts, so the pid and its group are the
+/// program's. On Linux the program itself gives up its rights just before it
+/// starts; if that fails it does not start.
 pub(crate) fn command(program: &str, profile: Option<&str>) -> Command {
-    match profile {
-        Some(profile) => {
-            let mut cmd = Command::new(SANDBOX);
-            cmd.arg("-p").arg(profile).arg(program);
-            cmd
+    let Some(profile) = profile else { return Command::new(program) };
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        let open: Vec<PathBuf> = profile.lines().map(PathBuf::from).collect();
+        let mut cmd = Command::new(program);
+        match super::landlock::ruleset(&open) {
+            // SAFETY: between fork and exec the closure makes two system calls
+            // and touches nothing else.
+            Some(set) => unsafe {
+                cmd.pre_exec(move || super::landlock::enter(&set));
+            },
+            // Landlock was there when rak looked and is gone: start nothing.
+            None => unsafe {
+                cmd.pre_exec(|| Err(std::io::Error::other("rak's fence could not be applied")));
+            },
         }
-        None => Command::new(program),
+        cmd
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let mut cmd = Command::new(SANDBOX);
+        cmd.arg("-p").arg(profile).arg(program);
+        cmd
     }
 }
 
@@ -190,9 +236,16 @@ pub(crate) fn command(program: &str, profile: Option<&str>) -> Command {
 pub(crate) fn note(mut result: ToolResult, fenced: bool) -> ToolResult {
     static SAID: AtomicBool = AtomicBool::new(false);
     if !fenced {
-        if cfg!(target_os = "macos") && !SAID.swap(true, Ordering::SeqCst) {
+        let what = if cfg!(target_os = "macos") {
+            "macOS's sandbox can't be applied here"
+        } else if cfg!(target_os = "linux") {
+            "this Linux has no Landlock (it needs kernel 5.19 or newer, switched on)"
+        } else {
+            return result;
+        };
+        if !SAID.swap(true, Ordering::SeqCst) {
             result.text.push_str(&format!(
-                "\n{MISSING} macOS's sandbox can't be applied here, so commands that run without asking can write anywhere the user can. Stay inside the project.)"
+                "\n{MISSING} {what}, so commands that run without asking can write anywhere the user can. Stay inside the project.)"
             ));
         }
         return result;
@@ -212,7 +265,9 @@ pub fn stopped(output: &str) -> Option<&'static str> {
              add --disable-sandbox to the swift command. Otherwise tell the user it needs --no-fence.)",
         );
     }
-    let refused = ["Operation not permitted", "operation not permitted", "EPERM"].iter().any(|sign| output.contains(sign));
+    // Landlock answers a refused write with "Permission denied".
+    let linux: &[&str] = if cfg!(target_os = "linux") { &["Permission denied", "permission denied", "EACCES"] } else { &[] };
+    let refused = ["Operation not permitted", "operation not permitted", "EPERM"].iter().chain(linux).any(|sign| output.contains(sign));
     refused.then_some(
         "(rak's fence: this command ran without the user being asked, so it may write only in the project, temporary folders and \
          download caches. If that is what failed, do not work around it: do the rest, and tell the user which folder it needs. \
@@ -317,6 +372,10 @@ mod tests {
         assert!(stopped("exit 1\nrm: /Users/x/a: Operation not permitted").unwrap().starts_with(STOPPED));
         assert!(stopped("npm error code EPERM").unwrap().contains("/add-dir PATH"));
         assert!(stopped("sandbox-exec: sandbox_apply: Operation not permitted").unwrap().contains("--disable-sandbox"));
-        assert_eq!(stopped("exit 1\ncat: a: Permission denied"), None);
+        if cfg!(target_os = "linux") {
+            assert!(stopped("exit 1\nrm: cannot remove '/home/x/a': Permission denied").unwrap().starts_with(STOPPED));
+        } else {
+            assert_eq!(stopped("exit 1\ncat: a: Permission denied"), None);
+        }
     }
 }

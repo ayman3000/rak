@@ -642,7 +642,7 @@ mod tests {
         assert!(r.final_screen.contains("waiting"));
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     fn a_terminal_program_nobody_was_asked_about_is_fenced() {
         if !crate::tools::fence::works() {

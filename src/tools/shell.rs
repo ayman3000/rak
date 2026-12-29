@@ -174,7 +174,7 @@ impl RunShell {
             };
         }
         let background = bool_arg(args, "background").unwrap_or_else(|| looks_like_long_lived_server(command));
-        let profile = writable.map(|w| fence::profile(Some(w), &fence::never(&self.ctx), &[], &[]));
+        let profile = writable.map(|w| fence::fence(w, &fence::never(&self.ctx)));
         let cmd = shell_command(command, &cwd, profile.as_deref());
         if background {
             self.run_background(command, cmd)
@@ -741,21 +741,21 @@ mod tests {
     }
 
     /// A path in the home folder, outside every place the fence leaves open.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     fn outside(label: &str) -> PathBuf {
         PathBuf::from(std::env::var("HOME").unwrap()).join(format!(".rak-fence-{label}-{}", std::process::id()))
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     fn a_command_nobody_was_asked_about_writes_only_in_the_project() {
         if !fence::works() {
-            return; // already inside a sandbox
+            return; // already inside a sandbox, or a kernel without Landlock
         }
         let s = shell("fence");
         let target = outside("shell");
         let command = format!(
-            "echo in > in.txt; echo x > \"$TMPDIR/rak-fence-$$\" && rm \"$TMPDIR/rak-fence-$$\" && echo temp-ok; echo x > '{}'",
+            "echo in > in.txt; t=\"${{TMPDIR:-/tmp}}/rak-fence-$$\"; echo x > \"$t\" && rm \"$t\" && echo temp-ok; echo x > '{}'",
             target.display()
         );
         let r = s.run_unasked(&json!({ "command": command }));
@@ -771,6 +771,39 @@ mod tests {
         // A command a person said yes to is not fenced.
         assert!(s.run(&json!({ "command": format!("echo x > '{}'", target.display()) })).ok);
         assert!(std::fs::remove_file(&target).is_ok(), "an approved command was fenced");
+    }
+
+    /// Landlock's own traps: a move between two folders is a right of its
+    /// own, and a folder can't be closed inside an open one.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn on_linux_moves_inside_the_project_work_and_keys_inside_it_stay_closed() {
+        if !fence::works() {
+            return; // a kernel without Landlock
+        }
+        let home = crate::tools::real_path(&temp_dir("fence-linux"));
+        for dir in [".ssh", "a", "b"] {
+            std::fs::create_dir_all(home.join(dir)).unwrap();
+        }
+        std::fs::write(home.join(".ssh/key"), "secret").unwrap();
+        std::fs::write(home.join("a/file"), "x").unwrap();
+        let profile = fence::fence(std::slice::from_ref(&home), &[home.join(".ssh")]);
+        let run = |command: &str| {
+            let out = shell_command(command, &home, Some(&profile)).output().unwrap();
+            (out.status.success(), String::from_utf8_lossy(&out.stderr).to_string())
+        };
+        assert!(run("mv a/file b/file && mkdir b/new && echo y >> b/file && rm -r b/new").0, "a move between two open folders");
+        assert_eq!(std::fs::read_to_string(home.join("b/file")).unwrap(), "xy\n");
+        let (ok, err) = run("echo stolen > .ssh/key");
+        assert!(!ok && err.contains("Permission denied"), "{err}");
+        assert!(!run("rm -rf .ssh").0 && !run("mv .ssh b/ssh").0 && !run("mv b/file .ssh/file").0);
+        assert_eq!(std::fs::read_to_string(home.join(".ssh/key")).unwrap(), "secret");
+        // Everything a fenced command starts is fenced too.
+        assert!(!run("sh -c 'sh -c \"echo x > .ssh/other\"'").0 && !home.join(".ssh/other").exists());
+        if Command::new("git").arg("--version").output().is_ok() {
+            let (ok, err) = run("cd a && git init -q . && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m first");
+            assert!(ok, "git inside the fence: {err}");
+        }
     }
 
     #[cfg(target_os = "macos")]

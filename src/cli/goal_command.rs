@@ -325,7 +325,8 @@ fn check_lines(i: usize, check: &goal::Check, max: usize) -> String {
 
 fn fenced(s: &Session) -> bool {
     let setting = super::settings::own_key("RAK_FENCE");
-    cfg!(target_os = "macos") && super::approval::fence_on(s.o.no_fence || s.o.any_path, setting.as_deref())
+    (cfg!(target_os = "macos") || (cfg!(target_os = "linux") && rak::tools::fence::works()))
+        && super::approval::fence_on(s.o.no_fence || s.o.any_path, setting.as_deref())
 }
 
 /// Whether what the person typed belongs to the paused goal: "go on", or the
