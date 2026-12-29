@@ -167,7 +167,7 @@ Started without a task, rak opens a chat:
 | `--add-dir PATH` | Let file tools reach this folder too, besides the project (repeatable). In a chat: `/add-dir PATH`. |
 | `--any-path` | Let file tools reach outside the project folder; no fence around commands either. |
 | `--no-fence` | Commands that run without asking may write anywhere (see [Safety](safety.md)). `RAK_FENCE=0` in `~/.config/rak/.env` does it for every run. |
-| `--no-mcp`, `--no-skills`, `--no-memory`, `--no-notes` | Leave out MCP servers, skills, memory notes, or the after-request notes update. |
+| `--no-mcp`, `--no-skills`, `--no-memory`, `--no-notes` | Leave out MCP servers, skills, what rak remembers between sessions, or the update of the project notes after a request. |
 | `--no-suggest` | Don't guess the next request in a chat's prompt. |
 | `--talk`, `--name NAME`, `--role TEXT`, `--talk-limit N` | [Talk mode](talk.md): this session joins the folder's room, where several rak sessions message each other. Any of the four turns it on. `--role builder` and `--role reviewer` give the agent that job. |
 | `--trust` | Use this folder's own `.rak/` settings and `.env` this run, as if trusted (see [Safety](safety.md)). |

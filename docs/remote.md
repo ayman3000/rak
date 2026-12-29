@@ -55,7 +55,7 @@ In any chat:
 Your phone now follows this chat. `/remote off` stops it, and so does ending the chat; the phone is told either way. You can also start a chat that's followed from the start:
 
 ```bash
-rak --remote          # or: rak telegram
+rak --remote
 ```
 
 A chat's history is saved as always, so `rak -c` continues one at the computer.

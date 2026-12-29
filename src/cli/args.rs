@@ -43,7 +43,6 @@ MORE COMMANDS
   rak keys set NAME               give one key (pasted, not shown): a provider, tavily,
                                   or telegram (a bot's token, for --remote)
   rak telegram setup              pair your phone with your Telegram bot (once)
-  rak telegram                    a chat your phone follows (the same as rak --remote)
   rak keys --update               bring an older key file up to date, keeping its values
   rak login chatgpt               sign in with ChatGPT, to use your ChatGPT plan (the
                                   chatgpt provider); rak logout chatgpt signs out
@@ -103,7 +102,7 @@ BEHAVIOUR
                           trusted (rak asks once in a terminal; see rak --help trust)
       --tools LIST        only these tools, comma-separated (read_file,search_files);
                           none: no tools at all, just the model
-      --no-memory         no notes from earlier sessions, and no `remember`
+      --no-memory         leave out what rak remembered in earlier sessions, and `remember`
       --no-notes          don't update rak/journal.md and rak/roadmap.md after a request
       --no-suggest        don't guess the next request in a chat's prompt (Tab takes the guess)
   -C, --cwd DIR           the project folder (default: where rak was started)

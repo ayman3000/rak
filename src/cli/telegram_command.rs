@@ -16,7 +16,7 @@ rak telegram — use rak from your phone, through your own Telegram bot
 
   rak keys set telegram     give your bot's token (make a bot with @BotFather)
   rak telegram setup        pair your phone with the bot (once)
-  rak telegram              a chat your phone follows (the same as rak --remote)
+  rak --remote              a chat your phone follows
   rak telegram forget       unpair: the bot answers nobody until setup again
 
 In any chat, /remote starts sharing it with your phone and /remote off stops.

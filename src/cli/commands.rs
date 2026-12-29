@@ -45,12 +45,12 @@ const MORE: &[(&str, &str)] = &[
     ("/add-dir", "It may read and write there, for this chat only. /add-dir ../shared"),
     ("/tools", "/tools remove NAME deletes one of your own."),
     ("/mcp", "/mcp add canva (a name, its JSON or its page's address) · /mcp login NAME signs in in your browser"),
-    ("/resume", "/resume N picks one up. Also /load."),
+    ("/resume", "/resume N picks one up."),
     ("/skills", "Each skill is a command too: /NAME. /skills list · add URL · remove NAME · off NAME · on NAME"),
     ("/init", "Run it again to bring the notes up to date."),
     ("/notes", "From rak/: project, roadmap, journal."),
     ("/me", "Kept in ~/.config/rak/user.md. /me edit asks 5 short questions · /me forget deletes it"),
-    ("/yes", "On: edits and commands run without asking. Also turns asking back on after an A. Also /auto."),
+    ("/yes", "On: edits and commands run without asking. Also turns asking back on after an A."),
     ("/jobs", "/jobs stop N (or all) stops them."),
     ("/helpers", "/helpers stop N (or all) stops them."),
     ("/engines", "Pick one, then say what to make: a video (Remotion) or a PDF (Typst). Each is downloaded once, after asking. /engines install|update|remove NAME"),
@@ -59,7 +59,6 @@ const MORE: &[(&str, &str)] = &[
     ("/goal", "/goal build what PLAN.md describes: you agree to the checks once, then it works until they pass. /goal go on · /goal stop"),
     ("/brainstorm", "/brainstorm on kimi k2.6: at real decision points the chat's model asks it first, for this conversation. /brainstorm off stops it."),
     ("/remote", "Through your Telegram bot (rak telegram setup first). /remote off stops it."),
-    ("/clear", "Also /reset and /new."),
     ("/help", "Also /?."),
     ("/exit", "Also /quit and /q."),
 ];
@@ -71,6 +70,8 @@ pub fn more(name: &str) -> Option<&'static str> {
 
 /// Every name the chat accepts, aliases included — what the "/" menu must
 /// leave alone when Enter is pressed.
+/// `/load`, `/auto`, `/reset`, `/new` and `/key` are older second names: they
+/// still work, and are not shown, so each action has one name on screen.
 /// `/mic` is taken but not listed in `HELP`: it stays out of sight until
 /// it is complete (see `settings::hidden`).
 pub const KNOWN: &[&str] = &[

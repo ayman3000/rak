@@ -21,7 +21,7 @@ A few lines about you, so rak's answers fit you: your name, what you work on, ho
 
 ## Project notes: the `rak/` folder
 
-rak keeps a project's notes in a visible `rak/` folder inside it: plain Markdown to read, edit and commit.
+rak keeps a project's notes in a visible `rak/` folder inside it: plain Markdown to read, edit and commit. (The hidden `.rak/` folder is a different thing: it holds rak's own files for the project, such as your tools, skills, routines and MCP settings.)
 
 | File | What it holds |
 |---|---|

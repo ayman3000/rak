@@ -154,7 +154,7 @@ Ask in a chat: "brainstorm with opus 5.5 about the database choice", "get a seco
 
 - `/brainstorm on` with no model uses the default partner (`RAK_BRAINSTORM_MODEL`); with none set, rak asks you to name one.
 - `/brainstorm` says whether it is on; `/brainstorm off` stops it.
-- It belongs to the conversation: `/clear`, `/new` and `/resume` start without it.
+- It belongs to the conversation: `/clear` and `/resume` start without it.
 - The limits stay: one brainstorm per request, its rounds and tokens as above.
 
 ## Tools of your own
