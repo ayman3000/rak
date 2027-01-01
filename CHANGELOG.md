@@ -2,6 +2,8 @@
 
 Every release of rak, newest first. The archives are on the [releases page](https://github.com/ayman3000/rak/releases).
 
+**v1.0.0** (2027-01-01): the first stable release. It is alpha.94 with two fixes: Brainstorm and workflows now find a model by its Ollama cloud name too (`…:cloud`, `…:1214-cloud`), keeping a pinned version. `rak update` and the install command move an alpha to it like any other release.
+
 **v0.1.0-alpha.94** (2026-12-29): some fixes and enhancements. Help and menus now show one name for each action (`/resume`, `/clear`, `/yes`, `--remote`); the older names still work. The logo is now rak's terminal blue.
 
 **v0.1.0-alpha.93** (2026-12-29): the fence now works on Linux.

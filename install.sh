@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh | sh
 #
 # Settings (all optional):
-#   RAK_VERSION=v0.1.0-alpha.15   a release; default the newest, pre-releases included
+#   RAK_VERSION=v0.1.0-alpha.15   a release; default the newest
 #   RAK_INSTALL_DIR=~/bin        where rak goes; default ~/.local/bin
 #
 # It downloads the archive for this system, checks it against its published
@@ -68,7 +68,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "${tmp:?}"' EXIT INT TERM
 
 if [ -z "$VERSION" ]; then
-    # The newest release, pre-releases included (rak is in alpha). GitHub's
+    # The newest release, pre-releases included. GitHub's
     # list is not in version order (it put alpha.9 before alpha.10), so the
     # versions are compared here: numbers as numbers, a release after its
     # pre-releases.

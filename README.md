@@ -38,7 +38,7 @@ curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh | sh
 ```
 
 > [!NOTE]
-> **Early alpha.** The core works and is tested on every push. See [Status](#status) for what isn't there yet.
+> **rak 1.0 is out.** The first stable release, after 94 alphas. The full test suite runs on Linux and macOS on every push. Known limits are listed under [Status](#status).
 
 **rak in 90 seconds** (turn the sound on):
 
@@ -107,7 +107,7 @@ cargo install --git https://github.com/ayman3000/rak --locked
 <details>
 <summary><b>More install options</b></summary>
 
-- **Pick a release or a folder:** `RAK_VERSION=v0.1.0-alpha.24` picks a release (default: the newest, pre-releases included); `RAK_INSTALL_DIR` picks the folder. Nothing else on your system is changed.
+- **Pick a release or a folder:** `RAK_VERSION=v0.1.0-alpha.24` picks a release (default: the newest); `RAK_INSTALL_DIR` picks the folder. Nothing else on your system is changed.
 - **Builds:** Linux on x86-64 and ARM (static, any distribution), macOS on Apple Silicon and Intel. Windows is not supported yet.
 - **Read before you run:** download the script first (`curl -fsSL https://raw.githubusercontent.com/ayman3000/rak/main/install.sh -o install.sh`), read it, then run `sh install.sh`.
 - **macOS:** the builds are not notarized. Installed with the script they just run; a build downloaded in a web browser needs `xattr -d com.apple.quarantine rak` first.
@@ -152,10 +152,12 @@ The full walkthrough, every chat command and every option are in [docs/usage.md]
 
 ## What's new
 
-**v0.1.0-alpha.94** (2026-12-29): some fixes and enhancements. Help and menus now show one name for each action (`/resume`, `/clear`, `/yes`, `--remote`); the older names still work. The logo is now rak's terminal blue.
+**v1.0.0** (2027-01-01): the first stable release. It is alpha.94 with two fixes: Brainstorm and workflows now find a model by its Ollama cloud name too (`…:cloud`, `…:1214-cloud`), keeping a pinned version. `rak update` and the install command move an alpha to it like any other release.
 
 <details>
 <summary><b>Earlier releases</b></summary>
+
+**v0.1.0-alpha.94** (2026-12-29): some fixes and enhancements. Help and menus now show one name for each action (`/resume`, `/clear`, `/yes`, `--remote`); the older names still work. The logo is now rak's terminal blue.
 
 **v0.1.0-alpha.93** (2026-12-29): the fence now works on Linux.
 - With `-y`, `/yes`, an "always" answer or a goal, commands on Linux can write only in the project, folders you add, temporary folders and download caches, as on macOS.
@@ -357,7 +359,7 @@ rak is measured on tasks graded by tests the agent never sees: six small Python 
 
 ## Status
 
-rak is an early alpha. It is the cross-platform sibling of [sak](https://github.com/ayman3000/sak): sak is built on SwiftAgentKit and stays the Mac tool; rak carries the same prompt, the same tool designs and the same loop to Linux and macOS. Compared with sak it doesn't have yet:
+rak 1.0 is the first stable release, after 94 alphas. It is the cross-platform sibling of [sak](https://github.com/ayman3000/sak): sak is built on SwiftAgentKit and stays the Mac tool; rak carries the same prompt, the same tool designs and the same loop to Linux and macOS. Compared with sak it doesn't have yet:
 
 - A "still running" note during a long tool call
 - Gemini's own API (`--provider gemini` uses its OpenAI-compatible endpoint)
